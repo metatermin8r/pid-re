@@ -122,10 +122,19 @@ resources. Trap names come from `formats/mac_traps.tsv`, built by
 `tools/build_trap_table.py` from the MIT-licensed multiversal
 interface definitions; all 259 distinct trap words in the game code
 resolve. OS traps are keyed on the low 8 bits, Toolbox traps on the
-low 10 (bit 10 is auto-pop). CODE 11 and CODE 15 are C runtime (`_doprnt`,
-`ZEROBUFFER`, `DATAINIT`) and contain no game logic. The
+low 10 (bit 10 is auto-pop). CODE 11 and CODE 15 are C runtime
+(`_doprnt`, `ZEROBUFFER`, `DATAINIT`) and contain no game logic. The
 DATAINIT expander is specified under **Think C initialised-data
 image**.
+
+**Ghidra caveat.** Ghidra 12.1.3’s 68000 SLEIGH (`68000.sinc`) models
+`jsr`/`jmp` through `(d16,An)`, `(d8,An,Xn)` and `(d8,PC,Xn)` as a
+jump through the memory *at* the effective address; a 68k jumps *to*
+it. That breaks every `jsr d16(A5)` jump-table call and every `jmp
+d8(PC,Xn)` switch. `tools/ghidra_import.py` overrides the 1,174 A5
+call sites for the decompiler; `tools/ghidra_emulate.py` performs all
+1,223 affected transfers itself. The decompiler’s failure to recover
+`switch` tables is probably the same fault (HYPOTHESIS, not tested).
 
 ### Think C initialised-data image
 
@@ -191,6 +200,13 @@ The image is **pre-relocation**. A separate stream adds the
 runtime A5 to selected longs. Word-sized tables (the catalog, the
 Cedar admit list) do not need it. Extracted image:
 `out/a5_image.bin`. Expander: `tools/expand_datainit.py`.
+
+Checked by running the game’s own JT 305 in the emulator
+(`tools/ghidra_emulate.py --calibrate`): JT 305 calls CODE 11 @366
+(clear 7592 bytes), @94 (expand from +454) and @274 (relocate from
++4901 with A5). The result equals `out/a5_image.bin` except for **58
+longs, each exactly A5 larger**: the relocation stream relocates 58
+pointer-valued longs. No other byte differs.
 
 ### Shapes
 

@@ -852,3 +852,14 @@ were run. Reports live under `reference/docs/`.
   tables rebuilt from each resource’s own ColorSpecs; 210 of
   216 changed. Window rectangles un-transposed. See the
   narrative section above.
+- **2026-12-01** — Method change: the two-model relay is retired and
+  the code is read directly (Ghidra decompilation plus listings).
+  Trap names now come from the multiversal definitions; the old
+  hand table had about 40 wrong. Reading the decompiler output and
+  checking the bytes corrected eight doc claims (JT 331 is `abs`,
+  JT 343 is `strlen`, JT 348 is `sprintf`, and others; see
+  Disproven). Ghidra’s 68000 SLEIGH mis-models `jsr`/`jmp
+  d16(An)`. Single functions now run in Ghidra’s emulator with no
+  Mac. Calibration: the `.256` decoder matched `decode_256.py` on
+  five resources (up to 339,912 bytes), and the game’s own DATAINIT
+  rebuilt `a5_image.bin` exactly, plus 58 relocated longs.

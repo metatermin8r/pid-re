@@ -129,6 +129,7 @@ tools/doc_coverage.py    how much of that inventory the docs cite
 tools/build_trap_table.py
                          formats/mac_traps.tsv from multiversal defs/
 tools/ghidra_import.py   Ghidra project + decompiled C (needs Ghidra 11.3+)
+tools/ghidra_emulate.py  run single game functions in Ghidra's emulator
 tools/decrypt_scri.py    corpse-dialogue XOR
 tools/extract_sounds.py  snd → WAV
 reference/docs/code/inventory/
@@ -155,6 +156,26 @@ Known gaps in the decompiled C: the dozen hand-written Pascal file-call
 wrappers in CODE 1 (the first is JT 39) do not decompile and confuse their
 callers' stacks; `switch` jump tables are not recovered; SANE
 (`_FP68K`) and other selector dispatchers have no stack model.
+
+### Running the code
+
+`tools/ghidra_emulate.py` runs single functions from that project in
+Ghidra's emulator, with no Mac or ROM. It executes the original
+instructions, so a script can check a claim against what the code
+actually computes. Check calibration first:
+
+```bash
+python tools/ghidra_emulate.py --calibrate        # .256 decoder + DATAINIT, must PASS
+python tools/ghidra_emulate.py --call "JT 331" -- -5
+python tools/ghidra_emulate.py --call "CODE 4 @4" l:600
+```
+
+From Python, `PidEmulator` gives `call()`, `alloc()`, `read()` and
+`write()`, plus `init_a5()`, which runs the game's own DATAINIT. Only
+Memory Manager basics and `_TickCount` are emulated. Any other trap
+stops the run and names itself, so a handler can be added. The
+emulator also fixes Ghidra's mis-modelled `jsr`/`jmp d16(An)` (see
+FORMAT.md, "Reading the 68k / 68020 binary").
 
 ---
 
