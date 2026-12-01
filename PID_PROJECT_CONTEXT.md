@@ -59,7 +59,7 @@ zeros to `+0x0748`.
 | +0x0748 | u16be | dungeon. Load path → A5 `-$1AD8` via CODE 2 @8546. Written with live X/Y, this word warps (in-game: a save for level 7 loaded a crystal-walled floor with ghouls). 0 on all nine captured records. |
 | +0x074A | u32be | **live player X**, 10-bit fixed point. **Not a clock.** In-game edit teleports, including into a wall. |
 | +0x074E | u32be | **live player Y**, 10-bit fixed point |
-| +0x0752 | u16be | facing, 512-unit circle. CODE 4 @1028 returns 0..511 vs table at `-$1A96`; CODE 4 @4 (JT 331) wraps by `±$200`. 0 = west, 128 = north, 256 = east, 384 = south. |
+| +0x0752 | u16be | facing, 512-unit circle. CODE 4 @1028 returns 0..511 vs table at `-$1A96`; CODE 4 @4 (JT 144) wraps by `±$200`. 0 = west, 128 = north, 256 = east, 384 = south. |
 | +0x0754 / +0x0756 | u16be | current / max HP. Confirmed in game. |
 | +0x090C | u16be | level. **INERT** (confirmed in game). |
 | +0x0918 / +0x091A | u16be | integer X / Y. **INERT** (confirmed in game). |

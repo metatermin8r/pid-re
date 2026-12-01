@@ -75,7 +75,7 @@ Solved to implementation depth. Numbers and sites live in `docs/FORMAT.md`.
 - **Creatures.** Names are STR# 2001; world t0 `type` indexes those
   names. Catalog at A5 `-$104A` (4170), 17 × `$5C` (92); walk
   speed `+$0E`, projectile speed `+$50`. Five states, dispatch
-  CODE 7 @1434. Wake is Manhattan JT 331, not octile JT 151.
+  CODE 7 @1434. Wake is Manhattan (two JT 331 `abs` calls), not octile JT 151.
   No door opening; no kill score / treasure / drop. Corpse
   dialogue: 28 `scri` scripts, XOR, `scri_id = 128 + TypeAddl`.
   86 `'snd '` resources extract as 8-bit mono; the sound *engine*
@@ -113,6 +113,8 @@ docs/PID_HANDOFF.md      session handoff and current working state
 docs/UNITY_PORT.md       DERIVED vs ACCOMMODATION for the Unity port
 docs/JOURNAL.md          how it was solved, including dead ends
 formats/pid_level.ksy    Kaitai map-record parser (not the full spec)
+formats/mac_traps.tsv    Mac A-line trap names and argument shapes (MIT, multiversal)
+formats/symbols.tsv      function and A5-global names established in the docs
 tools/export_level.py    levels → JSON
 tools/level_viewer.py    levels → annotated PNGs
 tools/decode_256.py      .256 decompressor (CODE 8 @2206)
@@ -123,11 +125,36 @@ tools/save_editor.py     inspect / warp / give / equip Saved Games
 tools/save_editor_gui.py inventory-tree GUI
 tools/build_code_inventory.py
                          68020 function inventory (Capstone M68K_020)
+tools/doc_coverage.py    how much of that inventory the docs cite
+tools/build_trap_table.py
+                         formats/mac_traps.tsv from multiversal defs/
+tools/ghidra_import.py   Ghidra project + decompiled C (needs Ghidra 11.3+)
 tools/decrypt_scri.py    corpse-dialogue XOR
 tools/extract_sounds.py  snd → WAV
 reference/docs/code/inventory/
                          771-function inventory (local regenerate)
+reference/docs/code/decomp/
+                         decompiled C per CODE segment (local regenerate)
+ghidra/                  Ghidra project (local regenerate)
 ```
+
+### Reading the code
+
+The decompiler is a reading aid; cite instructions, not its C. To
+rebuild the Ghidra project and the decompiled C from your own copy:
+
+```bash
+python tools/scan_256_loader.py          # CODE resources → reference/docs/code/
+python tools/build_code_inventory.py     # function inventory
+python tools/expand_datainit.py          # A5 globals image → out/a5_image.bin
+pip install --no-index --find-links "$GHIDRA_INSTALL_DIR/Ghidra/Features/PyGhidra/pypkg/dist" pyghidra
+python tools/ghidra_import.py            # → ghidra/ and reference/docs/code/decomp/
+```
+
+Known gaps in the decompiled C: the dozen hand-written Pascal file-call
+wrappers in CODE 1 (the first is JT 39) do not decompile and confuse their
+callers' stacks; `switch` jump tables are not recovered; SANE
+(`_FP68K`) and other selector dispatchers have no stack model.
 
 ---
 

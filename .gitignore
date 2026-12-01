@@ -97,3 +97,6 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 *.iml
+
+# Ghidra project (contains the game's code)
+/ghidra/

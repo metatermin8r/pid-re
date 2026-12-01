@@ -97,7 +97,7 @@ counts, which are unique per colour and therefore unambiguous.
 | Catalog `+$58` / `+$5A` are creature attack cooldowns | They are projectile frame periods; the attack period is `+$36`. |
 | The creature state field is 6 bits with up to 64 states | Only 0–4 exist; bits 6 and 7 are separate flags. |
 | CODE 7 @6460 is the creature state dispatch | It is the walk / anim body for states 0 and 1; the dispatch is at @1434. |
-| Creature detection uses the octile JT 151 metric with a catalog threshold | It uses Manhattan JT 331 with immediate thresholds. |
+| Creature detection uses the octile JT 151 metric with a catalog threshold | It uses Manhattan distance (two calls to JT 331, which is `abs`) with immediate thresholds. |
 | Creatures can open doors | No door-command writer on the creature tick. JT 16 @2688 refuses a closed leaf (`cmpi.w #$200` (512)). |
 | The four Player headings are literals | STR# 2013[0..3] via `pea.l $7DD` + JT 271. |
 | Progress is three lines / [4] and [5] concatenate | One of [4] or [5]; `_TETextBox` one paragraph. |
@@ -124,7 +124,7 @@ Full historical table, including earlier harvest dead ends:
 | `$217F` | **CLOSED** as an out-of-range s1index (tag 1, selector 66, s1index 127, 4101 faces, 4064 bytes into the blob). Harmless; skip. |
 | Cedar Box clone gate | **CLOSED.** Arm/disarm on `+$144` (324); not rest-gated. Sibling overwrite orphans clones (H2). |
 | Creature door behaviour: whether an actively pursuing creature walks through a door at position `<= 512` | **RESOLVED.** Creatures cannot open doors: no door-command writer on the creature tick, and JT 16 @2688 (`cmpi.w #$200` (512), `$2(a2)`) refuses to route through a closed leaf. The walk-versus-path asymmetry is real but is **not** permission: a path computed while the leaf was passable is stepped without a second check, so a creature already moving through an open door keeps going as it closes. That is **staleness**, not an open-door capability. |
-| Creature AI | **CLOSED.** Five states (0–4) dispatched at CODE 7 @1434; walk `+$0E`; projectile `+$50`; Manhattan JT 331 wake; no kill score / treasure / drop. `docs/FORMAT.md` **Creature AI**. |
+| Creature AI | **CLOSED.** Five states (0–4) dispatched at CODE 7 @1434; walk `+$0E`; projectile `+$50`; Manhattan wake (JT 331 is `abs`); no kill score / treasure / drop. `docs/FORMAT.md` **Creature AI**. |
 | Shade tables differ per level | **CLOSED.** Every `(resource, variation)` table is identical across levels. The merge made them look level-dependent. Palette variation is the variation field. |
 | Window rectangles at 640×480 | **CLOSED.** View 384×288 at (4, 23); messages 384×119 at (4, 336); player 238×184 at (396, 23); inventory 238×223 at (396, 232). High word of a SetRect long is the bottom. |
 | w7 as semi vs automatic | **CLOSED.** Random muzzle flash. |
@@ -139,7 +139,7 @@ Full historical table, including earlier harvest dead ends:
 | The unreproduced door-500 clip | One session where the player was blocked at position 500 with the freeze intact. Every geometric hypothesis searched and refuted; the traced mover passes at 0, 200, 350, 500 and 512. Most likely the @3242 creature proximity revert, but player `+$216` (534) was 0 in the save. Retry once; do not spend more. |
 | `type_addl` 134 and 135 (L15) | No reader anywhere. |
 | Trigger cases 18, 19, 20, 21 | Four distinct values, identical behaviour (`addq.w #3`, player `+$142` (322)), 16 uses on L17. Alias among themselves; four values, one path. |
-| JT 246 Stalker poke | Pokes `$00FF` (255) into creature catalog entry 14 (Stalker) field `+$08` at level apply. |
+| JT 246 Stalker poke | Writes `$FFFF` (byte argument nonzero) or `$FF3F` (zero) into creature catalog entry 14 (Stalker) field `+$08` at level apply (CODE 7 @3922: `-$104A(A5)+$510`). |
 | STR# 2001 indices 8, 9, 13 | Blank names, full catalog rows, placed in levels: type 8 on L15 ×1 (HP 12000), type 9 on L19 ×1 (HP 5500), type 13 on L19 ×6 (HP 240). Entry 13’s `+$04` is `$100B` (4107) against Ooze’s `$000B` (11) — a greater-Ooze variant. Entries 8 and 9 unexplained; very high HP and single placements suggest impassable obstacles rather than enemies. Fan sources name Flying Rat, Greed, Flying Reptile, Malice and Deceit, none of which appear in any STR#. |
 | A5 `-$17FA` (6138) fifth bank | Role beyond the floor/ceiling gradient; and the fifth `$1000` (4096) bank. |
 | `+$1B8` (440) monster-frequency poke | CODE 2 @8710 writes `#$F` (15) to slot 0 only while d7 iterates 0..2 over a stride-4 table. Indexed compare, unindexed write. Probable original bug; confirm before replicating. |

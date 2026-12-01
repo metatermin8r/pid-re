@@ -118,7 +118,11 @@ A function inventory of that decode lives at
 (355 jump-table entries, 416 internal), 46,024 instructions, 13
 UNKNOWN sites, 2,249 call-graph edges, 232 A5 globals. Trap counts
 match an independent even-offset A-line scan on all 17 CODE
-resources. CODE 11 and CODE 15 are C runtime (`_doprnt`,
+resources. Trap names come from `formats/mac_traps.tsv`, built by
+`tools/build_trap_table.py` from the MIT-licensed multiversal
+interface definitions; all 259 distinct trap words in the game code
+resolve. OS traps are keyed on the low 8 bits, Toolbox traps on the
+low 10 (bit 10 is auto-pop). CODE 11 and CODE 15 are C runtime (`_doprnt`,
 `ZEROBUFFER`, `DATAINIT`) and contain no game logic. The
 DATAINIT expander is specified under **Think C initialised-data
 image**.
@@ -257,7 +261,7 @@ The 3D renderer never reads `height10`. The only consumer is CODE 3
 `DIVS.W #10`, `SWAP` tenths, JT 331 abs, then **one** STR# 2013
 sentence ([4] above if `tst.w $84` ≥ 0, else [5] below). JT 272
 fetches an indexed STR# (destination, resource id, index) with
-**no** format arguments; JT 343 is the printf. Then `_TETextBox`
+**no** format arguments; JT 343 (`strlen`, @9102) gives `_TETextBox` (@9118) its length. `_TETextBox`
 (`A9CE`) as a single wrapped paragraph. Not a
 player-Z field; no isolated writer of `+$84`. Not the world’s
 vertical scale.
@@ -479,7 +483,7 @@ bullet. The automap explored flood (@10432) treats a door as opaque
 only when position `> $200` (512).
 
 Creature **pathing** uses the same `position > 512` / `command == 2`
-predicate via JT 16 (CODE 1 @2444 / @2688), producing `$08` (8)
+predicate via JT 16 (CODE 1 @2164) and the internal routine CODE 1 @2444, which holds the test at @2688, producing `$08` (8)
 blocked or `$80` (128) open. The creature **walk write** path
 (CODE 7 @6976 → JT 159) has no door test. Creatures **cannot open**
 a door (no JT 253 / @15020 writer on the creature tick). JT 16 will
@@ -1379,7 +1383,7 @@ to name it. Values looking plausible are not a name.
 | w0 | +0 | JT 211 CODE 6 @578: `(w0 & $7F) \| $C000` builds the sprite descriptor. Bits 7–15 are 0 on all 71 entries. Same packed format as a wall/object descriptor with the selector empty — an s1 index into resource 128. | s1 index in the low 7 bits |
 | w1 | +2 | JT 214 CODE 6 @1534 dispatches use by this class: 2 potions, 3 weapons, 4 crystals, 5 specials, 6–8 worn gear | item class |
 | w2 | +4 | CODE 6 @448 reads it. On pickup / drop, CODE 6 @8206 adds it to player `+$0A` (pickup multiplier +1 at JT 216 @3686; drop multiplier −1 at JT 215 @3164) | points credited while carried |
-| w3 | +6 | CODE 6 @478 reads it. CODE 6 @5634 adds it into a running sum. JT 217 CODE 6 @3870 converts the sum with `_FP68K` and divides by **28**, then JT 343 formats STR# 2016 (`$7E0`) as `%3.2f kg` | **weight**. Unit is 1/28 kilogram. Printed kg = Σ w3 / 28 |
+| w3 | +6 | CODE 6 @478 reads it. CODE 6 @5634 adds it into a running sum. JT 217 CODE 6 @3870 converts the sum with `_FP68K` and divides by **28**, then JT 272 (CODE 8 @970) fetches STR# 2016 (`$7E0`) and JT 348 (`sprintf`, CODE 15 @4402) formats it as `%3.2f kg` | **weight**. Unit is 1/28 kilogram. Printed kg = Σ w3 / 28 |
 | w4 | +8 | CODE 6 @508 returns this word (dead branch: if w1==1, returns w4 + record `+$4`; no catalog row has w1==1). CODE 6 @5690 adds that value over children | **bulk** — item size against a container’s fill. Distinct from w3 weight. **Not** a round count |
 | w5 | +$A | CODE 6 @418 reads it. CODE 6 @4354 / @5758 accumulate it (children included when w6>0). @8206 does `MULS.W` by the pickup/drop multiplier and `ADD.L` into player `+$0C` | treasure accumulator credited on pickup/drop. **Not** the kg field. Shown in the live Progress panel (STR# 2013) |
 | w6 | +$C | JT 207 CODE 6 @4: boolean `w6 > 0` (is a container / magazine holder). CODE 6 @616: insert allowed only if `w6 >= current_child_fill + @508(candidate)` | limit on the sum of children’s w4, and the is-container predicate. **Not** a round count |
@@ -1762,7 +1766,7 @@ shading, floors, and clipping are in **Rendering**.
   eight-byte copy to player+0x56 at @8830). All geometry derives
   height from the two eye-relative constants below.
 - CODE 3 @13656 stores **−614** and @13664 stores **+409** on the
-  view record at A5 `-$1542` (5410), stored as longs. Wall height is
+  view record at A5 `-$1542` (5442), stored as longs. Wall height is
   **1023** raw units. 614 + 409 = 1023. The eye sits at 614/1023 ≈
   **60%** of wall height, not half.
 - Field of view is **derived from the arithmetic**, not fitted to
@@ -2481,7 +2485,7 @@ Built by jump table entry 209, CODE 6 +106. One line:
 
 1. Always emit STR# 2000 at the item id. JT 272 takes
    (destination, STR# id, index) and appends that string with
-   **no** format arguments. JT 343 is the printf.
+   **no** format arguments. (The `sprintf` is JT 348; JT 343 is `strlen`.)
 2. A byte argument gates everything after the name. When it is
    zero the line is the bare name.
 3. If the id is 51 to 57 (magazines) **and** inventory word 2 is
@@ -2968,7 +2972,7 @@ uses one everywhere will get wake ranges wrong.
 
 | metric | formula | site | used for |
 |---|---|---|---|
-| Manhattan JT 331 | `abs(dx) + abs(dy)` | CODE 14 @4; @3578 / JT 245 | creature **wake** |
+| Manhattan | `abs(dx) + abs(dy)`, summed by the caller from two calls to JT 331 (CODE 14 @4), which is a one-argument `abs` | @3578 / JT 245 | creature **wake** |
 | Octile JT 151 | `min + (max >> 1)` | CODE 4 @1362; @3242 | player-step **revert** (`< $154` (340)) |
 
 Wake thresholds are immediates, not catalog fields. Deciding
@@ -2977,7 +2981,7 @@ bytes: @3652 `jsr` JT 331; @9440 `pea.l $2000` (8192); @11468
 
 | threshold | hex | cells (1024/cell) | when |
 |---|---|---|---|
-| 8192 | `$2000` | 8 | JT 249 rest / 60-tick path, and after a door command (CODE 6 JT 253 then JT 245) |
+| 8192 | `$2000` | 8 | JT 249 rest / 60-tick path, and after a door command (JT 253, CODE 7 @15020, then JT 245) |
 | 2560 | `$0A00` | 2.5 | after a JT 242 draw wake |
 | 2 cells | — | 2 | player step (JT 250): cell Manhattan `<= 2` activates, `>= 8` drops (@11344) |
 
@@ -3068,7 +3072,7 @@ The Windows menu items 1–4 map to `$80` (128) / `$82` (130) /
 ### Layout
 
 Positions are computed from the screen port (`-$159A` (5530) +
-`$22` (34)), `_GetMBarHeight` and a width test
+`$22` (34)), `_GetMainDevice` (trap `$AA2A`) and a width test
 (`cmpi.l #$200` (512)). `_SetRect` is Pascal order (left, top,
 right, bottom). A packed long’s **high** word is the bottom,
 not the right. A previous note had the four rectangles
@@ -3285,7 +3289,7 @@ table.
 | Item class runs 2–9 (worn gear is 6–9) | Observed w1 is 0 and 2–8. No class 1, no class 9. Class 0 is 41 of 71 rows (no-use). |
 | STR# 2008[0] is the unequipped / “none” suffix for every item | It is the empty-magazine label. Ids below 51 and above 57 branch past that block. |
 | JT 209 indexes STR# 2008 as class−3 | Subtract-3 selects a branch; the branch numbers are not the string indices. See **Inventory line**. |
-| JT 272 is printf / formats STR# 2016 as `%3.2f kg` | JT 272 appends STR# `[id][index]` with no format arguments. JT 343 is the printf. |
+| JT 272 is printf / formats STR# 2016 as `%3.2f kg` | JT 272 appends STR# `[id][index]` with no format arguments. The `sprintf` is JT 348 (CODE 15 @4402). |
 | A5 `-$A2C` is eight proficiency-threshold pairs | Seven real entries (indices 0–6). Index 7 is `$000B0000` / `$000B0007` against empty STR# 2006[7], not a threshold. |
 | STR# 2008[0] is a nine-character string | Pascal length 8 (` (empty)`); nine bytes on disk including the length byte. |
 | Tag 0 is drawn / remapped to tag 1 | @13488’s remap is a placement fallback after the emit gate at @12202 / @12206 has already rejected it. |
@@ -3331,13 +3335,18 @@ table.
 | Catalog `+$58` / `+$5A` are creature attack cooldowns / “period vs runtime `+$06` / `+$08`” | They are **projectile frame periods** (compared at @354 against the projectile record). The attack period is catalog `+$36`: attack when runtime `+$08 >` `+$36`. |
 | The creature state field is 6 bits with up to 64 states | `$2(a4) & $3F` (63) is the mask. Only states 0–4 exist (`cmpi.b #$4` / `bhi` at @1440). Bits 6 (`$40` (64), pain-eligible) and 7 (`$80` (128), path-dirty) are separate flags. |
 | CODE 7 @6460 is the creature state dispatch | @6460 is the walk / anim body for states 0 and 1 only. Dispatch is CODE 7 @1434 (`jmp $5B4` (1460) `(pc,d1.w)`, table @1462). |
-| Creature detection uses the octile JT 151 metric with a catalog threshold | Wake is Manhattan JT 331 (`abs(dx)+abs(dy)`) via @3578 / JT 245. Thresholds are immediates `$2000` (8192) / `$0A00` (2560) / cell Manhattan `<= 2`. JT 151 (`min + (max >> 1)`) is the player-step revert at @3242. Catalog `+$34` is the JT 237 cause. |
+| Creature detection uses the octile JT 151 metric with a catalog threshold | Wake is Manhattan distance (`abs(dx)+abs(dy)`, two calls to JT 331 `abs`) via @3578 / JT 245. Thresholds are immediates `$2000` (8192) / `$0A00` (2560) / cell Manhattan `<= 2`. JT 151 (`min + (max >> 1)`) is the player-step revert at @3242. Catalog `+$34` is the JT 237 cause. |
 | Creatures can open doors / the walk path’s missing door test is permission | No door-command writer on the creature tick. JT 16 @2688 (`cmpi.w #$200` (512)) refuses a closed leaf. Walk steps a previously computed path without a second check — **staleness**, not an open-door capability. |
 | w7 (table `+$E` (14)) is an automatic-fire / semi-vs-auto flag | Every weapon fires while the button is held, through the JT 9 latch. `$0100` (256) only gates the random muzzle-flash pick and the early end of the flash. |
 | The overlay descriptor has a two-bit tag | The tag is three bits (15..13) and the selector is six (12..7). |
 | The r8 exporter shears tiles wider than 256 | It does not. The wordmark looked wrong because `plant_clut` erased resource 128’s chrome run. |
 | The tile’s lift field applies to the weapon overlay | It does not. The overlay is bottom-centre of the view, scaled by the view’s own 384×288. Lift is for world billboards. |
 | Index 0 is the transparent colour | Index 0 is padding and is discarded (palette 0 is white). Index 2 is the artwork’s see-through colour. |
+| JT 343 is the printf | JT 343 (CODE 14 @1246) is `strlen`, checked from the bytes (scan to NUL, subtract, minus one). The `sprintf` is JT 348 (CODE 15 @4402): it builds an output record (destination, limit `$7FFFFFFF`), passes the format and the address of the variadic arguments to CODE 15 @4638, then NUL-terminates. |
+| JT 246 pokes `$00FF` into the Stalker’s catalog entry | CODE 7 @3922 writes word `$FFFF` when its byte argument is nonzero, else `$FF3F`, at `-$104A(A5)+$510` (entry 14, field `+$08`). |
+| JT 331 computes `abs(dx) + abs(dy)` | JT 331 (CODE 14 @4) is `abs` of one long, checked from the bytes (`link`, `move.l $8(a6),d7`, negate if negative, `rts`). Callers sum two calls. |
+| CODE 4 @4 is JT 331 | CODE 4 @4 is JT 144 (inventory). Bytes: wraps a word into 0..511 by `±$200`. The behaviour was described correctly; the entry number was not. |
+| The window layout reads the menu-bar height via `_GetMBarHeight` | Trap `$AA2A` is `_GetMainDevice`; GetMBarHeight is not a trap. The inventory’s hand-written trap table mislabelled about 40 traps; names now come from `formats/mac_traps.tsv`. |
 
 ---
 
@@ -3380,7 +3389,7 @@ only); door triggers 130 / 141 / 24 (trigger sectors: Pipes,
 gemstone-gated door, level exit via player `+$52` / JT 72 @6106);
 CODE 5 @17190 label (per-cell draw dispatcher; billboard extents
 @17522–@17650 within it); creature AI (five states @1434; walk
-`+$0E`; Manhattan JT 331 wake; no door opening; no kill score /
+`+$0E`; Manhattan wake (JT 331 is `abs`); no door opening; no kill score /
 treasure / drop); the weapon table (15 words, w7 = random flash);
 the fire path (JT 8 granularity, autoload on timer expiry, hitscan
 including the M-79); the four window rectangles at 640×480; shade
@@ -3421,7 +3430,7 @@ Also unsolved, lower impact (do not treat as closed):
 - `type_addl` 134 and 135 (L15): no reader anywhere.
 - Trigger cases 18, 19, 20, 21: four distinct values, identical
   behaviour (`addq.w #3`, player `+$142` (322)), 16 uses on L17.
-- JT 246 pokes `$00FF` (255) into creature catalog entry 14
+- JT 246 (CODE 7 @3922) writes `$FFFF` (byte argument nonzero) or `$FF3F` (zero) into creature catalog entry 14
   (Stalker) field `+$08` at level apply.
 - STR# 2001 indices 8, 9 and 13 are blank but have full catalog
   rows and are placed in levels: type 8 on L15 ×1 (HP 12000),

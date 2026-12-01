@@ -26,121 +26,37 @@ EXPECTED_TRAPS = {
     9: 49, 10: 5, 11: 15, 12: 5, 13: 42, 14: 0, 15: 6, 16: 5,
 }
 
-# A-line names used in this binary (plus common Toolbox/OS). Unknown -> null.
-TRAP_NAMES = {
-    0xA000: "_Open", 0xA001: "_Close", 0xA002: "_Read", 0xA003: "_Write",
-    0xA004: "_Control", 0xA005: "_Status", 0xA006: "_KillIO",
-    0xA009: "_GetEOF", 0xA00A: "_SetEOF", 0xA00C: "_GetVol", 0xA00D: "_SetVol",
-    0xA011: "_GetFileInfo", 0xA013: "_SetFPos", 0xA014: "_FlushVol",
-    0xA01F: "OS_A01F", 0xA023: "OS_A023", 0xA024: "_SetEOF",
-    0xA029: "_HLock", 0xA02A: "_HUnlock", 0xA02E: "_BlockMove",
-    0xA044: "_SetFPos", 0xA049: "_HPurge", 0xA04A: "_HNoPurge",
-    0xA055: "OS_A055", 0xA058: "_HGetState", 0xA059: "_HSetState",
-    0xA064: "_MoveHHi",
-    0xA11E: "_NewPtr", 0xA11F: "_DisposPtr", 0xA122: "_NewHandle",
-    0xA123: "_DisposHandle", 0xA124: "_SetHandleSize", 0xA125: "_GetHandleSize",
-    0xA128: "_ReallocHandle", 0xA129: "_HLock", 0xA12A: "_HUnlock",
-    0xA146: "_PtrToHand",
-    0xA746: "OS_A746", 0xA346: "OS_A346", 0xA1AD: "OS_A1AD",
-    0xA3AD: "OS_A3AD",
-    0xA808: "_InitGraf", 0xA850: "_InitCursor", 0xA851: "_SetCursor",
-    0xA852: "_HideCursor", 0xA853: "_ShowCursor", 0xA85D: "_LocalToGlobal",
-    0xA861: "_Random", 0xA86E: "_InitGraf", 0xA86F: "_OpenPort",
-    0xA871: "_SetPortBits", 0xA873: "_SetPort", 0xA874: "_GetPort",
-    0xA875: "_SetPBits", 0xA877: "_SetOrigin", 0xA878: "_SetOrigin",
-    0xA879: "_SetClip", 0xA87B: "_ClipRect", 0xA87C: "_BackPat",
-    0xA87D: "_GetClip", 0xA87E: "_SetClip",
-    0xA883: "_DrawChar", 0xA884: "_DrawString", 0xA885: "_DrawText",
-    0xA886: "_DrawJust", 0xA887: "_TextFont", 0xA888: "_TextFace",
-    0xA889: "_TextMode", 0xA88A: "_TextSize", 0xA88B: "_GetFontInfo",
-    0xA88C: "_StringWidth", 0xA88D: "_CharWidth", 0xA88E: "_TextWidth",
-    0xA891: "_LineTo", 0xA892: "_Line", 0xA893: "_MoveTo", 0xA894: "_Move",
-    0xA898: "_GetPenState", 0xA899: "_SetPenState", 0xA89A: "_GetPen",
-    0xA89B: "_PenSize", 0xA89C: "_PenMode", 0xA89D: "_PenPat", 0xA89E: "_PenNormal",
-    0xA8A1: "_FrameRect", 0xA8A2: "_PaintRect", 0xA8A3: "_EraseRect",
-    0xA8A4: "_InvertRect", 0xA8A5: "_FillRect", 0xA8A6: "_EqualRect",
-    0xA8A7: "_SetRect", 0xA8A8: "_OffsetRect", 0xA8A9: "_InsetRect",
-    0xA8AA: "_SectRect", 0xA8AB: "_UnionRect", 0xA8AC: "_Pt2Rect",
-    0xA8AD: "_PtInRect", 0xA8AE: "_EmptyRect",
-    0xA8B0: "_FrameRoundRect", 0xA8B4: "_OffsetRgn",
-    0xA8C0: "_FrameArc", 0xA8C5: "_FillArc",
-    0xA8C9: "_PaintPoly", 0xA8D2: "_CopyRgn", 0xA8D8: "_NewRgn",
-    0xA8D9: "_DisposRgn", 0xA8DA: "_OpenRgn", 0xA8DB: "_CloseRgn",
-    0xA8DC: "_CopyRgn", 0xA8DE: "_SetEmptyRgn", 0xA8E1: "_OffsetRgn",
-    0xA8E8: "_PtInRgn", 0xA8E9: "_RectInRgn",
-    0xA8EC: "_CopyBits", 0xA8ED: "_SeedFill", 0xA8EE: "_CalcMask",
-    0xA8EF: "_CopyMask", 0xA8F0: "_OpenPicture", 0xA8F1: "_PicComment",
-    0xA8F2: "_ClosePicture", 0xA8F3: "_OpenPicture", 0xA8F4: "_ClosePicture",
-    0xA8F6: "_DrawPicture", 0xA8F8: "_ScalePt", 0xA8F9: "_MapPt",
-    0xA8FA: "_MapRect", 0xA8FB: "_MapRgn",
-    0xA8FE: "_InitFonts", 0xA8FF: "_GetFNum",
-    0xA909: "_NewWindow", 0xA90A: "_GetNewWindow", 0xA90B: "_DisposeWindow",
-    0xA90C: "_GetWMgrPort", 0xA90D: "_ShowHide", 0xA90E: "_HiliteWindow",
-    0xA90F: "_GetWRefCon", 0xA910: "_SetWRefCon", 0xA911: "_GetWTitle",
-    0xA912: "_InitWindows", 0xA913: "_NewWindow", 0xA914: "_GetNewWindow",
-    0xA915: "_ShowWindow", 0xA916: "_HideWindow", 0xA917: "_GetWRefCon",
-    0xA918: "_SetWRefCon", 0xA919: "_GetWTitle", 0xA91A: "_DragWindow",
-    0xA91B: "_MoveWindow", 0xA91C: "_GrowWindow", 0xA91D: "_SizeWindow",
-    0xA91E: "_TrackGoAway", 0xA91F: "_SelectWindow", 0xA920: "_SelectWindow",
-    0xA921: "_EndUpdate", 0xA922: "_BeginUpdate", 0xA923: "_EndUpdate",
-    0xA924: "_FrontWindow", 0xA925: "_BringToFront", 0xA926: "_SendBehind",
-    0xA927: "_GetWVariant", 0xA928: "_InvalRect", 0xA929: "_InvalRgn",
-    0xA92A: "_ValidRect", 0xA92B: "_SetWTitle", 0xA92C: "_SelectWindow",
-    0xA92D: "_HideWindow", 0xA92E: "_ShowWindow",
-    0xA930: "_InitMenus", 0xA931: "_NewMenu", 0xA932: "_DisposeMenu",
-    0xA933: "_AppendMenu", 0xA934: "_ClearMenuBar", 0xA935: "_InsertMenu",
-    0xA936: "_DeleteMenu", 0xA937: "_DrawMenuBar", 0xA938: "_HiliteMenu",
-    0xA939: "_EnableItem", 0xA93A: "_DisableItem", 0xA93B: "_GetMenuBar",
-    0xA93C: "_SetMenuBar", 0xA93D: "_MenuSelect", 0xA93E: "_MenuKey",
-    0xA941: "_SetItem", 0xA942: "_GetItem", 0xA946: "_GetItem",
-    0xA94D: "_AddResMenu", 0xA950: "_InitControls", 0xA951: "_NewControl",
-    0xA953: "_DisposeControl", 0xA954: "_KillControls", 0xA955: "_ShowControl",
-    0xA956: "_HideControl", 0xA958: "_GetCRefCon", 0xA959: "_SetCRefCon",
-    0xA95A: "_SetCtlValue", 0xA95B: "_GetCtlValue", 0xA95C: "_SetMinCtl",
-    0xA95D: "_HiliteControl", 0xA960: "_TrackControl", 0xA961: "_DrawControls",
-    0xA968: "_FindControl",
-    0xA970: "_GetNextEvent", 0xA971: "_EventAvail", 0xA972: "_GetMouse",
-    0xA973: "_StillDown", 0xA974: "_Button", 0xA975: "_TickCount",
-    0xA976: "_GetKeys", 0xA977: "_WaitNextEvent",
-    0xA97B: "_InitDialogs", 0xA97C: "_GetNewDialog", 0xA97D: "_NewDialog",
-    0xA980: "_DrawDialog", 0xA982: "_CloseDialog", 0xA983: "_DisposDialog",
-    0xA985: "_CouldAlert", 0xA986: "_FreeAlert", 0xA987: "_CouldDialog",
-    0xA988: "_FreeDialog", 0xA98B: "_ParamText", 0xA98C: "_ErrorSound",
-    0xA98D: "_GetDItem", 0xA98E: "_SetDItem", 0xA98F: "_SetIText",
-    0xA990: "_GetIText", 0xA991: "_ModalDialog", 0xA992: "_DetachDialog",
-    0xA994: "_IsDialogEvent", 0xA995: "_DialogSelect", 0xA996: "_DrawDialog",
-    0xA997: "_OpenResFile", 0xA998: "_UseResFile", 0xA999: "_UpdateResFile",
-    0xA99A: "_CloseResFile", 0xA99B: "_SetResLoad", 0xA99C: "_CountResources",
-    0xA99D: "_GetIndResource", 0xA99F: "_Count1Resources",
-    0xA9A0: "_GetResource", 0xA9A1: "_GetNamedResource", 0xA9A2: "_LoadResource",
-    0xA9A3: "_ReleaseResource", 0xA9A4: "_HomeResFile", 0xA9A5: "_SizeRsrc",
-    0xA9A6: "_GetResAttrs", 0xA9A7: "_SetResAttrs", 0xA9A8: "_GetResInfo",
-    0xA9A9: "_ChangedResource", 0xA9AA: "_AddResource", 0xA9AB: "_AddReference",
-    0xA9AD: "_RmveResource", 0xA9AF: "_ResError", 0xA9B0: "_WriteResource",
-    0xA9B1: "_CreateResFile", 0xA9B2: "_SystemEvent", 0xA9B3: "_SystemClick",
-    0xA9B4: "_SystemTask", 0xA9B5: "_SystemMenu", 0xA9B6: "_OpenDeskAcc",
-    0xA9B8: "_GetPattern", 0xA9B9: "_GetCursor", 0xA9BA: "_GetString",
-    0xA9BB: "_GetIcon", 0xA9BC: "_GetPicture", 0xA9BD: "_GetNewWindow",
-    0xA9BE: "_GetNewControl", 0xA9BF: "_GetRMenu",
-    0xA9C0: "_GetNewMBar", 0xA9C1: "_UniqueID", 0xA9C2: "_SystemEdit",
-    0xA9C3: "_KeyCrsr", 0xA9C8: "_GetMaxResourceSize",
-    0xA9C9: "_ResourceCountChanged", 0xA9CA: "_SetResPurge",
-    0xA9CB: "_RsrcMapEntry", 0xA9CC: "_TEInit", 0xA9CD: "_TEDispose",
-    0xA9CE: "_TETextBox", 0xA9CF: "_TESetText",
-    0xA9E1: "_GetTrapAddress", 0xA9E2: "_SetTrapAddress",
-    0xA9E6: "_InitAllPacks", 0xA9E7: "_InitPack",
-    0xA9E9: "_Pack2", 0xA9EA: "_Pack3", 0xA9EB: "_FP68K", 0xA9EC: "_Elems68K",
-    0xA9ED: "_Pack6", 0xA9EE: "_Pack7", 0xA9EF: "_PtrAndHand",
-    0xA9F0: "_LoadSeg", 0xA9F1: "_UnloadSeg", 0xA9F2: "_Launch",
-    0xA9F3: "_Chain", 0xA9F4: "_ExitToShell", 0xA9F5: "_GetAppParms",
-    0xA9F6: "_GetResFileAttrs", 0xA9F7: "_SetResFileAttrs",
-    0xA9FC: "_ZeroScrap", 0xA9FD: "_GetScrap", 0xA9FE: "_PutScrap",
-    0xAA2A: "_GetMBarHeight", 0xAA31: "_PinRect", 0xAA45: "_NewCWindow",
-    0xAA46: "_GetNewCWindow", 0xAA4A: "_SetWinColor",
-    0xAA51: "_RGBForeColor", 0xAA52: "_RGBBackColor",
-    0xAA60: "_ProtectEntry", 0xAA62: "_ReserveEntry",
-    0xAA95: "_DisposeCTable",
-}
+# A-line trap names come from formats/mac_traps.tsv (tools/build_trap_table.py,
+# from the MIT-licensed multiversal definitions). The hand-written table that
+# was here mislabelled about 40 traps (e.g. $AA2A as _GetMBarHeight; it is
+# _GetMainDevice). Unknown -> null.
+TRAP_TABLE = ROOT / "formats" / "mac_traps.tsv"
+# MPW spellings the docs already use for selector packages.
+TRAP_ALIASES = {"Pack4": "FP68K", "Pack5": "Elems68K"}
+
+
+def _canonical_trap(word: int) -> int:
+    """OS traps: low 8 bits number, bits 8-10 flags. Toolbox: low 10 bits, bit 10 auto-pop."""
+    return 0xA800 | (word & 0x03FF) if word & 0x0800 else 0xA000 | (word & 0x00FF)
+
+
+def _load_trap_names() -> dict[int, str]:
+    names: dict[int, str] = {}
+    if not TRAP_TABLE.exists():
+        return names
+    for line in TRAP_TABLE.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#") or line.startswith("trap	"):
+            continue
+        cols = line.split("	")
+        names[int(cols[0], 16)] = "_" + TRAP_ALIASES.get(cols[1], cols[1])
+    return names
+
+
+TRAP_NAMES = _load_trap_names()
+
+
+def trap_name(word: int) -> str | None:
+    return TRAP_NAMES.get(_canonical_trap(word))
 
 M68K_REG_A5 = 14
 HEX_ADDR = re.compile(r"\$([0-9A-Fa-f]+)")
@@ -637,7 +553,7 @@ def analyze(
             unk += 1
         if "aline" in r:
             w = r["aline"]
-            traps.append({"offset": r["pc"], "word": w, "name_or_null": TRAP_NAMES.get(w)})
+            traps.append({"offset": r["pc"], "word": w, "name_or_null": trap_name(w)})
         t = r["text"]
         insn = r["insn"]
         raw = r["raw"]

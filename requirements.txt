@@ -4,3 +4,7 @@ Pillow>=10.0.0
 numpy>=1.26.0
 kaitaistruct>=0.10
 machfs>=1.2.4
+capstone>=5.0.0
+pyyaml>=6.0
+# tools/ghidra_import.py also needs pyghidra; install it from your Ghidra
+# install's bundled wheels (see README, "Reading the code").

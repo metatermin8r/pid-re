@@ -563,7 +563,7 @@ validation. CODE 2 @8546 builds X and Y at @8762–8788 with
 `LSL.L #10` then `ADD.L #$200` and copies eight bytes to
 player+0x56 at @8830. `+0x074E` is Y. `+0x0752` is facing on a
 512-unit circle (CODE 4 @1028 returns 0..511; CODE 4 @4 / JT
-331 wraps by `±$200`; 0 = west, 128 = north, 256 = east, 384 =
+144 wraps by `±$200` [corrected 2026-12-01: was JT 331]; 0 = west, 128 = north, 256 = east, 384 =
 south). Writing `+0x0748` together with those two longs warps
 level: a save written for level 7 arrived on a crystal-walled
 floor populated with ghouls (in-game test).

@@ -152,19 +152,25 @@ reads them directly.
 
 ### The core rule
 
-**The human inspects bytes. The assistant builds tooling around confirmed hypotheses.**
+**Read the code directly. Check every claim before the docs state it as fact.**
 
-LLMs are unreliable at reading raw hex and highly prone to confabulating plausible
-structure. They are excellent at turning a stated hypothesis into a parser, an annotated
-dump, a diff script, or a test.
+The assistant reads the 68020 code itself: Ghidra decompilation, disassembly
+listings and the function inventory. (Until December 2026 one model read bytes and
+another built tooling around its reports; that relay is retired.) What keeps the
+results reliable is the evidence bar:
 
-Therefore:
-
-- **Never assert an offset, field size, or type that has not been observed.** If you are
-  reasoning by analogy — to Marathon, to other 1993 engines, to common practice — say so
-  explicitly and label it a hypothesis.
-- Prefer writing a script that *tests* a hypothesis over asserting a conclusion.
-- When a guess is disproven, record it in `FORMAT.md`. Negative results are load-bearing.
+- **Every claim cites its source**: CODE id and file offset (`CODE 7 @16404`),
+  jump-table entry, or A5 displacement. A claim without a citation is a hypothesis
+  and is labelled as one.
+- **Every claim is checked before the docs state it as fact**, by a script assertion
+  against the bytes (a parser, dump or test that would fail if the claim were
+  wrong) or by an in-game test in the emulator. Say which.
+- **Decompiler output is a reading aid, not evidence.** Confirm against the
+  instructions before citing; decompilers drop, merge and reorder operations.
+- **Never assert an offset, field size, or type that has not been observed.** If you
+  are reasoning by analogy — to Marathon, to other 1993 engines, to common practice —
+  say so explicitly and label it a hypothesis.
+- When a claim is disproven, record it in `FORMAT.md`. Negative results are load-bearing.
 
 ### Techniques that work here
 
