@@ -230,6 +230,7 @@ None are format 2, `extSH`, or compressed (`cmpSH`). Sample rates are the
 classic Mac clocks: 72 at 11127.3 Hz, 14 at 22254.5–22257.0 Hz. Durations
 0.040 s (10630) to 4.739 s (10720). Extracted to `reference/sounds/snd_<id>.wav`
 by `tools/extract_sounds.py`. Report: `reference/docs/sounds.txt`.
+How and when the game plays them: **Sound**.
 
 ### Maps (data fork)
 
@@ -2525,6 +2526,126 @@ is a separate LFSR at `-$1A98` (6808), same tap, not used here.
 
 ---
 
+## Sound
+
+Read from the code (2026-12-01). The mixing maths is checked by
+running it: `tools/check_claims.py sound_mix` (792 distance / angle
+cases, mono and stereo, all equal to the formulas below).
+
+### Playing a sound (JT 95, CODE 2 @19392)
+
+`play_sound(id, channel, mode, distance, angle)`:
+
+1. Nothing plays if sound is off (A5 `-$1AAE`, the channel count, is
+   0), `id` is −1, or the Mac’s system volume (low-memory `$260`) is 0.
+2. **Variants.** @20388 finds the sound group for `id`; @20192 loads
+   it: `'snd '` `id`, `id+1` … up to five consecutive resources,
+   stopping at the first missing one. Each play picks one at random
+   (`_Random`). In the shipped `Sounds.rsrc`: 10000 (2), 10020 (2),
+   10170 (3), 10340 (2), 10500 (2), 10650 (3); every other id is
+   single. Up to 64 groups are kept (A5 `-$1AA6`, 32 bytes: `+0`
+   flag, `+2` last-used tick, `+6` id, `+8` count, `+10` handles);
+   past 64 groups or 256,000 bytes (`$3E800`, total at A5 `-$1AA2`)
+   the least recently used group is released (@19986).
+3. **Mix** (@20580): loudness and left / right levels, below.
+4. **Channel.** Records at A5 `-$1AB4` + 16 × channel: `+0` busy, `+2`
+   handle, `+6` loudness, `+8` saved sample rate, `+$C` SndChannel.
+   With one channel, everything uses channel 0. If the channel is busy
+   (@19556–@19586): mode 0 replaces the sound unless the new one is at
+   least 64 quieter; mode 1 replaces it only if the new one is more
+   than 64 louder; higher modes never replace. Only modes 0 and 1 are
+   used (doors use 1).
+5. **Commands.** `quietCmd` and `flushCmd` (@20496), restore the old
+   sound’s rate (@20440), then `volumeCmd` (46) with `right << 16 |
+   left` in stereo or `ampCmd` (43) with the loudness in mono, then
+   `bufferCmd` (81) and `callBackCmd` (13). The callback (@19954)
+   clears the busy flag.
+6. **Pitch.** On channels other than 0 the sample rate (patched into
+   the sound header, restored next time the channel is used) is
+   halved when A5 `-$1AB0` is 0 and doubled when it is 2. JT 93 sets
+   it from JT 238: 0 with the Bubbling Red Potion and no Red Cloak, 2
+   with the Red Cloak and no potion, 1 otherwise. Running (A5 `-$1BCE`)
+   doubles it again, on every channel.
+
+### Channels (@18948, @18830)
+
+Preferences choose off, one, or several channels (A5 `-$1AAC` 0 / 1
+/ 2 → 0, 1 or 3 channels) and stereo (A5 `-$1AAA`), which is kept
+only if the hardware has it (@18718). Each channel is `_SndNewChannel(sampledSynth,
+initMono $80 or initStereo $C0)`. If channel 0 fails, sound is turned
+off with an alert; if channel 1 or 2 fails, the game drops to one
+channel. JT 94 stops everything; JT 96 asks whether a channel is busy.
+
+By convention **channel 0** is the player’s own sounds, **channel 1**
+creatures’ attacks and pain and the swarm, **channel 2** the world.
+
+### Distance, direction and mixing
+
+World sounds go through JT 163 (CODE 4 @3772; JT 162 is a wrapper):
+`distance` is JT 151’s octile distance from the player to the source,
+and `angle = arctan(player − source) − facing` (JT 148, 512 to the
+circle). Sounds at the player pass distance and angle 0.
+
+@20580:
+
+```
+loudness = 256                                  if distance < $400 (one cell)
+         = max(32, ($1000 - distance) * 256 / $1000)   otherwise
+mono:    loudness 256 becomes 255; one level
+stereo:  s = wrap512(angle + 128); if s > 256: s = 512 - s
+         right = loudness                if s <= 128, else loudness * (256 - s) >> 7
+         left  = s * loudness >> 7       if s <  128, else loudness
+```
+
+Full volume within a cell, falling linearly to 32 at 3.5 cells, and
+never below 32: a distant sound is quiet but audible. A source to
+the left (relative angle 128) plays only on the left, to the right
+(384) only on the right; ahead and behind both play centre — the pan
+cannot tell front from back.
+
+### Which sound plays when
+
+| id | channel | event |
+|---|---|---|
+| 10000 (2), 10006, 10008 | 0 | Walther: fire, reload, empty click (weapon table w4 / w5 / w6) |
+| 10320, 10325, 10008 | 0 | MP-41: fire, reload, empty |
+| 10650 (3), 10325, 10008 | 0 | AK-47: fire, reload, empty |
+| 10430, 10325 | 0 | M-79: fire, reload (no empty click) |
+| — | — | Survival Knife: no sounds (all −1) |
+| 10030 | 1 | damage flash type 7 (damage class 1): JT 237 → JT 203 → JT 251 |
+| 10040 | 2 | message beep (JT 111); also hard left, centre, right at CODE 3 @14266 |
+| 10100 | 0 | Violet Crystal discharged (CODE 7 @19054) |
+| 10120, 10130, 10590 | 2 | creature hit by class 8, class 4, class `$20` (CODE 7 @2536) |
+| 10180 | 2 | proficiency rank gained (CODE 6 @8402) |
+| 10210 | 2 | iron chain pulled (trigger 7 / 8) |
+| 10240 | 2 | stepping into a level-change cell (JT 250) |
+| 10245 | 2 | level change (JT 80), twice |
+| 10250 | 0 | Alien Pipes played |
+| 10260, 10640 | 2, mode 1 | door opening or closing: door table `+6` / `+8` (A5 `-$8E0`), 10260 for door textures 0–5, 10640 for 6; at the door |
+| 10310, 10312 | 0 | crystal shatters; crystal discharges and hits nothing (not 68, 69) |
+| 10330 | 0 | item taken by stepping on it (CODE 7 @13632) |
+| 10340 (2), 10500 (2) | 1 | swarm bite, level 9 / elsewhere (A5 `-$772` table; hard left or right at random) |
+| 10510 | 2 | points scored for an item’s first pickup (CODE 6 @8206) |
+| 10540 | 0 | before a corpse conversation; JT 234 waits for it to finish |
+| 10550 | 0 | drinking a potion |
+| 10570 | 0 | violet pod bursts |
+| 10610 | 0 | damage absorbed by the Pale Violet shield (JT 237) |
+| 10660 | 2 | the god wakes: the 132-hour deadline |
+| 10680 | 1 | level 24 arena exit opens (JT 167, at the exit) |
+| 10710, 10720 | 2; 0 | bomb detonates with the player inside (clock); the winning end sequence (JT 143) plays 10710 then 10720 |
+| catalog `+$14` / `+$16` | 1 / 2 | creature pain / death cry (CODE 7 @2536) |
+| catalog `+$18` | 2 | creature death animation finished (CODE 7 @1188) |
+| catalog `+$40` / `+$42` | 1 | creature attack / projectile launch (CODE 7 @4288 / @4654) |
+| catalog `+$44` | 2 | creature projectile ends (CODE 7 @354) |
+| JT 237’s sound argument | 0 | the player is hurt, as passed by the caller |
+
+Creature sounds come from the catalog (A5 `-$104A`), per type, in
+the order `+$14` pain, `+$16` death, `+$18` fall, `+$40` attack, `+$42`
+launch, `+$44` projectile end; −1 means none. For example the Headless
+is 10020, 10010, −1, −1, 10050, 10060.
+
+---
+
 ## Player movement
 
 Player step is applied in the VBL (CODE 1 @642 → @902 → @998),
@@ -4104,8 +4225,8 @@ What remains, ranked by engine impact — see also **Still open** in
 2. **t0 / t1 field details** inside the 9,112-byte block. t2 at
    `+0x025C` is the world-item tree. t3 command/position are under
    **Doors**.
-3. **Sound** (the engine, not the resources), text and dialog
-   rendering, and how the Speak dialog draws its two display items.
+3. Text and dialog rendering, and how the Speak dialog draws its
+   two display items.
 
 The catalog, the inventory tree, pickup/drop accumulators, the
 weapon table, the fire path, the 640×480 window rectangles, door

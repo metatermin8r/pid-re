@@ -919,3 +919,14 @@ were run. Reports live under `reference/docs/`.
   authored and fully connected. Earlier readings took it for the
   playfield; the lesson is to follow what the load path does to a
   level before trusting the bytes on disk.
+- **2026-12-01 (sound)** — Read the sound engine in CODE 2 and every
+  call site (33 calls to JT 95, 9 to JT 162, 2 to JT 163, matching the
+  call graph). A sound id is a group of up to five consecutive
+  resources played at random; three channels split the player’s
+  sounds, creatures’ and the world’s; a busy channel is taken over by
+  a louder sound under a ±64 rule; loudness falls linearly to a floor
+  of 32 and stereo pans by the relative angle, front and back alike;
+  the speed mode changes pitch. The mixing routine ran in the
+  emulator for 792 cases against the formulas; the first run caught
+  a detail the model had wrong (mono clamps the returned loudness to
+  255, not only the level).

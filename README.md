@@ -89,8 +89,13 @@ Solved to implementation depth. Numbers and sites live in `docs/FORMAT.md`.
   it, test `dark` / `lock`, stop. Typed input matches keywords by
   Ratcliff/Obershelp similarity above 80%, and only the last word
   counts.
-  86 `'snd '` resources extract as 8-bit mono; the sound *engine*
-  is still open.
+- **Sound.** 86 `'snd '` resources (8-bit mono). JT 95 plays an id or
+  one of up to five consecutive variants at random, on one of three
+  channels (yours, creatures, world). Loudness is full within a cell,
+  falls linearly to a floor of 32/256 at 3.5 cells, and stereo pans
+  left / right from the angle (front and back sound alike). Doors,
+  weapons, creatures, crystals, potions and triggers each have a
+  documented sound; the knife has none.
 - **Endgame.** Trigger 22 on L17 places the Nuclear Device; it can
   only be armed on level 24, a 12-wave arena whose immune guardian
   (type 14, JT 246) becomes killable on the last wave and drops the
@@ -125,7 +130,7 @@ byte). Text is Mac Roman. Cell is `$400` (1024) world units.
 `type_addl` 134/135 (no reader); the `+$1B8` (440) poke (probable
 bug); the 11,372 trailing packed bytes; JT 225 / 218 / 226;
 inventory state bits 2–15; the Red Velvet Bag’s weightlessness;
-WDEF 128; the sound engine.
+WDEF 128.
 
 ---
 
@@ -208,9 +213,10 @@ checks: the Cedar Box timer, the weapon damage formula, how a hit
 changes a creature's HP, the creature pathfinder (run on the
 shipped levels against the documented model, route for route), the
 corpse-conversation interpreter (every script, through the game's
-own decoder and interpreter), and the Labyrinth generator (six
-seeds cell for cell, plus a search showing the stored L13 is seed
-`$B400`'s maze). `PidEmulator.hook()` turns a
+own decoder and interpreter), the Labyrinth generator (six seeds
+cell for cell, plus a search showing the stored L13 is seed
+`$B400`'s maze), and sound mixing (loudness and stereo levels over
+distance and angle). `PidEmulator.hook()` turns a
 Python function into a callable address, for routines the game
 reaches through a pointer such as the Speak dialog callbacks.
 Each sets up the smallest state the routine reads and prints PASS

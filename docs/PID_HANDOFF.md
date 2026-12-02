@@ -153,7 +153,8 @@ Full historical table, including earlier harvest dead ends:
 | STR# 2001 types 8, 9, 13 | No in-game names. Masks settled (see Corrections). Not seen in game for this project. |
 | `+$1B8` (440) monster-frequency poke | Gated on the twelfth level-24 wave. The unindexed write is a probable original bug; confirm before replicating. |
 | 11,372 trailing packed bytes | Resource 192 leftover after declared count, starts `13 14 15 16`. UNKNOWN. Not missing tile data. Resource 191’s tail is 11,359 bytes; unexamined. |
-| Pickup, drop, looting | Done in the port by Sep 19; the code facts behind it are in FORMAT **Pickup, drop and Search** where checked. The sound engine remains. |
+| Pickup, drop, looting | Done in the port by Sep 19; the code facts behind it are in FORMAT **Pickup, drop and Search** where checked. |
+| Sound engine | **CLOSED.** JT 95: variants (up to 5 consecutive ids), three channels (player / creatures / world) with a loudness-based interrupt rule, linear distance falloff with a floor of 32, left / right pan from the angle, pitch from the speed mode. Event-to-sound table in FORMAT **Sound**. `check_claims.py sound_mix`. |
 | Corpse conversations (`scri`) | **CLOSED.** Bytecode for a six-instruction interpreter (JT 21); keyword match by Ratcliff/Obershelp score above 80 on the last typed word; per-corpse state word at player `+$1B2`; `dark` / `lock` tests. `check_claims.py scri_interpreter`. FORMAT `scri` 128–157. |
 | State word bits 2–15 | No isolated reader. Fourteen unused bits is a lot of room. |
 | Long-range shots healing | Settled in code; not yet observed in game. |

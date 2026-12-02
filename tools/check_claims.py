@@ -612,6 +612,50 @@ def check_labyrinth(emu: PidEmulator) -> bool:
     return ok and distinct == len(layouts) and seeds == [0xB400]
 
 
+# ---------------------------------------------------------------- sound mixing
+def sound_mix_model(distance: int, angle: int, stereo: bool) -> tuple[int, int | None, int | None]:
+    """docs/FORMAT.md's reading of CODE 2 @20580: (loudness, left, right)."""
+    if distance < 0x400:
+        loud = 0x100
+    else:
+        loud = max(0x20, int((0x1000 - distance) * 0x100 / 0x1000))   # divs truncates
+    if not stereo:
+        loud = 0xFF if loud == 0x100 else loud              # mono clamps the result too
+        return loud, loud, None
+    s = (angle + 0x80) & 0x1FF                          # CODE 4 @4 (JT 144) wraps to 0..511
+    if s > 0x100:
+        s = 0x200 - s
+    right = loud if s < 0x81 else (loud * (0x100 - s)) >> 7
+    left = (s * loud) >> 7 if s < 0x80 else loud
+    return loud, left, right
+
+
+def check_sound_mix(emu: PidEmulator) -> bool:
+    """CODE 2 @20580: loudness from distance, left/right levels from the relative angle."""
+    stereo_flag = A5 - 0x1AAA
+    out = emu.alloc(4)
+    ok, cases = True, 0
+    for stereo in (False, True):
+        emu.write(stereo_flag, b"\x01" if stereo else b"\x00")
+        for distance in (0, 512, 1023, 1024, 1500, 2048, 3000, 3583, 3584, 4096, 8192, 30000):
+            for angle in range(-512, 513, 32):
+                emu.write(out, b"\xAA\xAA\xAA\xAA")
+                loud = s16(emu.call("CODE 2 @20580", distance, angle, out, out + 2)["d0"].to_bytes(4, "big")[2:])
+                left, right = s16(emu.read(out, 2)), s16(emu.read(out + 2, 2))
+                want = sound_mix_model(distance, angle, stereo)
+                got = (loud, left, right if stereo else None)
+                cases += 1
+                if got != want:
+                    ok = False
+                    if cases < 400:
+                        print(f"  BAD stereo={stereo} d={distance} a={angle}: code {got}, model {want}")
+    for d, a in [(0, 0), (2048, 0), (2048, 128), (2048, 384), (2048, 256), (9000, 64)]:
+        loud, left, right = sound_mix_model(d, a, True)
+        print(f"  distance {d:5d}, angle {a:3d}: loudness {loud:3d}, left {left:3d}, right {right:3d}")
+    print(f"  {cases} cases, mono and stereo: {'all match' if ok else 'DIFFER'}")
+    return ok
+
+
 CHECKS = {
     "cedar_timer": check_cedar_timer,
     "weapon_damage": check_weapon_damage,
@@ -619,6 +663,7 @@ CHECKS = {
     "creature_path": check_creature_path,
     "scri_interpreter": check_scri_interpreter,
     "labyrinth": check_labyrinth,
+    "sound_mix": check_sound_mix,
 }
 
 
