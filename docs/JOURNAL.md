@@ -1126,3 +1126,26 @@ were run. Reports live under `reference/docs/`.
     preferences checksum, save offsets, file errors, proficiency slots
     and the crystal table (now in FORMAT: the Black Crystal does
     10,000–10,999).
+- **2026-12-02 (Toolbox code)** — Read all 173 uncited functions that
+  call the Toolbox (22.9 KB), in four groups, and folded them into the
+  Helper index (now 300 rows). The claims I tested held. Corrections:
+  - **The arming code is 6580334.** The Bomb Code file's 2870334 is
+    the briefing; the game compares with a string at CODE 2 @11598,
+    and a dead teammate (`scri` 151) says the first three digits
+    changed from 287 to 658.
+  - `clut` 256 is the About box's credits script, not a Pascal string.
+    The About box (JT 97) was undocumented.
+  - Every alert does not go through JT 289; JT 265 puts up ALRT
+    128/129. JT 299, not JT 297, reallocates the offscreen. JT 178's
+    table dims the paused view; there is no CopyBits snapshot.
+  - The Messages ring is a handle; A5 `-$159A` is a GDevice handle
+    (renamed `screen_device`).
+
+  New behaviour: Escape never cancels a dialog (the branch ANDs with
+  0); a click on a background panel also acts; no window has a close
+  box; the view dims while paused; panel colours follow the Color
+  control panel; start-up checks and their messages; the preferences
+  file's name and place; the menu enabling rules. CODE 9 is the game's
+  own GWorld layer (with two latent bugs), CODE 10 SANE glue, CODE 12
+  and 13 the C library's I/O and drivers, CODE 16 maths. The runtime's
+  names are MPW-style, so "Think C" may be wrong.

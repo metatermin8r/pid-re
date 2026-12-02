@@ -154,6 +154,10 @@ Honest list. These do **not** match the original’s rule.
 
 ## TODO (gaps in the source prompt, not invented)
 
+- **Interface behaviour worth copying** (FORMAT **Interface windows**,
+  **Dialogs and alerts**): a click on a panel that is not in front
+  also acts; the view dims while paused; the arming code is 6580334;
+  Escape does not cancel the original's dialogs.
 - **Points raise max health.** Each scoring pickup sets max HP to
   `60 + 20 × ⌊points / 4⌋` when that is higher (FORMAT **Pickup,
   drop and Search**, Score). Check the port does this.

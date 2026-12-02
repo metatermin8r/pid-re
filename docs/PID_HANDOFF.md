@@ -7,10 +7,10 @@ still open.
 
 **State at close-out (2 December 2026).** Reverse engineering of the
 game is complete: every gameplay system, dialog and player-visible
-part of the Mac shell is read, and 78 % of the 68020 code is cited,
-including every function in CODE 1–8 that makes no Toolbox calls
-(FORMAT **Helper index**). The rest is Toolbox-heavy window and
-dialog code, the libraries in CODE 9–16 and the C runtime. `tools/check_claims.py`
+part of the Mac shell is read, and 97 % of the 68020 code is cited.
+Every function that calls the Toolbox is read too (FORMAT **Helper
+index**); what is left is library code without Toolbox calls in
+CODE 12, 13, 14 and 16, and the C runtime. `tools/check_claims.py`
 holds 20 checks that run the game’s own code against models of what
 the docs say. `tools/export_reference.py` turns those models into
 test data for a port (`docs/REFERENCE_DATA.md`).
@@ -123,6 +123,7 @@ counts, which are unique per colour and therefore unambiguous.
 | Index 0 is the transparent colour | It is padding and is discarded. Index 2 is transparent. |
 | STR# 2008[0] is a general unequipped default | Empty-magazine label only. Ids outside 51–57 never reach it. |
 | Copy protection runs at startup and quits on failure | Patched out of this copy (CODE 2 @4292 `bra.w`, originally `beq.w` by the checksum); the VBL's CODE 2 checksum is bypassed too (CODE 1 @918). |
+| The arming code is 2870334 | The game accepts only 6580334 (CODE 2 @11598). 2870334 is the briefing in the Bomb Code file; `scri` 151 tells the player about the change. |
 
 Full historical table, including earlier harvest dead ends:
 `docs/FORMAT.md` **Disproven**.
@@ -176,6 +177,7 @@ Kept for the record; do not re-open without new bytes.
 | Palette effects | **CLOSED.** JT 199 fades (4-tick steps, 16 ticks per level change each way), JT 203–206 flashes by damage class with an 8-tick step back, the IR goggles' orange tint, a fade to white in the winning sequence. Class 1 hits (and the Green Crystal) shake the view (JT 251) instead of flashing. `check_claims.py palette`. FORMAT **Palette effects**. |
 | View window and game start | **CLOSED.** Drag-resizing keeps 4:3, width a multiple of 16 from 128 up to a memory-derived limit (JT 114); the field of view is fixed at every size; Low Resolution halves the frame. Start order: Saved Games (JT 139, modeless) → copy protection (patched out in this copy) → main loop; Begin (JT 77), New Game (JT 78: first empty slot, template, credits), Delete (JT 90 / 82). From reading (Toolbox and SANE calls), not emulated. |
 | Game-logic leftovers | **CLOSED.** All 127 small uncited functions in CODE 1–8 read and indexed (FORMAT **Helper index**). New behaviour found: points raise max HP (60 + 20 per 4 points); the fade colours use a different `clut` per level; crystals roll damage; Saved Games repair on open; the preferences checksum; Shift glances and Command strafes. Copy protection and the VBL integrity check are patched out of this copy. Checked: `check_claims.py integrity_checksum` (CODE 2 matches `scri` 156 only with `beq.w` back at @4292), `player_step`, `keys`, `helpers`. |
+| Toolbox code | **CLOSED.** All 173 uncited functions that call the Toolbox read and indexed (FORMAT **Helper index**): the game windows and panels, the About box, the dialog filter, the preferences file, start-up checks, menus, the offscreen layer (CODE 9) and the libraries (CODE 10, 12, 13, 16). Found: the arming code the game accepts is **6580334**, not the briefing’s 2870334; Escape never cancels a dialog (Command-period does); a click on a background window also acts; the view dims while paused; `clut` 256 is the About box’s credits. Read, not emulated. |
 | Port reference data | **DONE.** `tools/export_reference.py` writes 17 JSON files of known-correct cases (all from models the checks match against the code; `check_claims.py reference` replays samples) to git-ignored `reference/port/`; C# classes in `tools/generated/PidReference.cs`. `docs/REFERENCE_DATA.md`. |
 | Interface dialogs | **CLOSED.** Every DLOG/ALRT mapped to its opener. Statistics formulas (`check_claims.py statistics`; the accuracy bonus starts at 60 %, not 50 %), preferences and what reads them, the save-rune rule (JT 230), copy protection and the VBL integrity check (both patched out in this copy: CODE 2 @4292 `bra.w`, CODE 1 @918 `bra.b`), the typed codes (CARNAGE, TURBO, ANYWHERE, RESET, LEFT, RIGHT). DLOG 2009, 5000 and ALRT 27309 have no opener. FORMAT **Dialogs and alerts**. |
 | Sound engine | **CLOSED.** JT 95: variants (up to 5 consecutive ids), three channels (player / creatures / world) with a loudness-based interrupt rule, linear distance falloff with a floor of 32, left / right pan from the angle, pitch from the speed mode. Event-to-sound table in FORMAT **Sound**. `check_claims.py sound_mix`. |

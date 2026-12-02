@@ -75,6 +75,10 @@ shows the statistics dialog at any time.
       Search**, Score).
 - [ ] Statistics: at 50–59 % overall accuracy the Accuracy Bonus is
       +0. At 60 % it is +2 (**Statistics**).
+- [ ] The Nuclear Device on level 24 refuses the Bomb Code file's
+      2870334 (“…The rest of your team must have changed it…”) and
+      arms with **6580334**, the code a dead teammate gives
+      (**Bomb Code**).
 - [ ] **RESET** (typed) sets the 132-hour clock back to zero.
 - [ ] **LEFT** / **RIGHT** (typed) set handedness (player `+$51`). What
       changes on screen is not traced: note it.
@@ -97,6 +101,14 @@ shows the statistics dialog at any time.
       a different one.
 - [ ] **Expert Mode** stops the first-pickup and first-corpse
       explanations.
+- [ ] Escape does not cancel a dialog; Command-period does
+      (**Dialogs and alerts**, Keys in dialogs).
+- [ ] One click on REST / SEARCH / MAP in a window that is not in
+      front both brings it forward and does the action.
+- [ ] The 3D view goes dim while the game is paused (another window in
+      front, or the Saved Games or Save dialog open).
+- [ ] The About box (Apple menu) shows the logo with the credits
+      scrolling under it, and closes on a click or key.
 
 ## Left over from earlier sessions
 
