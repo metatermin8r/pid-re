@@ -1,10 +1,10 @@
 # reference/
 
-Local output derived from **your** copy of Pathways Into Darkness.
-Nothing in this directory is committed except this README, `INDEX.md`,
-and written analysis (inventories, offset tables, round notes).
-
-Regenerate the ignored subdirectories:
+Local output made from **your** copy of Pathways Into Darkness: art,
+sounds, levels, decoded scripts, resource dumps, decompiled code and
+analysis notes. Git ignores everything here except this README. The
+docs sometimes point at files in here; those exist only once you have
+run the tool that makes them.
 
 | Directory | Tool | Command |
 |---|---|---|
@@ -18,7 +18,7 @@ Regenerate the ignored subdirectories:
 | `palettes/` | `tools/round8_shapes.py` | `python tools/round8_shapes.py` |
 | `shapes/` | `tools/round9_shapes.py` | `python tools/round9_shapes.py` |
 | `aleph_shapes/` | `tools/round9_aleph_shapes.py` | `python tools/round9_aleph_shapes.py` (needs AOPID, not PID) |
-| `saves/` | — | **FLAG: not regenerable.** User-captured saves / Bomb Code. |
+| `saves/` | — | **Not regenerable.** Saves captured while playing; keep your own backups. |
 | `scri/` | — | **FLAG: no writer in `tools/`.** Raw `scri` blobs; read them from the app rsrc. |
 | `dpin_128.bin` | — | **FLAG: no writer in `tools/`.** Extract `dpin` 128 from the app rsrc. |
 | `dpin_blockmap_*.png` | `tools/blockmap.py` | `python tools/blockmap.py` (needs `dpin_128.bin`) |

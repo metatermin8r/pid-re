@@ -8,7 +8,8 @@ save format, disproven claims, open items, and vertical constants.
 
 ## 3. Hard constraints
 
-1. **No game data in git.** `data/` is gitignored. Commit `checksums.txt` instead.
+1. **No game data in git.** `data/` is gitignored, and so is everything the
+   tools write (`reference/`, `out/`, `ghidra/`). Commit `checksums.txt` instead.
 2. **No GPL code in this project.** Aleph One is GPL. Reading it to understand the
    problem domain is fine. Copying or closely transliterating it is not.
 3. **Never invent an offset.** Cite the CODE id and file offset, or mark the

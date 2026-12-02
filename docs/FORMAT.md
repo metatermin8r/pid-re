@@ -6023,7 +6023,9 @@ transcriptions of their sources.
 | Ben Semmler | Torch 0.9.1 docs: sector types, corpse → `scri`, item-group theory, “duplicate pillar item number crashes” |
 | Chuck Gray | Dead Scripts dump; XOR description (counter starts at offset 2, not 4) |
 | Alan Earhart | PID Maps folder: Descriptions, Hex reps_notes, heights |
-| Alain Roy | save / item ID notes (`ItemCheatFile`); Pathways Into Cheating DITL/STR# field names |
+| Alain Roy | Pathways Into Cheating (saved-game editor) DITL/STR# field names; the game’s own credits name him with Jason Jones for the Power Macintosh version |
+| Pou Lee, Micah Anderson | item cheat file v3.10 (`ItemCheatFile`): item ids and save offsets, with Gabriele Callari’s elapsed-time offset |
+| David Reevely | FAQ / walkthrough (1994): what each level holds |
 | W'rkncacnter | AOPID 1.4 (`Shapes.shpA`) used as decoded-art reference only |
 
 ---

@@ -55,7 +55,7 @@ not in this section is a hypothesis until verified against bytes.
 |---|---|
 | v1.1 (68k) | Earliest widely available build |
 | v2.0 (68k) | Latest original build |
-| PowerPC conversion | Alain Roy credited with this work |
+| PowerPC conversion | Alain Roy and Jason Jones (the game’s own credits) |
 | Demos v1.0, v2.0, "Version A1" | Separate Map files, different level sets |
 | Japanese localization | Same structure, different text |
 | macOS Cocoa port | Man Up Time, LLC; free; Bungie-sanctioned |
@@ -97,7 +97,8 @@ FairPlay-encrypted and will not disassemble.
 
 ## 3. Hard constraints
 
-1. **No game data in git.** `data/` is gitignored. Commit `checksums.txt` instead.
+1. **No game data in git.** `data/` is gitignored, and so is everything the
+   tools write (`reference/`, `out/`, `ghidra/`). Commit `checksums.txt` instead.
 2. **No GPL code in this project.** Aleph One is GPL. Reading it to understand the
    problem domain is fine. Copying or closely transliterating it is not. This project
    targets a permissive license so the engine can be distributed the way Daggerfall

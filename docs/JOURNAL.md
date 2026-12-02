@@ -7,8 +7,8 @@ of how we got there, in the order the facts arrived. The machine-readable
 spec is `docs/FORMAT.md` and `formats/pid_level.ksy`.
 
 All parsers here were written from the byte layout. Loren Petrich, Ben
-Semmler, Chuck Gray, Alan Earhart and Alain Roy named the fields; their
-code is not in this repository.
+Semmler, Chuck Gray, Alan Earhart, Alain Roy, Pou Lee and Micah Anderson
+named the fields; their code is not in this repository.
 
 ---
 
@@ -24,7 +24,7 @@ The working copy is v2.0 from `Pathways_1995.dsk`. Demo, v1.1 installer
 floppies, and the Japanese disks were harvested for comparison. Fan
 notes from the Pathways extras CD (Petrich’s `PIDMapReader.h`, Semmler’s
 Torch docs, Gray’s Dead Scripts, Earhart’s Descriptions / height list,
-Roy’s ItemCheatFile) were read as hypotheses and then checked against
+Lee and Anderson’s ItemCheatFile) were read as hypotheses and then checked against
 bytes. Aleph One / Marathon formats were not used; they are not
 compatible.
 
