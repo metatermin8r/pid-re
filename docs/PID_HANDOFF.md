@@ -154,7 +154,8 @@ Full historical table, including earlier harvest dead ends:
 | STR# 2001 types 8, 9, 13 | No in-game names. Masks settled (see Corrections). Not seen in game for this project. |
 | `+$1B8` (440) monster-frequency poke | Gated on the twelfth level-24 wave. The unindexed write is a probable original bug; confirm before replicating. |
 | 11,372 trailing packed bytes | Resource 192 leftover after declared count, starts `13 14 15 16`. UNKNOWN. Not missing tile data. Resource 191’s tail is 11,359 bytes; unexamined. |
-| Pickup, drop, looting | Done in the port by Sep 19; the code facts behind it are in FORMAT **Pickup, drop and Search** where checked. Conversations (the `scri` interpreter) and the sound engine remain. |
+| Pickup, drop, looting | Done in the port by Sep 19; the code facts behind it are in FORMAT **Pickup, drop and Search** where checked. The sound engine remains. |
+| Corpse conversations (`scri`) | **CLOSED.** Bytecode for a six-instruction interpreter (JT 21); keyword match by Ratcliff/Obershelp score above 80 on the last typed word; per-corpse state word at player `+$1B2`; `dark` / `lock` tests. `check_claims.py scri_interpreter`. FORMAT `scri` 128–157. |
 | State word bits 2–15 | No isolated reader. Fourteen unused bits is a lot of room. |
 | Long-range shots healing | Settled in code; not yet observed in game. |
 | Item id 9 (Red Velvet Bag) | Named in STR# 2000[9]. JT 217 skips its w3 and does not descend, so it and its contents weigh nothing. Name known; behaviour unexplained. |

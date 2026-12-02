@@ -83,7 +83,12 @@ Solved to implementation depth. Numbers and sites live in `docs/FORMAT.md`.
   (JT 16) is a breadth-first search in an 8 × 8 window that reads
   cell types but never walls, re-run whenever you change cell;
   creature movement has no wall test of its own. Corpse
-  dialogue: 28 `scri` scripts, XOR, `scri_id = 128 + TypeAddl`.
+  dialogue: 28 `scri` scripts, XOR, `scri_id = 128 + TypeAddl`. They
+  are bytecode for a six-instruction interpreter (JT 21): say a line,
+  prompt, jump on a per-corpse state word saved with the game, set
+  it, test `dark` / `lock`, stop. Typed input matches keywords by
+  Ratcliff/Obershelp similarity above 80%, and only the last word
+  counts.
   86 `'snd '` resources extract as 8-bit mono; the sound *engine*
   is still open.
 - **Endgame.** Trigger 22 on L17 places the Nuclear Device; it can
@@ -116,7 +121,7 @@ byte). Text is Mac Roman. Cell is `$400` (1024) world units.
 `type_addl` 134/135 (no reader); the `+$1B8` (440) poke (probable
 bug); the 11,372 trailing packed bytes; JT 225 / 218 / 226;
 inventory state bits 2–15; the Red Velvet Bag’s weightlessness;
-WDEF 128; the `scri` conversation interpreter; the sound engine.
+WDEF 128; the sound engine.
 
 ---
 
@@ -196,8 +201,12 @@ FORMAT.md, "Reading the 68k / 68020 binary").
 
 `tools/check_claims.py` holds claims from FORMAT.md as runnable
 checks: the Cedar Box timer, the weapon damage formula, how a hit
-changes a creature's HP, and the creature pathfinder (run on the
-shipped levels against the documented model, route for route).
+changes a creature's HP, the creature pathfinder (run on the
+shipped levels against the documented model, route for route), and
+the corpse-conversation interpreter (every script, through the
+game's own decoder and interpreter). `PidEmulator.hook()` turns a
+Python function into a callable address, for routines the game
+reaches through a pointer such as the Speak dialog callbacks.
 Each sets up the smallest state the routine reads and prints PASS
 or FAIL:
 

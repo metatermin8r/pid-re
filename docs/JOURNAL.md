@@ -894,3 +894,15 @@ were run. Reports live under `reference/docs/`.
   different. The two oddities it predicts (routes through the cut
   secret doors, and through a void corner at a diagonal pinch) are
   in the named cases.
+- **2026-12-01 (conversations)** — The `scri` resources were known
+  only as XOR-encoded dialogue. Decoded, they are bytecode: a header,
+  a few hundred instructions and a string table. JT 92 loads a
+  script, JT 19 decodes it, JT 21 runs six opcodes (test, state
+  jump, say, prompt, set state, event) with four callbacks for the
+  Speak dialog. Typed input is matched by a Ratcliff/Obershelp
+  score above 80, case-folded, and because the best score resets
+  per word only the last word counts. A per-corpse state word at
+  player `+$1B2` is saved with the game. To check the reading, the
+  emulator gained Python hooks for routines the game calls through
+  pointers, and every script ran through the game’s own decoder and
+  interpreter against a model of it.

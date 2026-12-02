@@ -776,6 +776,109 @@ Stubs 156/157 are 14 bytes; published “Mumble, mumble…” is not in 156.
 
 Stubs do **not** share a 14-byte prefix with the bodies. They start
 `00 00` and both contain `35 5c` at offset 8. First u16 is 0, not 14.
+No corpse uses them, which is as well: JT 19 decodes `length − 2`
+bytes and would run away on a length of 0.
+
+#### Decoded layout
+
+| offset | size | field |
+|---|---|---|
+| 0 | u16 | total length (not encoded) |
+| 2 | u16 | number of strings (all 28 agree; nothing reads it) |
+| 4 | u16 | offset of the string table |
+| 6 | u16 | number of speaker codes (1 in all 28) |
+| 8 | u16 | offset of the code, counted from `+4` |
+| 10 | 4 | speaker code: `nazi` (128–145), `dude` (146–152), `cubn` (153–155). No code reads it |
+| `4 + [8]` | — | instructions, ending exactly at the string table |
+| `[4]` | — | NUL-terminated Mac Roman strings, indexed from 0 |
+
+The decode is JT 19 (CODE 1 @4212): from offset 2, byte `i` ^=
+`i & $FF`.
+
+#### Running a conversation
+
+Tab or keypad `*` with the Yellow Crystal readied and fully charged
+reaches JT 234 (CODE 6 @8056; see **Pickup, drop and Search**). On a
+corpse sector (nibble 6, `type_addl < $80`) it calls JT 92 (CODE 2
+@17388) with the corpse index n:
+
+1. `_GetResource('scri', $80 + n)`, `_MoveHHi`, `_HLock`; JT 19
+   decodes it in place. `_ReleaseResource` at the end throws the
+   decoded copy away, so the next talk decodes a fresh one.
+2. A 28-byte context: `+0` code pointer, `+4` string count, `+6`
+   string table pointer, `+10` the **state word**, `+12` input
+   (CODE 2 @18060), `+16` say (@18340), `+20` event (@18394), `+24`
+   test (@18406).
+3. The state word is player `+$1B2 + n × 2`: one word per corpse,
+   saved with the game, copied in before and back after.
+4. DLOG 2001 (DITL 2002: **Speak**, **Bye**, two display items, the
+   text field, “Ask About”), then the interpreter, JT 21.
+
+#### Instructions (JT 21, CODE 1 @4290)
+
+Jumps are relative to the start of the instruction.
+
+| op | size | layout | does |
+|---:|---:|---|---|
+| 0 | 8 | `00 xx tttt oo` | if test `tttt` is true, jump `oo`; else next (CODE 1 @4498) |
+| 1 | 8 | `01 xx mm vv oo` | if `state & mm == vv`, jump `oo`; else next. Mask 0 is a plain goto (@4540) |
+| 2 | 4 | `02 nn ii` | say string `ii`, or one of the `nn` strings from `ii` picked with `_Random` (@4582, @18340) |
+| 3 | 6 + 2(k + c) | `03 k c xx ii` + `k + c` offsets | prompt; match the typed words against the `c` keywords at string `ii + k` (@4636). No match: continue after the offsets |
+| 4 | 6 | `04 xx mm vv` | `state = (state & ~mm) \| vv` (@4914) |
+| 5 | 6 | `05 xx eeee` | event `eeee`; `'STOP'` ends the conversation (@4962) |
+
+`xx` bytes are not read. Op 3’s `k` is 0 in every script, and its
+input routine ignores it. Op 2 only sets the text the dialog shows,
+so consecutive says leave the last one on screen.
+
+**Tests** (@18406): `'dark'` is true unless a Flashlight (id 2) is
+at the top level of the inventory (JT 224 with 1) and on (state
+bit 0); `'lock'` is true while player `+$1AE`, the trigger-23 door
+timer, runs. **Any other code tests true.** Each is used once:
+`'dark'` by scri 138 (L9 (9,17), on “We Can See In The Dark… Can
+You?”), `'lock'` by scri 153 (L18 (30,3), two cells from trigger 23
+at (29,5)). **Events** (@18394) do nothing; only `'STOP'` matters,
+and the interpreter tests it itself.
+
+#### Matching what the player types (op 3)
+
+1. The input routine (CODE 2 @18060) reads the text field (at most
+   40 characters) when Speak is pressed and converts it to a C
+   string (JT 70). Bye (item 2) ends the conversation.
+2. Exactly `bye`, lower case, ends it too (`strcmp` JT 341 against
+   CODE 1 @4910). “Bye” is matched like any other word.
+3. The text is split with `strtok`: the first word on space, CR or
+   tab (CODE 1 @4906), later words on space only (@4904).
+4. Each word is scored against every keyword: `matched × 200 /
+   (len(word) + len(keyword))` (CODE 1 @6056, `muls.w #$C8`, `divs.l`
+   at @7760). `matched` is the Ratcliff/Obershelp count (@6152):
+   the longest common run, then the same on the pieces to its left
+   and right, with A–Z folded to lower case (JT 333). A later keyword
+   needs a strictly higher score to win.
+5. The best score is **reset for every word** (@4762), so **only
+   the last word counts**: “tell me your name” finds `name`; “name
+   please” matches nothing.
+6. A score above 80 (`cmpi.w #$50` / `ble`, @4842) jumps through the
+   offset table; otherwise execution continues after it.
+
+Examples: `Name`, `nam`, `nme` and `names` all match `name` (100,
+85, 85, 88); `dead` against `death` scores 66 and fails.
+
+#### What the 28 scripts use
+
+396 says (372 fixed; 14 pick one of two, 10 one of three), 29
+prompts, 383 state jumps (372 plain gotos), 12 state writes, 2
+tests and 28 `STOP`s, one per script. Nine scripts (128, 130, 131,
+132, 135, 146, 151, 152, 154) keep a one-bit flag in the state
+word; scri 144 (L14 (16,1)) steps bits 0–1 through 0, 1, 2.
+
+Checked by running the code: `tools/check_claims.py
+scri_interpreter` decodes every script with JT 19 and runs it with
+JT 21, the four callbacks replaced by Python hooks, against a model
+of this section: every keyword of every script, plus mixed-case,
+multi-word, misspelt, nonsense and “Bye” inputs, with the tests
+both ways and two starting states. 56 runs, 1,349 prompts answered,
+no difference.
 
 ---
 
@@ -3915,7 +4018,8 @@ switch, and the Alien Gemstone drop; the Nuclear Device, the
 132-hour deadline and the six endings; creature immunity masks
 (types 8, 9, 13); wake callers (no wake on doors or gunfire);
 respawn on every step; the “fifth bank” (it is `-$17FA`); creature
-pathing (JT 16, `check_claims.py creature_path`).
+pathing (JT 16, `check_claims.py creature_path`); corpse
+conversations (the `scri` interpreter, JT 21, `scri_interpreter`).
 
 Working-state list and methodology: `docs/PID_HANDOFF.md`.
 Port mapping: `docs/UNITY_PORT.md`.
@@ -3936,8 +4040,8 @@ What remains, ranked by engine impact — see also **Still open** in
 2. **t0 / t1 field details** inside the 9,112-byte block. t2 at
    `+0x025C` is the world-item tree. t3 command/position are under
    **Doors**.
-3. **Conversations** (the `scri` interpreter and UI), **sound**
-   (the engine, not the resources), text and dialog rendering.
+3. **Sound** (the engine, not the resources), text and dialog
+   rendering, and how the Speak dialog draws its two display items.
 
 The catalog, the inventory tree, pickup/drop accumulators, the
 weapon table, the fire path, the 640×480 window rectangles, door

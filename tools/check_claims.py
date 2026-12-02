@@ -319,11 +319,199 @@ def check_creature_path(emu: PidEmulator) -> bool:
     return ok and mism == 0
 
 
+# ---------------------------------------------------------------- corpse conversations
+SCRI_EXIT = "bye"
+
+
+def scri_decode(raw: bytes) -> bytes:
+    """JT 19 (CODE 1 @4212): bytes from offset 2 XOR (i & $FF), i counting from 0."""
+    return raw[:2] + bytes(c ^ (i & 0xFF) for i, c in enumerate(raw[2:]))
+
+
+def scri_string(d: bytes, n: int) -> bytes:
+    """String n of the table at header +4 (JT 20 skips n NUL-terminated strings)."""
+    o = int.from_bytes(d[4:6], "big")
+    for _ in range(n):
+        o = d.index(b"\0", o) + 1
+    return d[o:d.index(b"\0", o)]
+
+
+def scri_similarity(a: bytes, b: bytes) -> int:
+    """CODE 1 @6152: Ratcliff/Obershelp matched-character count, ASCII case folded (JT 333)."""
+    fold = lambda c: c + 32 if 0x41 <= c <= 0x5A else c          # noqa: E731
+    best = bi = bj = 0
+    for i in range(len(a)):
+        for j in range(len(b)):
+            k = 0
+            while i + k < len(a) and j + k < len(b) and fold(a[i + k]) == fold(b[j + k]):
+                k += 1
+            if best < k:
+                best, bi, bj = k, i, j
+    if best == 0:
+        return 0
+    total = best
+    if bi and bj:
+        total += scri_similarity(a[:bi], b[:bj])
+    if best + bi < len(a) and best + bj < len(b):
+        total += scri_similarity(a[bi + best:], b[bj + best:])
+    return total
+
+
+def scri_tokens(text: bytes) -> list[bytes]:
+    """C strtok: first token split on ' \\r\\t', later tokens on ' ' only (CODE 1 @4744, @4822)."""
+    out, pos, delims = [], 0, b" \r\t"
+    while True:
+        while pos < len(text) and text[pos] in delims:
+            pos += 1
+        if pos >= len(text):
+            return out
+        start = pos
+        while pos < len(text) and text[pos] not in delims:
+            pos += 1
+        out.append(text[start:pos])
+        pos += 1
+        delims = b" "
+
+
+def scri_model(d: bytes, inputs: list[bytes], test, state: int) -> tuple[list, int]:
+    """docs/FORMAT.md's reading of the interpreter, JT 21 (CODE 1 @4290)."""
+    w = lambda o: int.from_bytes(d[o:o + 2], "big")                 # noqa: E731
+    sw = lambda o: int.from_bytes(d[o:o + 2], "big", signed=True)   # noqa: E731
+    pc, out, inputs = 4 + w(8), [], list(inputs)
+    for _ in range(200000):
+        op = d[pc]
+        if op == 0:                                    # test, jump if true
+            code = d[pc + 2:pc + 6]
+            r = test(code)
+            out.append(("test", code.decode(), r))
+            pc += sw(pc + 6) if r else 8
+        elif op == 1:                                  # jump if (state & mask) == value
+            pc += sw(pc + 6) if (state & w(pc + 2)) == w(pc + 4) else 8
+        elif op == 2:                                  # say one of N strings from n
+            out.append(("say", w(pc + 2), d[pc + 1]))
+            pc += 4
+        elif op == 3:                                  # prompt and match the last word
+            kk, cc, p = d[pc + 1], d[pc + 2], w(pc + 4)
+            out.append(("prompt", p))
+            if not inputs:
+                break                                  # Done button
+            text = inputs.pop(0)
+            if text == SCRI_EXIT.encode():
+                break
+            best_i = best = 0
+            for tok in scri_tokens(text):
+                best_i, best = -1, 0
+                for k in range(cc):
+                    s = scri_similarity(tok, scri_string(d, p + kk + k)) * 200 \
+                        // (len(tok) + len(scri_string(d, p + kk + k)))
+                    if best < s:
+                        best, best_i = s, k
+            pc += sw(pc + 6 + (best_i + kk) * 2) if best > 80 else (kk + cc) * 2 + 6
+        elif op == 4:                                  # state = state & ~mask | value
+            state = (state & ~w(pc + 2) & 0xFFFF) | w(pc + 4)
+            pc += 6
+        elif op == 5:                                  # event; 'STOP' ends
+            ev = d[pc + 2:pc + 6]
+            out.append(("event", ev.decode()))
+            pc += 6
+            if ev == b"STOP":
+                break
+        else:
+            raise ValueError(f"opcode {op} at {pc}")
+    return out, state
+
+
+def scri_keywords(d: bytes) -> list[bytes]:
+    """Every keyword of every prompt, in script order (linear walk of the code)."""
+    w = lambda o: int.from_bytes(d[o:o + 2], "big")                 # noqa: E731
+    pc, end, words = 4 + w(8), w(4), []
+    size = {0: 8, 1: 8, 2: 4, 4: 6, 5: 6}
+    while pc < end:
+        op = d[pc]
+        if op == 3:
+            kk, cc, p = d[pc + 1], d[pc + 2], w(pc + 4)
+            words += [scri_string(d, p + kk + k) for k in range(cc)]
+            pc += 6 + (kk + cc) * 2
+        else:
+            pc += size[op]
+    return list(dict.fromkeys(words))
+
+
+def check_scri_interpreter(emu: PidEmulator) -> bool:
+    """JT 19 / JT 21 (CODE 1 @4212, @4290): every corpse script decodes and runs as documented."""
+    from mac_containers import resources_of_type
+    scripts = resources_of_type(ROOT / "data/hfs/Pathways_1995/Pathways Into Darkness.rsrc", b"scri")
+    run = {}
+
+    def index_of(ptr: int) -> int:
+        d, base = run["d"], run["addr"]
+        return d[int.from_bytes(d[4:6], "big"):ptr - base].count(b"\0")
+
+    def on_input(e):
+        run["out"].append(("prompt", index_of(e.arg(0))))
+        if not run["inputs"]:
+            e.write(e.arg(3), b"\x01")             # Done
+            return 0
+        e.write(e.arg(2), run["inputs"].pop(0) + b"\0")
+        return 0xFFFFFFFF                          # -1: text typed
+
+    def on_say(e):
+        run["out"].append(("say", index_of(e.arg(0)), e.arg(1)))
+
+    def on_event(e):
+        run["out"].append(("event", e.arg(0).to_bytes(4, "big").decode()))
+
+    def on_test(e):
+        code = e.arg(0).to_bytes(4, "big")
+        r = run["test"](code)
+        run["out"].append(("test", code.decode(), r))
+        return int(r)
+
+    cbs = [emu.hook(on_input), emu.hook(on_say), emu.hook(on_event), emu.hook(on_test)]
+    ctx, buf = emu.alloc(28), emu.alloc(8192)
+    ok, runs, prompts = True, 0, 0
+    for rid in range(128, 156):                     # 156, 157 are 14-byte stubs no corpse uses
+        raw = scripts[rid]
+        emu.write(buf, raw)
+        emu.call("JT 19", buf)                      # the game's decoder, in place
+        d = emu.read(buf, len(raw))
+        good = d == scri_decode(raw)
+        kws = scri_keywords(d)
+        extras = [kws[0].upper(), b"tell me about " + kws[0], kws[0] + b" please",
+                  kws[0][:-1], b"xyzzy", b"Bye"] if kws else []
+        for dark, lock, state0, inputs in [                 # every keyword once, then variants
+                (True, False, 0, kws + extras + [b"bye"]),
+                (False, True, 3, extras + kws[::-1][:5])]:
+            test = (lambda c, dark=dark, lock=lock: {b"dark": dark, b"lock": lock}.get(c, True))
+            want, want_state = scri_model(d, inputs, test, state0)
+            hdr = lambda o: int.from_bytes(d[o:o + 2], "big")          # noqa: E731
+            emu.write(ctx, (buf + 4 + hdr(8)).to_bytes(4, "big") + d[2:4]
+                      + (buf + hdr(4)).to_bytes(4, "big") + w16(state0)
+                      + b"".join(a.to_bytes(4, "big") for a in cbs))
+            run.update(d=d, addr=buf, inputs=list(inputs), out=[], test=test)
+            emu.call("JT 21", ctx)
+            got_state = int.from_bytes(emu.read(ctx + 10, 2), "big")
+            same = run["out"] == want and got_state == want_state
+            good &= same
+            runs += 1
+            prompts += sum(1 for ev in want if ev[0] == "prompt")
+            if not same:
+                diff = next((i for i, (a, b) in enumerate(zip(run["out"], want)) if a != b),
+                            min(len(run["out"]), len(want)))
+                print(f"  BAD scri {rid}: step {diff}: code {run['out'][diff:diff + 2]}"
+                      f" model {want[diff:diff + 2]}; state {got_state} / {want_state}")
+        ok &= good
+    print(f"  {runs} runs of 28 scripts, {prompts} prompts answered; decoder and interpreter"
+          f" {'match' if ok else 'DIFFER from'} the model")
+    return ok
+
+
 CHECKS = {
     "cedar_timer": check_cedar_timer,
     "weapon_damage": check_weapon_damage,
     "creature_hit": check_creature_hit,
     "creature_path": check_creature_path,
+    "scri_interpreter": check_scri_interpreter,
 }
 
 

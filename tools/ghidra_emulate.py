@@ -95,6 +95,7 @@ class PidEmulator:
         self.heap = HEAP_BASE
         self.handle_sizes: dict[int, int] = {}
         self.ticks = 0
+        self.hooks: dict[int, object] = {}
         self._load_tables()
         self._scan_transfers()
         self.handlers = {
@@ -184,6 +185,22 @@ class PidEmulator:
         from java.math import BigInteger
         self.emu.writeRegister(name, BigInteger.valueOf(value & 0xFFFFFFFF))
 
+    def hook(self, fn) -> int:
+        """Make a code address whose calls run fn(emu) in Python, then return.
+
+        Use it where the game calls through a pointer (callbacks, procs). fn reads its
+        long arguments with emu.arg(n) (Think C: pushed right to left, caller pops) and
+        returns the value for D0, or None to leave D0 alone.
+        """
+        addr = self.alloc(b"\x4E\x75")            # an RTS, never executed
+        self.hooks[addr] = fn
+        self.emu.setBreakpoint(self.A(addr))
+        return addr
+
+    def arg(self, n: int) -> int:
+        """Long argument n (0-based) of the routine just entered."""
+        return self.u32(self.reg("SP") + 4 + 4 * n)
+
     def alloc(self, data_or_size, align: int = 4, fill: int = 0) -> int:
         """Bump-allocate in the heap region; returns the address."""
         self.heap = (self.heap + align - 1) & ~(align - 1)
@@ -241,13 +258,21 @@ class PidEmulator:
             mon = TimeoutTaskMonitor.timeoutIn(self.timeout_s, TimeUnit.SECONDS, TaskMonitor.DUMMY)
             ok = self.emu.run(mon)
             pc = self.emu.getExecutionAddress().getOffset()
-            if not ok and pc not in self.traps and pc not in self.fixups and pc != RET_SENTINEL:
+            if not ok and pc not in self.traps and pc not in self.fixups \
+                    and pc not in self.hooks and pc != RET_SENTINEL:
                 raise EmulationError(f"stopped at {pc:08X}: {self.emu.getLastError()}"
                                      f" ({self.where(pc)})")
             stops += 1
             if pc == RET_SENTINEL:
                 return stops
-            if pc in self.traps:
+            if pc in self.hooks:
+                ret = self.hooks[pc](self)
+                if ret is not None:
+                    self.set_reg("D0", ret)
+                sp = self.reg("SP")
+                self.set_reg(self.emu.getPCRegister().getName(), self.u32(sp))
+                self.set_reg("SP", sp + 4)
+            elif pc in self.traps:
                 self._trap(pc)
             elif pc in self.fixups:
                 self._fixup(pc)
