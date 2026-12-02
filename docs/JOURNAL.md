@@ -1045,3 +1045,18 @@ were run. Reports live under `reference/docs/`.
     stand-in.
   - The output is git-ignored, since it comes from the user's game
     copy.
+- **2026-12-02 (shell finale)** — Two player-visible pieces of the Mac
+  shell.
+  - **The view window.** Dragging its corner keeps it 4:3, in
+    16-pixel steps from 128 wide up to a limit JT 114 works out from
+    free memory (the largest 4:3 frame that fits above a 1.7 MB
+    reserve). The field of view never changes with size, because the
+    view setup scales x and y separately.
+  - **The start flow.** Launch, then the modeless Saved Games screen,
+    then copy protection, then the main loop. New Game takes the
+    first empty slot, resets it from the template, names it "Untitled
+    Game" and posts the title and credit lines; Begin loads; Delete
+    asks first.
+  - Both rest on Toolbox and SANE calls the emulator lacks, so they
+    are read, not checked. The old `post_credits` name for JT 78
+    described only its last few lines and was replaced.

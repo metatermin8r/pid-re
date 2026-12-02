@@ -4586,6 +4586,70 @@ Dumps and assemblers: `out/PANEL_STRINGS.md`.
 window title is the save name, default STR# 2012[3]
 `Untitled Game`.
 
+### The view window
+
+The 3D view is its own window (refCon `$80`, procID 8, a zoomable
+document window), created at CODE 3 @13312. Its size follows these
+rules, read from the code (they call `_Button`, `_GetMouse` and SANE,
+so the emulator does not check them):
+
+- **Dragging the corner (CODE 3 @16180)** keeps it exactly 4:3. While
+  the button is held, the new width is the average of the horizontal
+  drag and the vertical drag converted to width (× 16 / 12). It is
+  rounded down to a multiple of 16, at least 128, and at most the
+  limit below. Height is width × 12 / 16.
+- **The limit.** JT 114 (CODE 3 @10838) sets A5 `-$15A2` at startup
+  to `floor(sqrt((FreeMem − 1,703,700) × 4 / 3))` rounded down to 16:
+  the largest 4:3 8-bit picture that fits in the memory left above a
+  1.7 MB reserve. The screen edges limit it too, rounded to 16 across
+  and 12 down. The new window is opened at that size or the screen’s,
+  whichever is smaller.
+- **The zoom box (@12272 → @15474)** uses `_ZoomWindow`, which does
+  not snap to 4:3.
+- **After any resize**, JT 297 reallocates the frame and JT 138
+  (CODE 3 @16944) sets the view size to the window’s `portRect`
+  (halved in Low Resolution), then reruns the view setup (JT 193)
+  and the backdrop (JT 179).
+
+The view setup uses `view+$1A = 5W/8` and `view+$1C = 5H/6`, so the
+field of view is 77.3° × 61.9° at every size and shape. A window that
+is not 4:3 (only possible through the zoom box) shows a stretched
+picture.
+
+### Starting a game
+
+At launch JT 72 runs, in this order:
+
+1. Startup (@2174), including JT 114’s view limit.
+2. The Saved Games screen (JT 139), which stays open as a modeless
+   dialog (A5 `-$158A`).
+3. Copy protection (CODE 2 @4150); failing it quits.
+4. Mouse steering setup if Movement is Mouse.
+5. The main loop. The first-run welcome (ALRT 2002) and the
+   background warning (ALRT 130) come from inside it.
+
+The Saved Games screen lists the 8 slot names (JT 81) and handles its
+buttons in the dialog event code (CODE 3 @22078). The slot is the
+selected name field, `editField − 2`.
+
+- **Begin**: JT 77 loads the slot; JT 76 (@3906) opens the game.
+- **New Game** (JT 78, CODE 2 @7204):
+  1. Takes the first slot with an empty name, or slot 8 if all are
+     used, and names it STR# 2012[3] “Untitled Game”.
+  2. Resets it from the new-game template that @9262 wrote into the
+     file from `dpin` 128 (@10356).
+  3. Writes the header and player record, then loads the starting
+     level through the normal load path (@8546).
+  4. Posts the title, two copyright lines and two credit lines to the
+     Messages window (C strings at CODE 2 @7550 onward).
+
+  JT 76 then opens the game. A file error shows an alert.
+- **Delete Game**: JT 90 asks STR# 1002[16] (ALRT 2006, Yes / No); on
+  Yes, JT 82 clears the slot and JT 81 redraws the list.
+
+The same screen comes back from the menu, after death’s OK and after
+the ending.
+
 ### Dialogs and alerts
 
 Every dialog but one goes through JT 290 (CODE 8 @3972), and every
@@ -4630,10 +4694,10 @@ event in font 1, size 9. Each box gets labels (left) and values
   with kills (player `+$EA + 4 × type`), STR# 2001 name and count,
   skipping types 8, 9 and 14; then STR# 2017[6] and the total.
 - **Accuracy** (JT 260; see **Weapon fire**).
-- **Damage** (@16600): Damage Inflicted = player `+$BE / 3`, Damage
+- **Damage** (CODE 2 @16600): Damage Inflicted = player `+$BE / 3`, Damage
   Taken = `+$BA`; if any damage was taken, Damage Ratio =
   `(+$BE × 100 / 3) / +$BA` shown as `%d.%02d`.
-- **Score** (@16860), from the points `+$0A`:
+- **Score** (CODE 2 @16860), from the points `+$0A`:
   - Carnage Bonus = body count / 250.
   - Accuracy Bonus = 0 below 60 % overall accuracy, else
     `(accuracy − 40) / 10`. The label says “+1 per 10% over 40%”,

@@ -33,15 +33,15 @@ func	1	10444	p2cstr_in_place		JT 70; Pascal string to C string in place	FORMAT.m
 func	2	4	main_loop		JT 72; main loop: calls JT 248 tick; reads player +$52 level-exit flag and runs the ending @6106	FORMAT.md:1864
 func	2	1622	menu_dispatch		MenuSelect dispatcher (jump table @2094); Actions item 3 Rest -> JT 231	FORMAT.md:1797
 func	2	2174			Contains CODE 2 @2298, cited as the startup call that rebuilds shade tables (JT 184)	FORMAT.md:2217
-func	2	2622	preferences_dialog		DLOG 130 on a copy of the prefs record; applies sound (@18830) and movement (JT 11)	FORMAT.md:4597
-func	2	3444	default_preferences		prefs defaults: warnings on, expert off, high res, keyboard, three-channel	FORMAT.md:4668
-func	2	3806	low_resolution_pref		JT 74; preference +$44 (Low Resolution)	FORMAT.md:4658
+func	2	2622	preferences_dialog		DLOG 130 on a copy of the prefs record; applies sound (@18830) and movement (JT 11)	FORMAT.md:4661
+func	2	3444	default_preferences		prefs defaults: warnings on, expert off, high res, keyboard, three-channel	FORMAT.md:4732
+func	2	3806	low_resolution_pref		JT 74; preference +$44 (Low Resolution)	FORMAT.md:4722
 func	2	3906	set_game_open		opens/closes the game (A5 -$1BC8); closing alive asks to save after 120 ticks unsaved	FORMAT.md:3324
-func	2	4150	copy_protection		manual monster-order check: page r/2+1, side; 3 tries; 12-hour grace; failure quits	FORMAT.md:4681
+func	2	4150	copy_protection		manual monster-order check: page r/2+1, side; 3 tries; 12-hour grace; failure quits	FORMAT.md:4745
 func	2	5832	death_alert		after the death fade: ALRT 2003 with the cause; Restore -> Revert, OK -> close the game	FORMAT.md:3307
 func	2	6106	run_ending		runs the ending; reached from JT 72 when player +$52 (level exit, trigger type_addl 24) is set	FORMAT.md:547
 func	2	6976	revert_game		Revert: reread the player record and the level block from the save slot; STR# 2005[19]	FORMAT.md:3317
-func	2	7204	post_credits		JT 78; feeds six credits C-strings to the message ring (JT 112)	FORMAT.md:4538
+func	2	7204	new_game		JT 78; first empty slot (or 8), template, starting level, title and credit lines	FORMAT.md:4636
 func	2	7868	level_change		JT 80; sets player +$54 (level), clears +$142	FORMAT.md:3203
 func	2	8546	load_level_and_position		load path: save +0x0748 -> A5 -$1AD8; X/Y = cell<<10 + $200 (@8762-8788), 8-byte copy to player+$56 (@8830); no collision check	FORMAT.md:1314
 func	2	9262	init_save_file		GetResource dpin 128, HLock, three FSWrite (28760; 2876 at pos 8; 227800 from dpin+2876), ReleaseResource	FORMAT.md:740
@@ -53,8 +53,8 @@ func	2	10066	read_world_block		SetFPos index*9112 + 30540, FSRead 9112-byte worl
 func	2	10174	write_world_block		FSWrite of the 9112-byte world block (matches @10066)	FORMAT.md:1464
 func	2	10846	rest_dialog		JT 84; DLOG 2000 rest dialog; _ModalDialog with filter @15980 until Stop (item 2)	FORMAT.md:1852
 func	2	11054	arm_nuclear_device		JT 85; level 24 only (else STR# 1002[8]); DLOG 2003 code and delay 0..48 h; sets +$1A2 / +$1A4	FORMAT.md:3259
-func	2	11702	show_statistics		JT 87; DLOG 2004 statistics (after a win, or the CARNAGE code)	FORMAT.md:4623
-func	2	11788	cmd_check_map		JT 88; Check Map: JT 224(0,0) for the Map, STR# 1002[7] alert if missing; Messages MAP button and Actions menu	FORMAT.md:4715
+func	2	11702	show_statistics		JT 87; DLOG 2004 statistics (after a win, or the CARNAGE code)	FORMAT.md:4687
+func	2	11788	cmd_check_map		JT 88; Check Map: JT 224(0,0) for the Map, STR# 1002[7] alert if missing; Messages MAP button and Actions menu	FORMAT.md:4779
 func	2	12386	alert_str1002		JT 91; STR# 1002[n] via _ParamText, _Alert 2005 (2006 with flag); true on item 1	FORMAT.md:3184
 func	2	13162	map_dialog_filter		Check Map ModalDialog filter: update event draws the map (@14420); else JT 286	FORMAT.md:3465
 func	2	14420	draw_automap		rows -1..32 of resource-190 tiles into an 8-pixel strip, CopyBits each; then compass and legend	FORMAT.md:3520
@@ -63,10 +63,10 @@ func	2	14962	automap_tile		resource-190 tile for one map cell: walls by joins, d
 func	2	15504	automap_is_wall		cell is seen and void or a closed secret door (wall joins)	FORMAT.md:3538
 func	2	15638	draw_map_legend		compass (image $DF22) top-right; five legend rows from A5 -$1AD2 labelled from STR# 2003	FORMAT.md:3550
 func	2	15980	rest_dialog_filter		rest dialog filter; every 60 ticks calls JT 249	FORMAT.md:1853
-func	2	16228	statistics_filter		DLOG 2004 update: Accuracy, Body Count, Damage, Score boxes	FORMAT.md:4624
-func	2	16488	draw_label_value_box		TETextBox values right-aligned, labels left in a narrowed rect	FORMAT.md:4626
-func	2	16600	damage_text		Damage Inflicted +$BE/3, Damage Taken +$BA, ratio %d.%02d	FORMAT.md:4633
-func	2	16860	score_text		score bonuses: carnage, accuracy (>= 60%), treasure, time, mission, survival	FORMAT.md:4636
+func	2	16228	statistics_filter		DLOG 2004 update: Accuracy, Body Count, Damage, Score boxes	FORMAT.md:4688
+func	2	16488	draw_label_value_box		TETextBox values right-aligned, labels left in a narrowed rect	FORMAT.md:4690
+func	2	16600	damage_text		Damage Inflicted +$BE/3, Damage Taken +$BA, ratio %d.%02d	FORMAT.md:4697
+func	2	16860	score_text		score bonuses: carnage, accuracy (>= 60%), treasure, time, mission, survival	FORMAT.md:4700
 func	2	17388	talk_to_corpse		JT 92; loads scri $80+n, decodes, builds the context, DLOG 2001, runs JT 21, saves the state word at player +$1B2 + n*2	FORMAT.md:823
 func	2	18060	talk_input		op 3 callback: Speak dialog text field (40 chars) or Bye	FORMAT.md:866
 func	2	18340	talk_say		op 2 callback: picks one of n strings with _Random and shows it	FORMAT.md:846
@@ -104,15 +104,20 @@ func	3	10176	messages_button_click		Messages REST/SEARCH/MAP click: _FindControl
 func	3	10240	post_message_beep		JT 111; plays 10040 on channel 2 and posts a message	FORMAT.md:2998
 func	3	10276	post_message		JT 112; append to the 20x80 message ring at A5 -$1680, index -$167C	FORMAT.md:4534
 func	3	10374	draw_clock		JT 113; Messages window clock: player +$06 + $113190 ticks, STR# 2009, format @10700	FORMAT.md:4493
+func	3	10838	set_view_limit		JT 114; A5 -$15A2 = floor(sqrt((FreeMem - 1,703,700) * 4/3)) & ~15	FORMAT.md:4601
 func	3	13312	create_view_window		_NewCWindow, refCon $80; window ptr A5 -$1586; view record -614/+409 stored @13656/@13664	FORMAT.md:4433
-func	3	14266	typed_key_handler		keys in the game: keypad digits to JT 259, letters to the typed-code matcher	FORMAT.md:4698
+func	3	14266	typed_key_handler		keys in the game: keypad digits to JT 259, letters to the typed-code matcher	FORMAT.md:4762
 func	3	14776	new_shake_offsets		JT 133; random facing (-7..8), x/y (-32..31) and eye-height offsets; arg 1 resets the eye height	FORMAT.md:2857
 func	3	14920	draw_3d_view		JT 134; player position/facing (plus shake offsets while +$13C) into the view, then JT 194-197	FORMAT.md:2861
-func	3	17426	match_typed_code		keeps the last 20 letters (+$40) and matches the code table at A5 -$156C	FORMAT.md:4698
+func	3	15474	zoom_view		view window zoom box (_ZoomWindow), then JT 297 and JT 138	FORMAT.md:4607
+func	3	16180	drag_resize_view		view window corner drag: 4:3, width multiple of 16, 128 .. A5 -$15A2	FORMAT.md:4596
+func	3	16944	apply_view_size		JT 138; view size from the window portRect (halved in Low Resolution), view setup and backdrop	FORMAT.md:4610
+func	3	17426	match_typed_code		keeps the last 20 letters (+$40) and matches the code table at A5 -$156C	FORMAT.md:4762
 func	3	17836	load_string_list		GetResource 'STR#' (id, count, dest); used for STR# 2010 / 2011 button labels	FORMAT.md:1789
 func	3	18778	find_control		_FindControl wrapper used by the Messages button click	FORMAT.md:1793
-func	3	21770	saved_games_dialog		JT 139; DLOG 2008 Saved Games start screen (Begin / New Game / Delete Game)	FORMAT.md:4606
-func	3	22422	save_dialog		JT 141; DLOG 2010, 8 slots, writes through JT 79	FORMAT.md:4672
+func	3	21770	saved_games_dialog		JT 139; DLOG 2008 Saved Games start screen (Begin / New Game / Delete Game)	FORMAT.md:4670
+func	3	22078	saved_games_events		Saved Games screen events: Begin (JT 77), New Game (JT 78), Delete Game (JT 90 / 82)	FORMAT.md:4632
+func	3	22422	save_dialog		JT 141; DLOG 2010, 8 slots, writes through JT 79	FORMAT.md:4736
 func	3	24278			JT 143; contains @24450 / @24922, cited as the level load/unload calls to JT 184	FORMAT.md:2218
 func	3	24968	white_fade_steps		winning sequence: rebuilds the palette, (65535 - c) / 5 per entry	FORMAT.md:2821
 func	3	25096	white_fade_step		adds one white-fade step; AnimatePalette with ctSize + 1 entries (one past the end)	FORMAT.md:2825
@@ -252,13 +257,13 @@ func	6	5634	weight_sum_cb		walker callback: add catalog w3	FORMAT.md:1605
 func	6	5690	bulk_sum_cb		walker callback: add @508 bulk over children	FORMAT.md:1572
 func	6	5758	treasure_sum_cb		walker callback: accumulate catalog w5	FORMAT.md:1573
 func	6	5788	count_visible_row_cb		JT 219 callback: count a visible row, stop descent unless JT 208	FORMAT.md:3584
-func	6	5838	walk_inventory_tree		default tree walker: +$4 children then +$6 siblings; descends on JT 207	FORMAT.md:4779
+func	6	5838	walk_inventory_tree		default tree walker: +$4 children then +$6 siblings; descends on JT 207	FORMAT.md:4843
 func	6	5974	count_depth_walk		counts depth, descending only into expanded containers (JT 223)	FORMAT.md:3591
 func	6	6098	inventory_unlink		inventory tree unlink	FORMAT.md:3710
 func	6	6354	inventory_add		JT 229; inventory tree add/link (first child via word 2, else last sibling word 3)	FORMAT.md:3710
-func	6	6874	lead_box_gemstone_cb		walker callback: target id 32 AND node id 10 AND state bit 1 clear	FORMAT.md:4795
+func	6	6874	lead_box_gemstone_cb		walker callback: target id 32 AND node id 10 AND state bit 1 clear	FORMAT.md:4859
 func	6	7314	cedar_box_remember		on insert into id 8: player +$146 = id, +$148 = word 2, +$144 = 3600	FORMAT.md:1835
-func	6	7452	can_save_here		JT 230; save rune within one cell, or the ANYWHERE flag (not levels 13, 24)	FORMAT.md:4672
+func	6	7452	can_save_here		JT 230; save rune within one cell, or the ANYWHERE flag (not levels 13, 24)	FORMAT.md:4736
 func	6	7620	cmd_rest		JT 231; Rest: refusal checks, then JT 108, JT 105, JT 84	FORMAT.md:1847
 func	6	7766	cmd_search		JT 232; Search (Messages button part 2, Actions menu)	FORMAT.md:1794
 func	6	7820	take_level_change		change level through the player's nibble-3 cell and its level_change_list entry	FORMAT.md:3163
@@ -278,7 +283,7 @@ func	7	3242	creature_proximity_revert		reverts a player step that moves within $
 func	7	3358	is_body_sprite		names a body: sprite of one of the level's three monster types, frame in the corpse frames after the death animation	FORMAT.md:3740
 func	7	3578	wake_creatures		JT 245; creature wake by Manhattan distance (JT 331); radius $2000 / $0A00	FORMAT.md:4254
 func	7	3922	stalker_catalog_poke		JT 246; type 14 immunity +$08: $FFFF on every level load, $FF3F (guns hurt) when last of level 24's twelfth wave	FORMAT.md:3347
-func	7	3954	body_count_text		JT 247; kills per creature type (skips 8, 9, 14) and total	FORMAT.md:4629
+func	7	3954	body_count_text		JT 247; kills per creature type (skips 8, 9, 14) and total	FORMAT.md:4693
 func	7	4214	sentinel_shield_hit		non-class-1 hit on a Sentinel: player +$18A cell, +$18E side (type_addl - $88), +$190 = 6	FORMAT.md:4166
 func	7	4288	creature_attack		creature attack when runtime +$08 > catalog +$36: melee if +$38 != 0, else projectile @8964	FORMAT.md:4383
 func	7	4878			Docs: hit half-extents 113 vs creature, 256 vs player; catalog +$52 is its argument	FORMAT.md:4040
@@ -321,13 +326,13 @@ func	11	4	datainit_expand		JT 305; Think C DATAINIT expander, 7592-byte A5 image
 func	14	4	abs_long		JT 331; abs of one long (checked from bytes); callers sum two calls for the Manhattan wake metric	FORMAT.md:4254
 func	14	86	tolower		JT 333; adds 32 to $41-$5A (checked from bytes)	FORMAT.md:877
 func	14	1178	strcmp		JT 341; C strcmp, case-sensitive	FORMAT.md:869
-func	14	1246	strlen		JT 343; strlen of a C string (checked from bytes)	FORMAT.md:4844
+func	14	1246	strlen		JT 343; strlen of a C string (checked from bytes)	FORMAT.md:4908
 func	14	1368	strtok		JT 344; C strtok with saved pointer at A5 -$1C0	FORMAT.md:871
-func	15	4402	sprintf		JT 348; C runtime sprintf: output record (dest, limit $7FFFFFFF), formatter CODE 15 @4638, NUL-terminates (checked from bytes)	FORMAT.md:4844
+func	15	4402	sprintf		JT 348; C runtime sprintf: output record (dest, limit $7FFFFFFF), formatter CODE 15 @4638, NUL-terminates (checked from bytes)	FORMAT.md:4908
 global		-7118	run_flag		run toggle: DATAINIT 0, written by CODE 3 @14402; caps VBL accumulator at 7, doubles JT 8 delta (TURBO)	FORMAT.md:3044
 global		-7116	dead_light_flag	byte	DATAINIT 0, no writer; its JT 239 branch (view+$14 = 5) is unreachable	FORMAT.md:3236
 global		-7114	proximity_revert_enable	byte	DATAINIT 1, no writer; gates proximity revert @3242, VBL @940, JT 164 @4348	FORMAT.md:3235
-global		-7110	prefs_record	ptr	preferences record (DLOG 130 fields at +$42..+$48; copy-protection time +$3C)	FORMAT.md:4652
+global		-7110	prefs_record	ptr	preferences record (DLOG 130 fields at +$42..+$48; copy-protection time +$3C)	FORMAT.md:4716
 global		-7064	key_table	26x6	VBL key table	FORMAT.md:3034
 global		-6876	save_name_table	1780	Saved Games [0,1780): 10 x 128 names + 10 x 25 u16 block-index table	FORMAT.md:1294
 global		-6872	current_level		dungeon / level index; load path stores save +0x0748 here (CODE 2 @8546); CODE 2 @8436 copies it to file 0x06C2	FORMAT.md:1314
@@ -376,12 +381,14 @@ global		-5916	palette_fx	ptr	palette effect state: +0 tint mode, +4 flash on, +6
 global		-5760	message_ring	20x80	Messages window ring, appended by JT 112	FORMAT.md:4534
 global		-5756	message_ring_index		message ring index	FORMAT.md:4535
 global		-5754	message_button_titles		destination of STR# 2010 REST / SEARCH / MAP (count 3) loaded at CODE 3 @9946	FORMAT.md:1789
+global		-5538	view_width_limit	i16	largest view width allowed (JT 114, memory-derived, multiple of 16)	FORMAT.md:4601
 global		-5530	screen_port		screen port used for window layout (+$22)	FORMAT.md:4443
 global		-5526	player_window		Player window (refCon $83), created by CODE 3 @6304	FORMAT.md:4436
 global		-5522	inventory_window		Inventory window (refCon $82), created by CODE 3 @1338	FORMAT.md:4435
 global		-5518	messages_window		Messages window (refCon $81), created by CODE 3 @9618	FORMAT.md:4434
+global		-5514	saved_games_dialog_ptr	DialogPtr	the modeless Saved Games dialog	FORMAT.md:4625
 global		-5510	view_window		view window (refCon $80), created by CODE 3 @13312	FORMAT.md:4433
-global		-5484	typed_code_table	6x(u16 code, ptr)	CARNAGE, TURBO, RESET, ANYWHERE, LEFT, RIGHT	FORMAT.md:4700
+global		-5484	typed_code_table	6x(u16 code, ptr)	CARNAGE, TURBO, RESET, ANYWHERE, LEFT, RIGHT	FORMAT.md:4764
 global		-5448	shake_facing	i16	view shake: facing offset, -7..8 (JT 133)	FORMAT.md:2857
 global		-5446	shake_y	i16	view shake: y offset, -32..31 (JT 133)	FORMAT.md:2857
 global		-5444	shake_x	i16	view shake: x offset, -32..31 (JT 133)	FORMAT.md:2857
@@ -390,7 +397,7 @@ global		-5432	view_dimension		view dimension used as the JT 179 scanline fill le
 global		-5334	item_catalog	71x16	item catalog, DATAINIT image +2258; indexed by item id (STR# 2000 / 1001)	FORMAT.md:1552
 global		-4198	cedar_admit_list	14xu16	Cedar Box admit list (ids 2, 45, 46, 51-61), directly after the catalog	FORMAT.md:1624
 global		-4170	creature_catalog	17x92	creature catalog indexed by type (STR# 2001); read by JT 240	FORMAT.md:4110
-global		-2606	save_anywhere	byte	toggled by the ANYWHERE code; JT 230 allows saving without a rune (not on levels 13, 24)	FORMAT.md:4706
+global		-2606	save_anywhere	byte	toggled by the ANYWHERE code; JT 230 allows saving without a rune (not on levels 13, 24)	FORMAT.md:4770
 global		-2604	proficiency_thresholds	7x8	two rank thresholds per STR# 2006 index 0-6	FORMAT.md:1907
 global		-2548	path_vert	8xu16	vertical part of each diagonal direction code (11 = none)	FORMAT.md:4330
 global		-2532	path_horz	8xu16	horizontal part of each diagonal direction code (11 = none)	FORMAT.md:4330
@@ -409,4 +416,4 @@ global		-1906	swarm_table	2x16	swarm bite: +0 sound, +4 damage, per kind (level 
 global		-1882	swarm_list	6x16	active swarm entries: kind, side, x/y (16.16 of the view), frame	FORMAT.md:2512
 global		-1786	swarm_count	u16	number of swarm entries	FORMAT.md:2513
 global		-1622	fade_colour	3xu16	black: the fades and the death fade	FORMAT.md:2806
-global		-746	visited_cells	32x32 bits	per-cell walk visited bitset (@12052); not in inventory	FORMAT.md:4801
+global		-746	visited_cells	32x32 bits	per-cell walk visited bitset (@12052); not in inventory	FORMAT.md:4865

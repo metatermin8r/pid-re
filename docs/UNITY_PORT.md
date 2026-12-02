@@ -93,6 +93,10 @@ with byte `+8` set treat texels 1–15 as translucency: the pixel becomes
 `table[texel × 256 + pixel behind]` (CODE 5 @8908). The port does not
 do this yet.
 
+View window: the original keeps the view 4:3 when resized (width a multiple of 16, at least
+128) and the field of view never changes with size; Low Resolution renders at half size and
+scales up (FORMAT **The view window**).
+
 Visibility: the original draws only cells inside the view triangle,
 `light × 1024` deep, which is black beyond anyway, and trims sprites
 horizontally behind nearer walls (JT 196). A sprite seen past both sides
