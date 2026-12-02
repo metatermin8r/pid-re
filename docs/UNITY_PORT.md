@@ -109,7 +109,10 @@ Honest list. These do **not** match the original’s rule.
 - **Door resource hardcoded to 192.** The manifest already has
   `wall_resource` per level (192 / 193 / 194).
 - Mouse look; the original turns in `±2`, `±4` or `±8` steps of a
-  512-unit circle (0 = west, 128 = north, 256 = east, 384 = south).
+  512-unit circle (0 = east, 128 = south, 256 = west, 384 = north;
+  corrected 2026-12-01, FORMAT `+0x0752`). If the port was built
+  on the old 0 = west reading, its saves and spawn facings are 180°
+  off.
 
 ---
 

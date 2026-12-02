@@ -863,3 +863,22 @@ were run. Reports live under `reference/docs/`.
   Mac. Calibration: the `.256` decoder matched `decode_256.py` on
   five resources (up to 339,912 bytes), and the game’s own DATAINIT
   rebuilt `a5_image.bin` exactly, plus 58 relocated longs.
+- **2026-12-01 (old chats)** — Read the four relay chats in the
+  claude.ai project (Sep 2–20, about 1,400 messages and 118 Grok
+  reports) against the open list. Some answers had been reached
+  and never written down (Ground Floor mesh, the fifth bank);
+  one was reached and later re-opened by a chat that had not seen
+  it (the Cedar Box expiry); one chat claim was wrong (respawn
+  only on rest). Everything kept was checked again in the code,
+  and three claims became runnable checks
+  (`tools/check_claims.py`). Reading JT 214 and the trigger
+  routine directly then settled what the chats had only touched:
+  potions and use effects, the `+$142` swarm behind trigger cases
+  18–21, level 24 as a 12-wave arena with an immune guardian
+  (JT 246), the Nuclear Device, the 132-hour deadline and the six
+  endings. Two doc claims were wrong for a long time: facing was
+  180° off (the sound-pan angle had been read as heading), and
+  JT 237 was blamed for creature damage it never applies. The
+  user’s in-game notes from those chats are recorded where they apply
+  (the Cedar Box sequence, the door-500 attempts, no weight limit,
+  Ghouls behind the Ground Floor exit).

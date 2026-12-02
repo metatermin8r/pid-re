@@ -21,11 +21,12 @@ pause veil, and a developer console with commands for items,
 proficiency and level warping.
 
 Combat fires, consumes ammunition, reloads, animates and
-computes damage. Nothing can be hit because there are no
-creatures.
-
-The next milestone is picking items up, dropping them and
-looting bodies.
+computes damage. By the end of September 2026 (the last relay
+chat, and the user’s own summary on Sep 28) pickup, drop, Search
+and corpse looting were done, and creatures woke, moved,
+attacked and died, with some problems left (one walked through
+walls into the void). Port code lives in the Unity repository,
+not here.
 
 ---
 
@@ -129,6 +130,17 @@ Full historical table, including earlier harvest dead ends:
 | Window rectangles at 640×480 | **CLOSED.** View 384×288 at (4, 23); messages 384×119 at (4, 336); player 238×184 at (396, 23); inventory 238×223 at (396, 232). High word of a SetRect long is the bottom. |
 | w7 as semi vs automatic | **CLOSED.** Random muzzle flash. |
 | Class 5 `(on wrist)` collision | **CLOSED as unreachable.** No class 5 item is ever seen equipped. |
+| Cedar Box `+$144` expiry | **CLOSED.** Expiry, or a rest while armed, runs JT 227 (the clone). Settled once in the Sep 10 chat and re-opened by mistake later. `tools/check_claims.py cedar_timer`. |
+| JT 246 Stalker poke | **CLOSED.** The level-24 guardian’s immunity switch: `$FFFF` on every load, `$FF3F` (guns hurt) when it is the last creature of the twelfth wave. FORMAT **Level 24 and the endgame**. |
+| STR# 2001 blanks 8, 9, 13 | **Masks settled.** 8 has no immunities (killable boss, not an obstacle); 9 and 13 are fully immune. Names are the hint book’s. |
+| A5 `-$17FA` fifth bank | **CLOSED.** There is no separate bank; the fifth `$1000` allocation is `-$17FA`, used only by the floor/ceiling blit. |
+| Negative damage / JT 237 | **CLOSED.** JT 237 is player damage. Creature hits (CODE 7 @2536) subtract the amount, so long shots heal. `check_claims.py weapon_damage`, `creature_hit`. |
+| Trigger cases 18–21 | **CLOSED.** All four add 3 to the `+$142` swarm counter. FORMAT **Timed hazards**. |
+| Level 24 and the endgame | **CLOSED** from the code: a 12-wave arena, the Nuclear Device (trigger 22 on L17; armable only on L24), the 132-hour deadline and six endings. Not yet played through. |
+| Potions and use effects | **CLOSED.** JT 214, FORMAT **Use effects**. |
+| Facing 0 = west | **Wrong by 180°.** 0 = east (+X), 128 = south. FORMAT `+0x0752`. |
+| Respawn only on rest | **Wrong.** Also every player step (CODE 7 @14254), except on level 24. |
+| Ground Floor mesh 390 / 22 against 250 / 20 | **Explained** (Sep 10 chat): the mesher patch that added tag spans and corner chamfers raised the counts on purpose. 250 / 20 is the older baseline. |
 
 ---
 
@@ -136,33 +148,27 @@ Full historical table, including earlier harvest dead ends:
 
 | Item | One line |
 |---|---|
-| The unreproduced door-500 clip | One session where the player was blocked at position 500 with the freeze intact. Every geometric hypothesis searched and refuted; the traced mover passes at 0, 200, 350, 500 and 512. Most likely the @3242 creature proximity revert, but player `+$216` (534) was 0 in the save. Retry once; do not spend more. |
-| `type_addl` 134 and 135 (L15) | No reader anywhere. |
-| Trigger cases 18, 19, 20, 21 | Four distinct values, identical behaviour (`addq.w #3`, player `+$142` (322)), 16 uses on L17. Alias among themselves; four values, one path. |
-| JT 246 Stalker poke | Writes `$FFFF` (byte argument nonzero) or `$FF3F` (zero) into creature catalog entry 14 (Stalker) field `+$08` at level apply (CODE 7 @3922: `-$104A(A5)+$510`). |
-| STR# 2001 indices 8, 9, 13 | Blank names, full catalog rows, placed in levels: type 8 on L15 ×1 (HP 12000), type 9 on L19 ×1 (HP 5500), type 13 on L19 ×6 (HP 240). Entry 13’s `+$04` is `$100B` (4107) against Ooze’s `$000B` (11) — a greater-Ooze variant. Entries 8 and 9 unexplained; very high HP and single placements suggest impassable obstacles rather than enemies. Fan sources name Flying Rat, Greed, Flying Reptile, Malice and Deceit, none of which appear in any STR#. |
-| A5 `-$17FA` (6138) fifth bank | Role beyond the floor/ceiling gradient; and the fifth `$1000` (4096) bank. |
-| `+$1B8` (440) monster-frequency poke | CODE 2 @8710 writes `#$F` (15) to slot 0 only while d7 iterates 0..2 over a stride-4 table. Indexed compare, unindexed write. Probable original bug; confirm before replicating. |
-| 11,372 trailing packed bytes | Resource 192 leftover after declared count, starts `13 14 15 16`. UNKNOWN. Not missing tile data. |
-| Pickup, drop, looting | Next milestone. Conversations, the Search dialog, potions, sound, level 24 and the endgame remain after that. |
+| The unreproduced door-500 clip | The player was blocked at position 500 with the freeze intact, twice in one evening (creatures active, then asleep but visible). The traced mover passes at 0, 200, 350, 500 and 512; a save-edited retest passed at 512 and blocked at 513. Best candidate is still the @3242 creature proximity revert; drawing a creature wakes it (JT 242), so `+$216` = 0 in the save does not rule it out. Retry once; do not spend more. |
+| `type_addl` 134 and 135 (L15 (8,27), (4,20)) | The trigger routine (CODE 7 @10634) has no case for them; nothing else reads them. |
+| STR# 2001 types 8, 9, 13 | No in-game names. Masks settled (see Corrections). Not seen in game for this project. |
+| `+$1B8` (440) monster-frequency poke | Gated on the twelfth level-24 wave. The unindexed write is a probable original bug; confirm before replicating. |
+| 11,372 trailing packed bytes | Resource 192 leftover after declared count, starts `13 14 15 16`. UNKNOWN. Not missing tile data. Resource 191’s tail is 11,359 bytes; unexamined. |
+| Pickup, drop, looting | Done in the port by Sep 19; the code facts behind it are in FORMAT **Pickup, drop and Search** where checked. Conversations (the `scri` interpreter) and the sound engine remain. |
 | State word bits 2–15 | No isolated reader. Fourteen unused bits is a lot of room. |
-| Negative damage past rank + 5 cells | No clamp. JT 237’s behaviour with a negative value is UNKNOWN. UNTESTED whether the range is reachable in play. |
+| Long-range shots healing | Settled in code; not yet observed in game. |
 | Item id 9 (Red Velvet Bag) | Named in STR# 2000[9]. JT 217 skips its w3 and does not descend, so it and its contents weigh nothing. Name known; behaviour unexplained. |
 | WDEF 128 | Shipped (2102 bytes), apparently unused. Every `_NewCWindow` site passes procID 0, 1 or 8, never `16 * 128`. |
 | Message-ring STR# remainder | **Closed.** JT 112 feeds: STR# 2002, 2005[0–19], 2015, 2018, and JT 78 C-strings. 1000/1002/1003 are `_ParamText`. 2000/2001 only as `%s` inside 2005. `out/PANEL_STRINGS.md`. |
 | STR# 2006[4] M-16 | Proficiency row and `-$A2C` thresholds (t1=12000, t2=30000). Catalog: Broken M-16 id 25, Magazine id 56 only. No `-$810` row. Absent, not a crash. No known writer of `+$66` index 4. |
 | JT 225 / 218 / 226 | Autoload’s magazine pick and unlink. Not read. The port walks the tree itself. |
-| Cedar Box `+$144` expiry | Timer is set to `$E10` (3600). What runs when it hits zero is unknown. |
 | Emulator tick rate | Port fire rates match the table. The emulator looks slower. |
-| Ground Floor mesh | Reports `wallQuads` 390 and `submeshes` 22 against a verified 250 and 20. Every other figure on that line matches. |
 | Original chrome run | `@3214` does not advance the unique index, so the original probably blacks out resource 128’s chrome when drawn through the world palette. |
 
 Lower-impact leftovers that remain in `docs/FORMAT.md` (do not treat
 as closed): player-island flag bits (`0x0840` / `0x0864`);
-`unknown1`; level-change type 4; Carlos `TypeAddl=200`; `+0x091C`
-untested; STR# 2006[4] M-16 (thresholds at `-$A2C`, catalog only
+`unknown1`; level-change type 4; Carlos `TypeAddl=200`; STR# 2006[4] M-16 (thresholds at `-$A2C`, catalog only
 Broken M-16 id 25 and Magazine id 56, no `-$810` row — absent,
-not a Colt-style crash); the encumbered lock.
+not a Colt-style crash).
 
 ---
 

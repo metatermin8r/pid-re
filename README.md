@@ -71,15 +71,28 @@ Solved to implementation depth. Numbers and sites live in `docs/FORMAT.md`.
   of a 384×288 view.
 - **Saves.** `dpin` 128 initialises a new file: 2,876-byte header + 25 ×
   9,112-byte world blocks starting at byte 30,540. Live X/Y are 10-bit
-  fixed point; facing is a 512-unit circle (0 = west).
+  fixed point; facing is a 512-unit circle (0 = east, 128 = south).
 - **Creatures.** Names are STR# 2001; world t0 `type` indexes those
   names. Catalog at A5 `-$104A` (4170), 17 × `$5C` (92); walk
   speed `+$0E`, projectile speed `+$50`. Five states, dispatch
-  CODE 7 @1434. Wake is Manhattan (two JT 331 `abs` calls), not octile JT 151.
-  No door opening; no kill score / treasure / drop. Corpse
+  CODE 7 @1434. Wake is Manhattan (two JT 331 `abs` calls), not octile JT 151;
+  creatures wake when drawn, when you come within 2 cells, when you
+  play the Alien Pipes, or while you rest — not on gunfire or doors.
+  No door opening; no kill score / treasure / drop. Gun damage falls
+  by `base/5` per cell and past `rank + 5` cells it heals. Corpse
   dialogue: 28 `scri` scripts, XOR, `scri_id = 128 + TypeAddl`.
   86 `'snd '` resources extract as 8-bit mono; the sound *engine*
   is still open.
+- **Endgame.** Trigger 22 on L17 places the Nuclear Device; it can
+  only be armed on level 24, a 12-wave arena whose immune guardian
+  (type 14, JT 246) becomes killable on the last wave and drops the
+  Alien Gemstone. Escape is trigger 24 on the Ground Floor; six
+  endings (STR# 1004) depend on the bomb time, the Radio Beacon and
+  a 132-hour deadline. The Easter Egg warps to level 24.
+- **Items in use.** JT 214: four potions (heal / cure, slow time,
+  poison, damage shield), worn-gear toggles, the Alien Pipes. The
+  Cedar Box clones its remembered item a minute after it is armed,
+  or at once on rest.
 - **L13.** Authored (499 void, 521 normal, 4 change-level, 525
   walkable). JT 164 rewrites the six wall words only — no generator.
 - **Billboards.** `bottom = view+$0C` (12) (−614) + s1 lift (`+$C`);
@@ -97,11 +110,10 @@ byte). Text is Mac Roman. Cell is `$400` (1024) world units.
 ## Open questions
 
 `docs/PID_HANDOFF.md`. Short list: the unreproduced door-500 clip;
-`type_addl` 134/135; trigger cases 18–21;
-JT 246; STR# 2001 blanks 8/9/13; A5 `-$17FA` (6138) fifth bank; the
-`+$1B8` (440) poke; the 11,372 trailing packed bytes; JT 225 / 218 /
-226; Cedar Box `+$144` expiry; pickup / drop / looting; conversations,
-the Search dialog, potions, sound, level 24, and the endgame.
+`type_addl` 134/135 (no reader); the `+$1B8` (440) poke (probable
+bug); the 11,372 trailing packed bytes; JT 225 / 218 / 226;
+inventory state bits 2–15; the Red Velvet Bag’s weightlessness;
+WDEF 128; the `scri` conversation interpreter; the sound engine.
 
 ---
 
@@ -130,6 +142,8 @@ tools/build_trap_table.py
                          formats/mac_traps.tsv from multiversal defs/
 tools/ghidra_import.py   Ghidra project + decompiled C (needs Ghidra 11.3+)
 tools/ghidra_emulate.py  run single game functions in Ghidra's emulator
+tools/check_claims.py    documented behaviour checked by running the game's code
+tools/build_symbols.py   formats/symbols.tsv from names established in the docs
 tools/decrypt_scri.py    corpse-dialogue XOR
 tools/extract_sounds.py  snd → WAV
 reference/docs/code/inventory/
@@ -176,6 +190,16 @@ Memory Manager basics and `_TickCount` are emulated. Any other trap
 stops the run and names itself, so a handler can be added. The
 emulator also fixes Ghidra's mis-modelled `jsr`/`jmp d16(An)` (see
 FORMAT.md, "Reading the 68k / 68020 binary").
+
+`tools/check_claims.py` holds claims from FORMAT.md as runnable
+checks: the Cedar Box timer, the weapon damage formula, and how a
+hit changes a creature's HP. Each sets up the smallest state the
+routine reads and prints PASS or FAIL:
+
+```bash
+python tools/check_claims.py                  # all checks
+python tools/check_claims.py creature_hit     # one check
+```
 
 ---
 
