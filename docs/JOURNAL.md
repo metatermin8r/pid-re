@@ -1009,3 +1009,23 @@ were run. Reports live under `reference/docs/`.
     can be emptied.
 
   Two checks: `autoload_pick` and `mouse_steering`.
+- **2026-12-01 (interface dialogs)** — Mapped every DLOG and ALRT to
+  the code that opens it:
+  - The statistics dialog appears after a win (or via CARNAGE). Its
+    Score panel's accuracy bonus starts at 60 %, although the label
+    implies 50 %. Damage Inflicted is shown divided by 3.
+  - Preferences map to fields that JT 11, JT 74, JT 75, JT 72 and the
+    sound setup read. Low Resolution is the 2 × 2 drawers, and Mouse
+    movement makes the mouse steer.
+  - The steering doc from the gap sweep was wrong about where the
+    flag lives. Steering engages while the button is held inside the
+    view, outside the grow box.
+  - Saving needs a save rune within one cell (JT 230), unless the
+    typed code ANYWHERE is on. The other typed codes are CARNAGE,
+    TURBO, RESET, LEFT and RIGHT.
+  - Copy protection picks a page and side, gives three tries, then
+    quits, and isn't asked again for 12 hours.
+  - The name/sex/handedness dialog, a "Test Script #" dialog and one
+    alert have no opener.
+
+  `check_claims.py statistics` matched 152 random players first time.

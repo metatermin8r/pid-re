@@ -3068,10 +3068,15 @@ continuous-turn latch of `±8` on `device+$1C` (28).
 | 512 / 1024 | keypad 7, Z, [ / keypad 9, X, ] (a left/right pair; handler not traced here) |
 | 64 / 8 | Command / Shift |
 
-**Mouse steering (CODE 1 @1618).** With preference byte `+$43` set,
-the VBL (@998) also presses arrow keys from the pointer’s place in
-the view window (preferences `+$46`, against the window’s
-`portRect`), in thirds of its width `w` and height `h`:
+**Mouse steering (CODE 1 @1618).** In Mouse movement mode
+(Preferences → Movement; JT 11 copies preference `+$46` to the VBL
+device record, A5 `-$1B9C` `+$42`), the VBL (@642) reads the button and
+the pointer (`_GetMouse` into device `+$46`, local to the view
+window). Pressing the button inside the view window, but not in its
+bottom-right 16 × 16 grow-box corner, sets device `+$43`. It stays set
+while the button is held. While it is set, @998 calls @1618, which
+presses arrow keys from the pointer’s place in the window’s
+`portRect`, in thirds of its width `w` and height `h`:
 
 - left third: turn left; right third: turn right;
 - top third, or the centre square: forward;
@@ -4580,6 +4585,129 @@ Dumps and assemblers: `out/PANEL_STRINGS.md`.
 **View window:** title is the level name from STR# 2018. Player
 window title is the save name, default STR# 2012[3]
 `Untitled Game`.
+
+### Dialogs and alerts
+
+Every dialog but one goes through JT 290 (CODE 8 @3972), and every
+alert through JT 289. The Saved Games screen builds its own (JT 139,
+`_NewCDialog`).
+
+| resource | opened by | what |
+|---|---|---|
+| DLOG 130 | CODE 2 @2622 (menu) | Preferences, below |
+| DLOG 2000 | JT 84 | rest |
+| DLOG 2001 | JT 92 | Speak (corpse conversation) |
+| DLOG 2002 | JT 89 | Search / Take |
+| DLOG 2003 | JT 85 | arm the Nuclear Device |
+| DLOG 2004 | JT 87 | statistics, below |
+| DLOG 2005 | JT 88 | Check Map |
+| DLOG 2006 | JT 86, from JT 99 | Examine |
+| DLOG 2007 | CODE 2 @4150, at startup | copy protection, below |
+| DLOG 2008 | JT 139 | Saved Games: Begin, New Game, Delete Game; at startup, from the menu, after death and after the ending |
+| DLOG 2010 | JT 141 | Save, below |
+| DLOG 2009, 5000 | none found | name / sex / handedness, and “Test Script #”: leftovers |
+| ALRT 130 | JT 72 | background processes are slowing the game (only with Background Warnings on) |
+| ALRT 1000 | CODE 3 @12646 | the monitor must be set to 256 colours or greys: Change Now / Quit |
+| ALRT 1001 | @3906 | close without saving? |
+| ALRT 2000 | CODE 3 @3474 | inventory action failure |
+| ALRT 2001 | the menu (@1622) | revert? |
+| ALRT 2002 | JT 72 | first-run welcome: the view window can be resized from its corner; Low Resolution is faster |
+| ALRT 2003 | @5832 | death (see **Death and Revert**) |
+| ALRT 2005 / 2006 | JT 91 | STR# 1002 messages, OK or Yes / No |
+| ALRT 2007 / 2008 | JT 75 | first corpse sector / first pickup (not in Expert Mode) |
+| ALRT 2009 | @6106 | the ending text |
+| ALRT 27309 | none found | leftover |
+
+#### Statistics (DLOG 2004)
+
+JT 87 shows it after a won game (from JT 143) and for the CARNAGE
+code. Its filter (CODE 2 @16228) redraws four boxes on each update
+event in font 1, size 9. Each box gets labels (left) and values
+(right-aligned in a column of 120, 50, 50 or 40 pixels; @16488,
+`TETextBox`):
+
+- **Body Count** (JT 247, CODE 7 @3954): one line per creature type
+  with kills (player `+$EA + 4 × type`), STR# 2001 name and count,
+  skipping types 8, 9 and 14; then STR# 2017[6] and the total.
+- **Accuracy** (JT 260; see **Weapon fire**).
+- **Damage** (@16600): Damage Inflicted = player `+$BE / 3`, Damage
+  Taken = `+$BA`; if any damage was taken, Damage Ratio =
+  `(+$BE × 100 / 3) / +$BA` shown as `%d.%02d`.
+- **Score** (@16860), from the points `+$0A`:
+  - Carnage Bonus = body count / 250.
+  - Accuracy Bonus = 0 below 60 % overall accuracy, else
+    `(accuracy − 40) / 10`. The label says “+1 per 10% over 40%”,
+    but 40–59 % earns nothing and 60 % jumps straight to +2.
+  - Only if you escaped (player `+$52`): Treasure Bonus = `+$0C /
+    1000` (+1 per $100K), Time Bonus = `($1B30F00 − clock) / $20F580`
+    (+1 per 10 hours left), Mission Bonus +5, and, if alive, Survival
+    Bonus +10.
+  - Total Score is the sum.
+
+`tools/check_claims.py statistics` runs the three builders on 152
+random players and matches every line.
+
+#### Preferences (DLOG 130)
+
+Kept in the record at A5 `-$1BC6`, edited on a copy and saved on OK:
+
+| offset | control | default | used by |
+|---|---|---|---|
+| `+$42` | Background Warnings | on | JT 72: ALRT 130 when other processes slow the game |
+| `+$43` | Expert Mode | off | JT 75 skips the first-time alerts |
+| `+$44` | High / Low Resolution | high | JT 74 → JT 134: `view+$17`, the 2 × 2 drawers |
+| `+$45` | Stereo Output | off | the sound setup (@18830) |
+| `+$46` | Movement: Keyboard / Mouse | keyboard | JT 11 → device `+$42` (mouse steering) |
+| `+$48` | Sound: None / One / Three Channel | three | the sound setup (@18830) |
+
+Three Channel and Stereo are disabled when the machine lacks them
+(@18718). Turning Stereo on shows STR# 1002[4]; turning Background
+Warnings off shows STR# 1002[5]. The record also holds the copy
+protection’s last-pass time (`+$3C`), a counter at `+$40` (3 at
+first, one less per pass, never acted on) and a disk or machine id
+(`+$4A`). Defaults are written by CODE 2 @3444.
+
+#### Saving
+
+Save (JT 141, DLOG 2010) is only offered when JT 230 (CODE 6 @7452)
+allows it. That needs a save rune (nibble 9) in the player’s cell or
+one of the 8 around it, or the ANYWHERE code’s flag (A5 `-$A2E`),
+which levels 13 and 24 ignore. Otherwise STR# 1002[6]. The dialog
+lists 8 slots as editable names (items 3–10); Save is enabled once a
+name has been edited and is not empty, and the slot is the edited
+field (`editField − 2`). JT 79 writes it, the name cut to 127
+characters.
+
+#### Copy protection (CODE 2 @4150)
+
+At startup JT 72 calls it, and quits (`_ExitToShell`) if it fails.
+It is skipped when it last passed less than 12 hours ago
+(`GetDateTime` against preference `+$3C`, or the clock was set
+back). Otherwise:
+
+1. A random `r % 38` gives page `r / 2 + 1` (1–19) and side STR#
+   2014[1 or 2] (“right” / “left”).
+2. DLOG 2007 asks for the monsters on that side of that page, in
+   order, picked from images in collection 61. Four clicks enable
+   OK, and Delete takes one back.
+3. You get three tries, with STR# 2014[0] “That is incorrect, try
+   again.” between them. A pass stores the time.
+
+#### Typed codes
+
+CODE 3 @14266 feeds every typed letter to @17426. That keeps the last
+20 (stored with `$40` added) and compares their tail with the
+table at A5 `-$156C`:
+
+| typed | effect |
+|---|---|
+| CARNAGE | the statistics dialog (JT 87) |
+| TURBO | toggles A5 `-$1BCE`: doubled run speed and fire rate (see **Weapon fire**) |
+| ANYWHERE | toggles A5 `-$A2E`: save without a rune, except on levels 13 and 24 |
+| RESET | game clock (player `+$06`) to 0, then redraws the clock (JT 113) |
+| LEFT / RIGHT | handedness, player `+$51` = 1 / 0 |
+
+Digits typed with the keypad aren’t matched; they go to JT 259.
 
 ### Menus
 

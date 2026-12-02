@@ -1598,6 +1598,98 @@ def check_mouse_steering(emu: PidEmulator) -> bool:
     return ok
 
 
+# ---------------------------------------------------------------- statistics dialog
+def stats_model(kills: list, dealt: int, taken: int, points: int, treasure: int, clock: int,
+                escaped: bool, hp: int, accuracy: int) -> dict:
+    """JT 247, CODE 2 @16600 and @16860: the Body Count, Damage and Score panels (value columns)."""
+    def w(v):
+        return _w16(v)
+    out = {}
+    body, total = "", 0
+    for t in range(17):
+        if kills[t] and t not in (8, 9, 14):
+            body += "%d\r" % kills[t]
+            total += kills[t]
+    if total:
+        body += "\r%d\r" % total
+    out["body"], body_total = body, w(total)
+    dmg = "%d\r%d\r" % (_tdiv(dealt, 3), taken)
+    if taken:
+        r = w(_tdiv(_tdiv(dealt * 100, 3), taken))
+        dmg += "\r%d.%02d" % (_tdiv(r, 100), r - _tdiv(r, 100) * 100)
+    out["damage"] = dmg
+    carnage = _tdiv(body_total, 250)
+    acc_bonus = 0 if accuracy < 60 else _tdiv(accuracy - 40, 10)
+    score = w(points + carnage + acc_bonus)
+    s = "+%d\r+%d\r" % (carnage, acc_bonus)
+    if escaped:
+        tb, time_b = _tdiv(treasure, 1000), _tdiv(0x1B30F00 - clock, 0x20F580)
+        s += "+%d\r+%d\r+5\r" % (tb, time_b)
+        score = w(score + tb + time_b + 5)
+        if hp:
+            s += "+10\r"
+            score = w(score + 10)
+    out["score"] = s + "\r%d" % score
+    return out
+
+
+def check_statistics(emu: PidEmulator) -> bool:
+    """CODE 2 @16600, @16860 and CODE 7 JT 247: the end-of-game statistics panels."""
+    player = new_player(emu)
+    site = code_addr(*emu.jt[272])                       # STR# fetch: _GetResource is not emulated
+    saved = emu.read(site, 6)
+    labels, vals = emu.alloc(1024), emu.alloc(1024)
+
+    def on_str(e):                                       # (dest, STR# id, index) -> dest, a C string
+        dest = e.arg(0)
+        e.write(dest, f"S{e.arg(1) & 0xFFFF}.{e.arg(2) & 0xFFFF}".encode() + b"\0")
+        return dest
+
+    def cstr(addr):
+        raw = emu.read(addr, 400)
+        return raw[:raw.index(0)].decode("latin-1")
+    ok, bad, n = True, 0, 0
+    rng = random.Random(87)
+    try:
+        emu.write(site, b"\x4E\xF9" + emu.hook(on_str).to_bytes(4, "big"))
+        cases = [dict(kills=[0] * 17, dealt=0, taken=0, points=0, treasure=0, clock=0, escaped=False, hp=600, accuracy=0)]
+        cases.append(dict(kills=[3, 0, 5, 0, 0, 0, 0, 0, 2, 4, 0, 0, 7, 1, 9, 0, 1], dealt=12345, taken=678,
+                          points=31, treasure=123456, clock=1_000_000, escaped=True, hp=0, accuracy=59))
+        for _ in range(150):
+            cases.append(dict(kills=[rng.choice([0, 0, rng.randrange(1, 400)]) for _ in range(17)],
+                              dealt=rng.randrange(0, 200000), taken=rng.choice([0, rng.randrange(1, 20000)]),
+                              points=rng.randrange(0, 42), treasure=rng.randrange(0, 900000),
+                              clock=rng.randrange(0, 0x1B30F00), escaped=rng.random() < 0.5,
+                              hp=rng.choice([0, 300]), accuracy=rng.randrange(0, 101)))
+        for c in cases:
+            reset_player(emu, player)
+            emu.write(player + 0x60, w16(c["hp"]))
+            emu.write(player + 0xEA, b"".join(k.to_bytes(4, "big") for k in c["kills"]))
+            emu.write(player + 0xBA, c["taken"].to_bytes(4, "big") + c["dealt"].to_bytes(4, "big"))
+            emu.write(player + 0x0A, w16(c["points"]) + c["treasure"].to_bytes(4, "big"))
+            emu.write(player + 0x06, c["clock"].to_bytes(4, "big"))
+            emu.write(player + 0x52, bytes([1 if c["escaped"] else 0]))
+            want = stats_model(**c)
+            total = emu.alloc(4)
+            emu.call("JT 247", labels, vals, total)
+            body, body_total = cstr(vals), s16(emu.read(total, 2))
+            emu.call("CODE 2 @16600", labels, vals)
+            dmg = cstr(vals)
+            emu.call("CODE 2 @16860", labels, vals, body_total, c["accuracy"])
+            score = cstr(vals)
+            got = {"body": body, "damage": dmg, "score": score}
+            n += 1
+            if got != want:
+                bad += 1
+                if bad <= 3:
+                    print(f"  BAD {c}\n    code  {got}\n    model {want}")
+        print(f"  {n} players (kills, damage, points, treasure, clock, escape, survival, accuracy); {bad} differ")
+        ok = bad == 0
+    finally:
+        emu.write(site, saved)
+    return ok
+
+
 CHECKS = {
     "cedar_timer": check_cedar_timer,
     "weapon_damage": check_weapon_damage,
@@ -1613,6 +1705,7 @@ CHECKS = {
     "floor_texture": check_floor_texture,
     "autoload_pick": check_autoload_pick,
     "mouse_steering": check_mouse_steering,
+    "statistics": check_statistics,
 }
 
 
