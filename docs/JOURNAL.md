@@ -930,3 +930,17 @@ were run. Reports live under `reference/docs/`.
   emulator for 792 cases against the formulas; the first run caught
   a detail the model had wrong (mono clamps the returned loudness to
   255, not only the level).
+- **2026-12-01 (renderer)** — Read CODE 5’s frame pipeline: the span
+  list (JT 195, @14006), the sort and rasteriser (JT 197), and the
+  three drawers. Wall texture columns are perspective-correct: each
+  column’s `u` is `num/den` with both linear in screen x, the Doom
+  method; the docs had called it affine. What is screen-linear is the
+  shade band, quantised to 16 and dithered. Sprites are row-major with
+  a scale table, and one sprite pixel loop treats texels 1–15 as
+  translucency over the pixel behind. Running the drawer in the
+  emulator first produced walls with runs of blank columns; isolating
+  the instructions found a second Ghidra 68020 fault, the 64-bit
+  `divs.l` (wrong when the low dividend word has bit 31 set). The
+  emulator now performs the game’s two such divides itself, and the
+  game’s own projection and drawer then match the model exactly and
+  true perspective to within a texel.

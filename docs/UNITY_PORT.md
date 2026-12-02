@@ -56,6 +56,7 @@ written. They now follow the original’s rule.
 |---|---|---|
 | textures | R8 index (point, no mips, no sRGB) | `.256` palette index |
 | shade LUTs | one 256×16 per `(level, resource, variation)` | `out[band][i] = i + ((N-1-off)*band)/14`; band 15 = `$0F` (15) |
+| wall texture `u` | perspective-correct (GPU default); `_AffineUV` stays OFF | @5708: `u = u0 + du × num / den` per column, linear `v`; `check_claims.py wall_texture` |
 | shader | `PID/Indexed`: band + hash dither | octagonal metric + Galois LFSR (`#$B400` (46080)) |
 | `PidShade` | `view+$14` 3/5/7 | JT 239 |
 | floors / ceilings | collision mesh only; not in the render mesh | no floor/ceiling geometry |
@@ -75,6 +76,20 @@ band = ((15 * (depth + |lateral|/2)) / view+$14) >> 10, clamped to 15
 `view+$14` is 7 (IR), 5 (flashlight), or 3 (else). A5 `-$1BCC` (7116)
 is dead (always 0); do not implement its branch.
 
+Interpolate the band **screen-linearly** (`noperspective`), not with
+the default perspective-correct interpolation. The original computes
+the band at each end of a wall span and steps it linearly in screen
+x (FORMAT **Texture mapping: walls are perspective-correct**). True
+depth along an oblique wall is not linear in screen x (1/depth is),
+so the original's middle of an oblique wall is darker than its real
+distance; perspective-correct band interpolation loses that. Texture
+`u` is the opposite: it **is** perspective-correct in the original.
+
+Sprites take one band for the whole sprite (no per-pixel depth). Shapes
+with byte `+8` set treat texels 1–15 as translucency: the pixel becomes
+`table[texel × 256 + pixel behind]` (CODE 5 @8908). The port does not
+do this yet.
+
 Index 2 remains the billboard alpha key. Wall overlays paste
 unconditionally over index-2 placeholders (CODE 5 @2030); the R8
 export already composites those.
@@ -90,13 +105,6 @@ Honest list. These do **not** match the original’s rule.
   across the scene (draw-order dependent). A fragment shader cannot
   reproduce that sequence. The hash of screen position and time has
   the same distribution; it is the correct compromise.
-- **`_AffineUV` default OFF.** The original is affine **per
-  column**. A GPU triangle interpolator cannot reproduce that.
-  Affine-per-triangle smears near walls (confirmed in game). The
-  port uses **perspective-correct** sampling as the closer of the
-  two GPU options. It is an **ACCOMMODATION**, not a derived match.
-  Reproducing the original needs per-column `u` (vertical strips
-  at mesh time, or the divide in the fragment shader).
 - **Backdrop `_Edge` colour.** The port picked 0.12 grey by eye.
   The exact bright end after clut 129 at index 106 is
   (30, 30, 30) = 30/255 = 0.1176. Dark end dithers (2, 2, 2) vs

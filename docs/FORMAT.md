@@ -136,6 +136,14 @@ call sites for the decompiler; `tools/ghidra_emulate.py` performs all
 1,223 affected transfers itself. The decompiler’s failure to recover
 `switch` tables is probably the same fault (HYPOTHESIS, not tested).
 
+A second SLEIGH fault: the 64-bit divide `divs.l Dn,Dr:Dq` returns
+the wrong quotient when the low dividend word (`Dq`) has bit 31 set
+(tested in isolation: `$FFFFFFE8:90000000 / -192000` gave 9786
+instead of 524288; the 64-bit `muls.l` is correct). The game has two
+such divides, CODE 5 @5994 and @6662, both in the wall drawers;
+`tools/ghidra_emulate.py` performs them itself. Without that, emulated
+walls lose runs of columns to texture column 0.
+
 ### Think C initialised-data image
 
 The item catalog and several other A5 tables are **not**
@@ -2477,34 +2485,106 @@ top    = 288 - height
 The tile’s lift is **not** used here. That field is for placing
 billboards in the world.
 
-### Affine texture mapping
+### Frame pipeline
 
-The engine’s wall texture mapping is **affine per column**: `u` is
-recomputed for every screen column from the projected span, and
-column `v` is a fixed 16.16 step. That is **not** GPU
-affine-per-triangle (`noperspective`).
+CODE 3 @14920 renders a frame through JT 194–197 (CODE 5):
 
-A triangle-based interpolator cannot reproduce it. Constant `u`
-**down** each edge says nothing about how `u` varies **across**
-the quad, which is where the perspective divide matters. The
-difference grows as the two edges of a face diverge in depth —
-the near-wall corridor case. Confirmed in game: affine-per-triangle
-smears near walls badly.
+1. **JT 195 (@10340)** builds a list of spans (A5 `-$175A`, 60
+   bytes each, count `-$1756`). The cell walk (@12052) visits cells
+   breadth-first; @17190 dispatches each cell’s faces and objects;
+   @13440 and the door / chamfer routines call **@14006**, which
+   rotates both endpoints into view space (JT 146), clips them
+   (@15682, @16030), projects them and fills one span.
+2. **JT 197 (@11164)** sorts the spans (JT 334 `qsort`, comparator
+   @15578): by type; walls (type 0) by left screen x; objects (types
+   1, 2) far to near by the mean depth at span `+$C`. It then fills
+   the floor and ceiling where no wall covers them (@7536 for gaps,
+   @7282 above and below each wall; the floor/ceiling are flat shaded
+   rows, see **Floors and ceilings**) and draws every span with one
+   of three column or sprite drawers.
 
-Of the two options a GPU offers, **perspective-correct is closer**.
-It is wrong in a direction that is not visually objectionable;
-affine-per-triangle is wrong in a direction that is.
+**Clipping (@15682).** An endpoint is clipped if its depth is below
+51 (`$33`) or its lateral offset exceeds `depth × 1024 / view+$30`
+on either side (`view+$30` = 1024 × `view+$1A` / `view+$20`, 1280 at
+both view sizes). @16030 moves a clipped endpoint onto the side
+plane and returns the fraction of the face kept, which becomes the
+texture start / length at span `+$18` / `+$1C`. A face whose ends
+are both outside the same side, or both nearer than 51, is dropped.
 
-Reproducing the original properly requires per-column `u`: either
-split wall quads into vertical strips at mesh time, or do the
-divide in the fragment shader.
+**Span record** (`@14006`, offsets in the 44 bytes at entry `+$10`):
 
-An earlier midpoint test (U 0..`$400` (1024), 45° in camera xz,
-depths 600/3000 or a true 1024-unit wall, viewport 384) reported
-0 texels of error between affine-per-triangle and affine-per-column
-because both cases were **symmetric about the sampled midpoint**,
-so the errors cancelled there. The measurement could not
-discriminate; it did not show the methods agree.
+| off | holds |
+|---|---|
+| `+0` / `+2` | left / right screen x |
+| `+4` / `+6` | left / right x after clipping to the screen |
+| `+8` / `+$A` | top y at the left / right end |
+| `+$C` / `+$E` | bottom y at the left / right end |
+| `+$10` | shade (16.16; integer part = band) at the left end |
+| `+$14` | shade step per column |
+| `+$18` / `+$1C` | texture start / length (16.16 of the tile width) |
+| `+$20` | `num` step per column: −depth of the left end |
+| `+$24` | `den` at the left end: `(z_r − z_l)(x_l − W/2) − (lat_r − lat_l) × view+$1A` |
+| `+$28` | `den` step per column: `z_r − z_l` |
+
+### Texture mapping: walls are perspective-correct
+
+Wall columns are drawn by `draw_wall_span` (@5708; @6398 for walls
+with a decal layer). For each screen column `i` from the left end:
+
+```
+num = i × (span+$20)          den = span+$24 + i × (span+$28)
+u   = u0 + du × num / den     if den < 0 and den < num   (64-bit muls.l / divs.l, @5990)
+    = u0 + du − 1             otherwise (the far end)
+texture column = u >> 16;    v = 0 .. height, stepped linearly down the column
+```
+
+`num / den` is exactly where the view ray through column `i` meets
+the wall, so **u is perspective-correct**, the way a
+Wolfenstein/Doom column renderer does it, not affine. `v` is linear
+down the column, which is exact for a vertical wall (one depth per
+column). Checked by running the code: `tools/check_claims.py
+wall_texture` projects and draws five walls with the game’s own
+@14006 and @5708; every drawn column equals this model, and is
+within one texel of true perspective (more only where many texels
+share one pixel), where screen-linear (affine) interpolation would
+be up to 81 texels off. An earlier version of this section called
+the mapping affine per column; that was wrong.
+
+**What is linear in screen space is the shading.** Each end gets a
+band from the octagonal distance `15 × (depth + |lateral|/2) /
+view+$14` (in 1/1024 of a band, ×64 into 16.16), and the shade steps
+linearly across the span’s columns. The integer part picks one of 16
+remap rows; per pixel the LFSR (see **Dither LFSR**) chooses that row
+or the next when it is below the fraction. A GPU port that shades by
+per-pixel depth will band differently from the original.
+
+For a port: GPU perspective-correct interpolation reproduces the
+wall **texture** exactly; the original’s look then comes from
+quantising light into 16 bands, interpolating the band linearly in
+**screen x** along each wall, and dithering between neighbouring
+bands. Affine (`noperspective`) interpolation is wrong for walls.
+
+**Decals (@6398).** Walls whose shape has a second layer use
+@6398: per pixel, a 0 in the decal layer shows the base tile (its
+own `v` step). Its pixel loops are @8346 and @8470.
+
+### Sprites and translucency
+
+Objects (types 1 and 2, directions 0–3) are drawn by @5038, row by
+row: a per-column table of texture x (`width << 16 / on-screen
+width`, filled backwards for mirrored shapes) and a linear `v`
+(`height << 16 / on-screen height`). Billboards face the camera, so
+linear is exact. One shade band (and fraction) covers the whole
+sprite. Texel 0 is not drawn. Pixel loops: @8624 normally; @8908
+when the shape’s byte `+8` is set, where **texels 1–15 are
+translucency**: the pixel becomes `table[texel × 256 + pixel already
+on screen]` (from the shade bank), darkening or tinting what is
+behind it; texels 16 and up draw normally. Objects with direction 4
+or more go through `draw_wall_span` with its last flag set, which
+skips shading (@8298 / @8230: band row 0 only).
+
+**Low detail.** With `view+$17` set every drawer has a twin that
+writes 2 × 2 blocks (@7998, @8230, @8470, @8746, @9054).
 
 ### Dither LFSR
 
@@ -4145,6 +4225,7 @@ table.
 | STR# 1000[0] (encumbered) gates movement or pickup | No caller of CODE 3 @3474 passes index 0; it is dead text. Weight is display-only (JT 217). |
 | Stepping onto items opens the Search dialog | Stepping takes flagged items silently (CODE 7 @13632); only Search (JT 232) opens DLOG 2002. |
 | A “fifth `$1000` bank” exists beside A5 `-$17FA` | The fifth `$1000` allocation **is** `-$17FA`: written by JT 177, filled by JT 179, read only in the CODE 5 @7536 blit (@7698, @7780). |
+| Wall texture mapping is affine per column | It is perspective-correct: `u = num / den` per column, both linear in screen x (@5708, set up by @14006). What is screen-linear is the shade band. `tools/check_claims.py wall_texture`. |
 | JT 246 runs at level apply only | It runs with 1 on every load (CODE 2 @8546) and with 0 on level 24 when one creature is left after the twelfth wave (CODE 7 @8280). |
 
 ---

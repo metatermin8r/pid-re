@@ -128,9 +128,15 @@ class PidEmulator:
                 self.trap_names[int(c[0], 16)] = "_" + c[1]
 
     def _scan_transfers(self) -> None:
-        """Find trap sites and the jsr/jmp forms SLEIGH gets wrong; breakpoint them."""
+        """Find trap sites and the instructions SLEIGH gets wrong; breakpoint them.
+
+        jsr/jmp through (d16,An), (d8,An,Xn) or (d8,PC,Xn) jump through memory instead of to
+        the address; 64-bit divs.l/divu.l Dn,Dr:Dq is wrong when the low dividend word has
+        bit 31 set. Both are performed in Python instead.
+        """
         self.traps: dict[int, int] = {}        # address -> original trap word
         self.fixups: dict[int, tuple] = {}     # address -> (kind, mode, reg, ext, length)
+        self.div64: dict[int, tuple] = {}      # address -> (signed, divisor Dn, Dr, Dq)
         self.full_ext: list[int] = []
         for (c, _), f in self.inv.items():
             for t in f["traps"]:
@@ -144,9 +150,17 @@ class PidEmulator:
                 if not blk.contains(ins.getAddress()):
                     break
                 m = ins.getMnemonicString().lower()
+                at = ins.getAddress().getOffset()
+                if m.startswith("div") and (self._u16(at) & 0xFFC0) == 0x4C40:
+                    op, ext = self._u16(at), self._u16(at + 2)
+                    if ext & 0x0400:                     # 64-bit dividend Dr:Dq
+                        if (op >> 3) & 7 == 0:
+                            self.div64[at] = (bool(ext & 0x0800), op & 7, ext & 7, (ext >> 12) & 7)
+                        else:
+                            self.full_ext.append(at)     # memory operand: not handled
+                    continue
                 if m not in ("jsr", "jmp"):
                     continue
-                at = ins.getAddress().getOffset()
                 if at in self.traps:
                     continue
                 op = self._u16(at)
@@ -159,7 +173,7 @@ class PidEmulator:
                         self.full_ext.append(at)   # 68020 full format: not handled
                         continue
                     self.fixups[at] = (m, mode, reg, ext, 4)
-        for a in list(self.traps) + list(self.fixups) + [RET_SENTINEL]:
+        for a in list(self.traps) + list(self.fixups) + list(self.div64) + [RET_SENTINEL]:
             self.emu.setBreakpoint(self.A(a))
 
     # ------------------------------------------------------------ memory / registers
@@ -259,7 +273,7 @@ class PidEmulator:
             ok = self.emu.run(mon)
             pc = self.emu.getExecutionAddress().getOffset()
             if not ok and pc not in self.traps and pc not in self.fixups \
-                    and pc not in self.hooks and pc != RET_SENTINEL:
+                    and pc not in self.hooks and pc not in self.div64 and pc != RET_SENTINEL:
                 raise EmulationError(f"stopped at {pc:08X}: {self.emu.getLastError()}"
                                      f" ({self.where(pc)})")
             stops += 1
@@ -276,8 +290,28 @@ class PidEmulator:
                 self._trap(pc)
             elif pc in self.fixups:
                 self._fixup(pc)
+            elif pc in self.div64:
+                self._div64(pc)
             else:
                 raise EmulationError(f"unexpected stop at {pc:08X} ({self.where(pc)})")
+
+    def _div64(self, pc: int) -> None:
+        """divs.l / divu.l Dn,Dr:Dq: 64-bit Dr:Dq / Dn -> quotient Dq, remainder Dr."""
+        signed, dn, dr, dq = self.div64[pc]
+        hi, lo, d = self.reg(f"D{dr}"), self.reg(f"D{dq}"), self.reg(f"D{dn}")
+        dividend = hi << 32 | lo
+        if signed:
+            dividend = sext(dividend, 64)
+            d = sext(d, 32)
+        if d == 0:
+            raise EmulationError(f"divide by zero at {self.where(pc)}")
+        q = abs(dividend) // abs(d) * (1 if (dividend < 0) == (d < 0) else -1)   # truncates
+        r = dividend - q * d
+        fits = -(1 << 31) <= q < (1 << 31) if signed else 0 <= q < (1 << 32)
+        if fits:                                   # on overflow the 68020 leaves both alone
+            self.set_reg(f"D{dq}", q)
+            self.set_reg(f"D{dr}", r)
+        self.set_reg(self.emu.getPCRegister().getName(), pc + 4)
 
     def _fixup(self, pc: int) -> None:
         kind, mode, reg, ext, length = self.fixups[pc]

@@ -49,7 +49,12 @@ Solved to implementation depth. Numbers and sites live in `docs/FORMAT.md`.
   5 / 7. Floor/ceiling is the A5 `-$17FA` (6138) scanline table (fade
   `$6A..$78` (106..120); `$79` (121) never emitted). Near clip 51; no
   far plane; unbounded BFS. `height10` is HUD metres of fall, not
-  world scale.
+  world scale. Walls are drawn column by column with
+  **perspective-correct** texture (`u = num/den` per column, like
+  Doom), linear `v`; the shade band is what is interpolated linearly
+  across the screen, quantised to 16 bands and LFSR-dithered. Sprites
+  are row-major with a per-column scale table; texels 1–15 on some
+  shapes are translucency (they remap the pixel behind).
 - **Doors.** World t3 at `+$39C` (924): command + position 0..`$400`
   (1024). Rate at A5 `-$8E0` (2272) `+$A` (10) — `$0C` (12) / `$11`
   (17) / `$19` (25). JT 161: position `> $200` (512) blocks (513+).
@@ -205,8 +210,9 @@ From Python, `PidEmulator` gives `call()`, `alloc()`, `read()` and
 `write()`, plus `init_a5()`, which runs the game's own DATAINIT. Only
 Memory Manager basics and `_TickCount` are emulated. Any other trap
 stops the run and names itself, so a handler can be added. The
-emulator also fixes Ghidra's mis-modelled `jsr`/`jmp d16(An)` (see
-FORMAT.md, "Reading the 68k / 68020 binary").
+emulator also fixes two places where Ghidra's 68020 model is wrong:
+`jsr`/`jmp d16(An)` and the 64-bit `divs.l Dn,Dr:Dq` (see FORMAT.md,
+"Reading the 68k / 68020 binary").
 
 `tools/check_claims.py` holds claims from FORMAT.md as runnable
 checks: the Cedar Box timer, the weapon damage formula, how a hit
@@ -215,8 +221,9 @@ shipped levels against the documented model, route for route), the
 corpse-conversation interpreter (every script, through the game's
 own decoder and interpreter), the Labyrinth generator (six seeds
 cell for cell, plus a search showing the stored L13 is seed
-`$B400`'s maze), and sound mixing (loudness and stereo levels over
-distance and angle). `PidEmulator.hook()` turns a
+`$B400`'s maze), sound mixing (loudness and stereo levels over
+distance and angle), and wall texture mapping (the game's projection
+and wall drawer against true perspective). `PidEmulator.hook()` turns a
 Python function into a callable address, for routines the game
 reaches through a pointer such as the Speak dialog callbacks.
 Each sets up the smallest state the routine reads and prints PASS

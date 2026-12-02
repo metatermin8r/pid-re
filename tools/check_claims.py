@@ -656,6 +656,99 @@ def check_sound_mix(emu: PidEmulator) -> bool:
     return ok
 
 
+# ---------------------------------------------------------------- wall texture mapping
+def _tdiv(a: int, b: int) -> int:
+    """C / 68020 division: truncate toward zero."""
+    q = abs(a) // abs(b)
+    return q if (a < 0) == (b < 0) else -q
+
+
+def wall_columns_model(p1, p2, view_w: int, tex_w: int) -> tuple[int, int, list[int]]:
+    """docs/FORMAT.md's reading of @14006 (unclipped, facing 0) and @5708's per-column u.
+
+    p1, p2 are (depth, lateral). Returns (x_left, x_right, texture column per screen column).
+    """
+    f, cx = 5 * view_w // 8, view_w // 2
+    (z1, l1), (z2, l2) = p1, p2
+    s1 = _tdiv(l1 * f + 0x200, z1) + cx
+    s2 = _tdiv(l2 * f + 0x200, z2) + cx
+    if s2 < s1:
+        xl, xr, zl, num_step = s2, s1, z2, -z2
+        den0, den_step = (z1 - z2) * (s2 - cx) - (l1 - l2) * f, z1 - z2
+    else:
+        xl, xr, zl, num_step = s1, s2, z1, -z1
+        den0, den_step = (z2 - z1) * (s1 - cx) - (l2 - l1) * f, z2 - z1
+    u0, du = 0, 0x10000 * tex_w                       # unclipped: span+$18 = 0, +$1C = $10000
+    cols = []
+    for i in range(xr - xl):
+        num, den = i * num_step, den0 + i * den_step
+        if den < 0 and den < num:
+            u = (u0 + _tdiv(num * du, den)) >> 16
+        else:
+            u = (u0 + du - 1) >> 16
+        cols.append(u)
+    return xl, xr, cols
+
+
+def check_wall_texture(emu: PidEmulator) -> bool:
+    """CODE 5 @14006 + @5708: wall texture columns are perspective-correct (u = num/den per column)."""
+    import math
+    W, H, TW, TH = 384, 288, 128, 128
+    v = bytearray(0x60)
+
+    def put(o, val, n):
+        v[o:o + n] = (val & ((1 << (8 * n)) - 1)).to_bytes(n, "big")
+    for o, val, n in [(0x08, W, 2), (0x0A, H, 2), (0x0C, -614, 4), (0x10, 409, 4), (0x14, 7, 2),
+                      (0x16, 1, 1), (0x1A, 5 * W // 8, 2), (0x1C, 5 * H // 6, 2), (0x20, W // 2, 2),
+                      (0x22, H // 2, 2), (0x24, (5 * H // 6) * -614, 4), (0x28, (5 * H // 6) * 409, 4),
+                      (0x30, 1024 * (5 * W // 8) // (W // 2), 4), (0x34, 7 * 1024, 4)]:
+        put(o, val, n)
+    view = emu.alloc(bytes(v))
+    # JT 147 builds the trig tables with SANE, which is not emulated; facing 0 uses only the
+    # exact cardinals the game itself stores (cos[0] = $400, sin[0] = 0).
+    for disp, fn in ((-0x1A8E, math.cos), (-0x1A92, math.sin)):
+        t = emu.alloc(b"".join(w16(round(1024 * fn(2 * math.pi * i / 512))) for i in range(512)))
+        emu.write(A5 + disp, t.to_bytes(4, "big"))
+    spans = emu.alloc(0x10 + 480)
+    emu.write(A5 - 0x175A, spans.to_bytes(4, "big"))
+    tex = emu.alloc(bytes(c for c in range(TW) for _ in range(TH)))   # each texel = its column
+    shade = emu.alloc(bytes(range(256)) * 16)                         # identity in every band
+    l32 = lambda x: (x & 0xFFFFFFFF).to_bytes(4, "big")              # noqa: E731
+    desc = emu.alloc(w16(TW) + w16(TH) + l32(tex) + w16(0) + l32(shade) + b"\0" * 12)
+    fb = emu.alloc(W * H)
+    screen = emu.alloc(w16(W) + w16(H) + w16(W) + l32(fb) + b"\0" * 8)
+    pts = emu.alloc(16)
+    ok = True
+    for label, a, b in [("square-on", (1500, -400), (1500, 400)),
+                        ("grazing, right", (300, 200), (3000, 900)),
+                        ("steep, left", (200, -150), (2600, -1500)),
+                        ("long corridor wall", (400, 300), (8000, 300)),     # inside the view: unclipped
+                        ("far and angled", (4000, -2500), (6000, 1200))]:
+        emu.write(A5 - 0x1756, w16(0))
+        emu.write(A5 - 0x17A0, w16(1))
+        emu.write(fb, b"\xFF" * (W * H))
+        emu.write(pts, l32(a[0]) + l32(a[1]) + l32(b[0]) + l32(b[1]))
+        emu.call("project_face_span", view, (5 * H // 6) * -614, (5 * H // 6) * 409, pts, pts + 8)
+        emu.call("draw_wall_span", desc, screen, spans + 0x10, 0, 0)
+        row = emu.read(fb + (H // 2) * W, W)
+        xl, xr, model = wall_columns_model(a, b, W, TW)
+        drawn = [row[x] for x in range(max(0, xl), min(W, xr))]
+        want = model[max(0, xl) - xl: max(0, xl) - xl + len(drawn)]
+        f, cx = 5 * W // 8, W // 2
+        (zl, ll), (zr, lr) = (a, b) if _tdiv(a[1] * f + 512, a[0]) <= _tdiv(b[1] * f + 512, b[0]) else (b, a)
+        err_p = err_a = 0.0
+        for x, got in zip(range(max(0, xl), min(W, xr)), drawn):
+            t = ((x - cx) * zl - ll * f) / ((lr - ll) * f - (x - cx) * (zr - zl))
+            err_p = max(err_p, abs(got - min(max(t, 0), 1) * TW))
+            err_a = max(err_a, abs(got - (x - xl) / (xr - xl) * TW))
+        good = drawn == want and len(drawn) > 0
+        ok &= good
+        print(f"  {'ok ' if good else 'BAD'} {label:20s} x {xl:4d}..{xr:4d}:"
+              f" drawn {'=' if drawn == want else '!='} model;"
+              f" off true perspective by <= {err_p:5.1f} texels, affine would be off by {err_a:5.1f}")
+    return ok
+
+
 CHECKS = {
     "cedar_timer": check_cedar_timer,
     "weapon_damage": check_weapon_damage,
@@ -664,6 +757,7 @@ CHECKS = {
     "scri_interpreter": check_scri_interpreter,
     "labyrinth": check_labyrinth,
     "sound_mix": check_sound_mix,
+    "wall_texture": check_wall_texture,
 }
 
 

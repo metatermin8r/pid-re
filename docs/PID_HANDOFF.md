@@ -72,6 +72,7 @@ counts, which are unique per colour and therefore unambiguous.
 | A5 `-$1BCA` (7114) is runtime state | It is not. DATAINIT 1, no writer. **Hardcode 1.** A port **must run** the SET branches: creature proximity revert @3242, VBL path CODE 1 @940, JT 164 path CODE 4 @4348. Opposite of `-$1BCC`. |
 | A5 `-$1BCC` (7116) is runtime state | It is not. DATAINIT 0, no writer. **Hardcode 0.** A port **must omit** the CLEAR branch (JT 239 returning `view+$14` (20) = 5). Opposite of `-$1BCA`. |
 | GPU affine-per-triangle reproduces the engine's affine-per-column texture mapping | Refuted in game: near walls smear. The supporting measurement used symmetric test cases whose errors cancelled at the sampled midpoint. |
+| Wall texture mapping is affine per column | It is perspective-correct: @5708 divides per column (`u = u0 + du × num / den`, 64-bit). `check_claims.py wall_texture` draws five walls with the game's code; within one texel of true perspective, up to 81 texels from affine. |
 | Eye height and FOV were fitted to screenshots | Both are derived from the code arithmetic. |
 | The two authored viewports are portrait / differ in FOV | `_SetRect` high word is the bottom, not the right. The windows are already 4:3 (272×204 / 384×288). The portrait reading was the transpose. |
 | The player walk step is 24 | 24 is run-backward and run-strafe. Walk forward is 17. |
@@ -154,6 +155,8 @@ Full historical table, including earlier harvest dead ends:
 | `+$1B8` (440) monster-frequency poke | Gated on the twelfth level-24 wave. The unindexed write is a probable original bug; confirm before replicating. |
 | 11,372 trailing packed bytes | Resource 192 leftover after declared count, starts `13 14 15 16`. UNKNOWN. Not missing tile data. Resource 191’s tail is 11,359 bytes; unexamined. |
 | Pickup, drop, looting | Done in the port by Sep 19; the code facts behind it are in FORMAT **Pickup, drop and Search** where checked. |
+| Renderer: span pipeline and texture mapping | **CLOSED.** JT 195 builds the span list, JT 197 sorts it (@15578) and draws; walls perspective-correct per column, shading screen-linear in 16 dithered bands, sprite translucency for texels 1–15. `check_claims.py wall_texture`. FORMAT **Frame pipeline**. Needed an emulator fix: Ghidra's 64-bit `divs.l` is wrong when the low dividend word has bit 31 set. |
+| Sprite skip test vs. index 2 | The sprite loop (@8624) skips in-memory texel **0**; the docs call file index 2 the see-through colour. The load step that maps one to the other is not read. |
 | Sound engine | **CLOSED.** JT 95: variants (up to 5 consecutive ids), three channels (player / creatures / world) with a loudness-based interrupt rule, linear distance falloff with a floor of 32, left / right pan from the angle, pitch from the speed mode. Event-to-sound table in FORMAT **Sound**. `check_claims.py sound_mix`. |
 | Corpse conversations (`scri`) | **CLOSED.** Bytecode for a six-instruction interpreter (JT 21); keyword match by Ratcliff/Obershelp score above 80 on the last typed word; per-corpse state word at player `+$1B2`; `dark` / `lock` tests. `check_claims.py scri_interpreter`. FORMAT `scri` 128–157. |
 | State word bits 2–15 | No isolated reader. Fourteen unused bits is a lot of room. |
