@@ -1,5 +1,8 @@
 # Pathways Into Darkness — Unity port mapping
 
+To test the port against the original rules case by case, see
+`docs/REFERENCE_DATA.md` (reference JSON plus `tools/generated/PidReference.cs`).
+
 How `docs/FORMAT.md` maps onto the Unity port. Each item is marked
 **DERIVED** (matches the original’s rule) or **ACCOMMODATION**
 (chosen to look right). The spec is implementation-neutral; this

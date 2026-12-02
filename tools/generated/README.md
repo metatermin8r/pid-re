@@ -12,3 +12,6 @@ kaitai-struct-compiler formats/pid_level.ksy -t csharp --dotnet-namespace Pid.Fo
 
 The hand-written `tools/pid_level.py` is the project parser. These files are the
 machine-generated counterpart of the same layout.
+
+`PidReference.cs` is hand-written, not generated: C# classes (Unity `JsonUtility`)
+for the reference cases `tools/export_reference.py` writes. See `docs/REFERENCE_DATA.md`.

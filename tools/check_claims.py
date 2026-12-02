@@ -1690,6 +1690,104 @@ def check_statistics(emu: PidEmulator) -> bool:
     return ok
 
 
+# ---------------------------------------------------------------- exported reference data
+def check_reference_export(emu: PidEmulator) -> bool:
+    """reference/port/*.json from tools/export_reference.py: a sample of each file replayed through the game's code."""
+    import json
+    from mac_containers import resources_of_type
+    folder = ROOT / "reference/port"
+    if not (folder / "creature_paths.json").exists():
+        print("  reference/port/ is empty: run tools/export_reference.py first (nothing to check)")
+        return True
+    load = (lambda n: json.loads((folder / f"{n}.json").read_text(encoding="utf-8"))["cases"])
+    maps = (ROOT / "data/hfs/Pathways_1995/Maps").read_bytes()
+    dpin = resources_of_type(ROOT / "data/hfs/Pathways_1995/Pathways Into Darkness.rsrc", b"dpin")[128]
+    rng = random.Random(1)
+    player = new_player(emu)
+    reset_player(emu, player)
+    world_addr, level_addr, cells = emu.alloc(9112), emu.alloc(16834), emu.alloc(8)
+    emu.write(WORLD_PTR, world_addr.to_bytes(4, "big"))
+    emu.write(LEVEL_PTR, level_addr.to_bytes(4, "big"))
+    bad = {}
+
+    def world_of(L, doors):
+        w = bytearray(dpin[2876 + L * 9112: 2876 + (L + 1) * 9112])
+        for i in range(15):
+            w[0x39C + 4 * i:0x3A0 + 4 * i] = w16(doors[2 * i]) + w16(doors[2 * i + 1])
+        return w
+
+    # Creature routes (JT 16).
+    emu.call("JT 14")
+    for c in rng.sample(load("creature_paths"), 60):
+        w = world_of(c["level"], c["doors"])
+        rows = list(range(min(_s16(w, 0), 12)))
+        for r in rows:
+            obj = _s16(w, 8 + r * 8)
+            x, y = c["creatureCells"][2 * r], c["creatureCells"][2 * r + 1]
+            w[0x3D8 + obj * 16:0x3D8 + obj * 16 + 8] = (x * 1024 + 512).to_bytes(4, "big") + (y * 1024 + 512).to_bytes(4, "big")
+        emu.write(level_addr, maps[c["level"] * 16834:(c["level"] + 1) * 16834])
+        emu.write(world_addr, bytes(w))
+        emu.write(player + 0x216, w16(len(rows)))
+        for i, r in enumerate(rows):
+            emu.write(player + 0x218 + i * 16, w16(r) + b"\x00" * 14)
+        emu.call("JT 15")
+        emu.write(cells, w16(c["fromX"]) + w16(c["fromY"]) + w16(c["toX"]) + w16(c["toY"]))
+        idx = s16(emu.call("JT 16", cells, cells + 4)["d0"].to_bytes(4, "big")[2:])
+        got = None if idx == -1 else list(emu.read(emu.u32(PATHS_PTR) + idx * 32 + 4,
+                                                   s16(emu.read(emu.u32(PATHS_PTR) + idx * 32 + 2, 2))))
+        bad["creature_paths"] = bad.get("creature_paths", 0) + (got != (c["route"] if c["routed"] else None))
+
+    # Seen-map flood (CODE 7 @10116).
+    reset_player(emu, player)
+    for c in rng.sample(load("automap_flood"), 60):
+        w = world_of(c["level"], c["doors"])
+        emu.write(level_addr, maps[c["level"] * 16834:(c["level"] + 1) * 16834])
+        emu.write(world_addr, bytes(w))
+        emu.write(player + 0x5E, w16(c["facing"]))
+        emu.write(player + 0x132, bytes([c["light"] == 7]))
+        emu.write(player + 0x135, bytes([c["light"] == 5]))
+        emu.write(world_addr + 0x2318, bytes(128))
+        emu.write(cells, w16(c["cellX"]) + w16(c["cellY"]))
+        emu.call("CODE 7 @10116", cells)
+        raw = emu.read(world_addr + 0x2318, 128)
+        got = sorted(x + 32 * y for y in range(32) for x in range(32) if raw[y * 4 + (x >> 3)] >> (x & 7) & 1)
+        bad["automap_flood"] = bad.get("automap_flood", 0) + (got != c["seen"])
+
+    # Magazine pick (JT 225).
+    for c in rng.sample(load("autoload"), 60):
+        reset_player(emu, player)
+        emu.write(player + 0x33A, w16(c["root"]))
+        emu.write(player + 0x33C, b"".join(w16(v) for v in c["records"]))
+        got = s16(emu.call("JT 225", player + 0x33C + 8 * c["weapon"])["d0"].to_bytes(4, "big")[2:])
+        bad["autoload"] = bad.get("autoload", 0) + (got != c["pick"])
+
+    # Mouse steering (CODE 1 @1618).
+    table = A5 - 0x1B98
+    old = emu.read(table, 26 * 6), emu.read(A5 - 0x1B9C, 4), emu.read(A5 - 0x1586, 4)
+    prefs, win, keymap = emu.alloc(0x60), emu.alloc(0x20), emu.alloc(16)
+    for k in range(26):
+        emu.write(table + 6 * k, w16(min(k, 15)) + b"\0\0\0" + bytes([1 if k < 16 else 0]))
+    emu.write(A5 - 0x1B9C, prefs.to_bytes(4, "big"))
+    emu.write(A5 - 0x1586, win.to_bytes(4, "big"))
+    for c in rng.sample(load("mouse_steering"), 300):
+        emu.write(win + 0x10, w16(0) + w16(0) + w16(c["height"]) + w16(c["width"]))
+        emu.write(prefs + 0x46, w16(c["y"]) + w16(c["x"]))
+        emu.write(keymap, b"\0" * 16)
+        emu.call("CODE 1 @1618", keymap)
+        got = sum(b for k, b in ((2, 1), (3, 2), (4, 4), (5, 8)) if emu.read(keymap + k, 1)[0])
+        bad["mouse_steering"] = bad.get("mouse_steering", 0) + (got != c["keys"])
+    emu.write(table, old[0])
+    emu.write(A5 - 0x1B9C, old[1])
+    emu.write(A5 - 0x1586, old[2])
+
+    ok = True
+    for name, n in bad.items():
+        ok &= n == 0
+        print(f"  {'ok ' if n == 0 else 'BAD'} {name}.json: sample replayed through the game's code, {n} differ")
+    print("  the other files come from models the other checks match against the code")
+    return ok
+
+
 CHECKS = {
     "cedar_timer": check_cedar_timer,
     "weapon_damage": check_weapon_damage,
@@ -1706,6 +1804,7 @@ CHECKS = {
     "autoload_pick": check_autoload_pick,
     "mouse_steering": check_mouse_steering,
     "statistics": check_statistics,
+    "reference": check_reference_export,
 }
 
 

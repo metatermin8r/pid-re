@@ -1029,3 +1029,19 @@ were run. Reports live under `reference/docs/`.
     alert have no opener.
 
   `check_claims.py statistics` matched 152 random players first time.
+- **2026-12-01 (port reference data)** — Turned the checked models into
+  test data for the port. `tools/export_reference.py` writes 17 JSON
+  files (about 1 MB): creature routes on every level, damage tables,
+  automap floods and tiles, palette builds and fades, the renderer's
+  rows, walk and occlusion, wall texture columns, sound mixing,
+  Labyrinth layouts, autoload picks, mouse steering, the statistics
+  panels and the keyword score.
+  - Every file comes from a model a check already ties to the 68020
+    code. A new `reference` check replays samples of four files
+    through the emulator.
+  - The JSON is flat for Unity's JsonUtility, and
+    `tools/generated/PidReference.cs` holds the classes. They were
+    compiled and loaded against every file with a System.Text.Json
+    stand-in.
+  - The output is git-ignored, since it comes from the user's game
+    copy.

@@ -163,6 +163,7 @@ WDEF 128.
 docs/FORMAT.md           spec — offsets, enums, disproven, open questions
 docs/PID_HANDOFF.md      session handoff and current working state
 docs/UNITY_PORT.md       DERIVED vs ACCOMMODATION for the Unity port
+docs/REFERENCE_DATA.md   reference cases for testing a port against the original rules
 docs/JOURNAL.md          how it was solved, including dead ends
 formats/pid_level.ksy    Kaitai map-record parser (not the full spec)
 formats/mac_traps.tsv    Mac A-line trap names and argument shapes (MIT, multiversal)
@@ -183,6 +184,7 @@ tools/build_trap_table.py
 tools/ghidra_import.py   Ghidra project + decompiled C (needs Ghidra 11.3+)
 tools/ghidra_emulate.py  run single game functions in Ghidra's emulator
 tools/check_claims.py    documented behaviour checked by running the game's code
+tools/export_reference.py  known-correct cases as JSON for a port's tests (C#: tools/generated/PidReference.cs)
 tools/build_symbols.py   formats/symbols.tsv from names established in the docs
 tools/decrypt_scri.py    corpse-dialogue XOR
 tools/extract_sounds.py  snd → WAV
