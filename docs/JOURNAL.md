@@ -882,3 +882,15 @@ were run. Reports live under `reference/docs/`.
   user’s in-game notes from those chats are recorded where they apply
   (the Cedar Box sequence, the door-500 attempts, no weight limit,
   Ghouls behind the Ground Floor exit).
+- **2026-12-01 (pathing)** — Read JT 16 and its four internal
+  routines (CODE 1 @2444, @2766, @2926, @3776), the waypoint stepper
+  JT 17 and the creature move check @7392. The “8-cell flood” is a
+  breadth-first search in an 8 × 8 window over cell types only,
+  with a queue-delay cost for crowded cells and diagonals split
+  into two straight steps. Nothing in creature pathing or movement
+  reads a wall. Rather than trust the reading, the routine itself
+  ran in the emulator on the shipped levels against a Python model
+  of it: 1,000 random pairs plus eight named cases, no route
+  different. The two oddities it predicts (routes through the cut
+  secret doors, and through a void corner at a diagonal pinch) are
+  in the named cases.

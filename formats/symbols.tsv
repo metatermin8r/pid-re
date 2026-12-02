@@ -3,13 +3,20 @@ func	1	392	tick_delta		JT 8; tick delta: doubled under TURBO, 0 if under 2 (keep
 func	1	434	read_fire_latch		JT 9; read-and-clear fire latch at device +$22	FORMAT.md:3023
 func	1	642	vbl_task		VBL path; player step applied @642 -> @902 -> @998; @940 is the -$1BCA branch	FORMAT.md:2419
 func	1	998	vbl_key_actions		VBL key handling (_GetKeys); action $80 writes fire latch device+$22 = 1	FORMAT.md:3025
-func	1	2164	creature_find_path		JT 16; creature path toward player, 8-cell flood; door blocked if pos > $200 or cmd == 2 (docs cite @2444/@2688)	FORMAT.md:3425
-func	1	2444			Docs cite this as JT 16 (creature pathing; door test cmpi.w #$200 at @2688). Inventory: internal callee of JT 16 @2164	FORMAT.md:502
+func	1	2108	path_table_alloc		JT 14; NewPtr $180: 12 path records x 32 bytes at A5 -$9B4	FORMAT.md:3458
+func	1	2128	path_table_clear		JT 15; marks all 12 path records free (length $FFFF)	FORMAT.md:3458
+func	1	2164	creature_find_path		JT 16; creature route to the player: 8x8 window, BFS, crowd cost, diagonals split, <= 28 steps; returns record or -1	FORMAT.md:3437
+func	1	2302	path_step		JT 17; advances a waypoint by the record's next step; frees the record at the end (returns 1)	FORMAT.md:3478
+func	1	2418	path_free		JT 18; frees one path record	FORMAT.md:3458
+func	1	2444	path_build_window		8x8 window around both cells (fails if 8+ apart); void / level change / pillar / closed door blocked; door test @2688	FORMAT.md:3439
+func	1	2766	path_count_crowding		adds 1 per active creature standing on an open window cell	FORMAT.md:3447
+func	1	2926	path_flood		breadth-first flood N W E S NW NE SW SE, marks entry direction; crowded cells wait	FORMAT.md:3449
+func	1	3776	path_trace		walks back from the target, splits diagonals into two steps, <= 28 steps, reverses into a free record	FORMAT.md:3457
 func	2	4	main_loop		JT 72; main loop: calls JT 248 tick; reads player +$52 level-exit flag and runs the ending @6106	FORMAT.md:1738
 func	2	1622	menu_dispatch		MenuSelect dispatcher (jump table @2094); Actions item 3 Rest -> JT 231	FORMAT.md:1671
 func	2	2174			Contains CODE 2 @2298, cited as the startup call that rebuilds shade tables (JT 184)	FORMAT.md:2091
 func	2	6106	run_ending		runs the ending; reached from JT 72 when player +$52 (level exit, trigger type_addl 24) is set	FORMAT.md:530
-func	2	7204	post_credits		JT 78; feeds six credits C-strings to the message ring (JT 112)	FORMAT.md:3586
+func	2	7204	post_credits		JT 78; feeds six credits C-strings to the message ring (JT 112)	FORMAT.md:3662
 func	2	7868	level_change		JT 80; sets player +$54 (level), clears +$142	FORMAT.md:2556
 func	2	8546	load_level_and_position		load path: save +0x0748 -> A5 -$1AD8; X/Y = cell<<10 + $200 (@8762-8788), 8-byte copy to player+$56 (@8830); no collision check	FORMAT.md:1188
 func	2	9262	init_save_file		GetResource dpin 128, HLock, three FSWrite (28760; 2876 at pos 8; 227800 from dpin+2876), ReleaseResource	FORMAT.md:719
@@ -21,27 +28,27 @@ func	2	10066	read_world_block		SetFPos index*9112 + 30540, FSRead 9112-byte worl
 func	2	10174	write_world_block		FSWrite of the 9112-byte world block (matches @10066)	FORMAT.md:1338
 func	2	10846	rest_dialog		JT 84; DLOG 2000 rest dialog; _ModalDialog with filter @15980 until Stop (item 2)	FORMAT.md:1726
 func	2	11054	arm_nuclear_device		JT 85; level 24 only (else STR# 1002[8]); DLOG 2003 code and delay 0..48 h; sets +$1A2 / +$1A4	FORMAT.md:2612
-func	2	11788	cmd_check_map		JT 88; Check Map: JT 224(0,0) for the Map, STR# 1002[7] alert if missing; Messages MAP button and Actions menu	FORMAT.md:3640
+func	2	11788	cmd_check_map		JT 88; Check Map: JT 224(0,0) for the Map, STR# 1002[7] alert if missing; Messages MAP button and Actions menu	FORMAT.md:3716
 func	2	12386	alert_str1002		JT 91; STR# 1002[n] via _ParamText, _Alert 2005 (2006 with flag); true on item 1	FORMAT.md:2537
 func	2	15980	rest_dialog_filter		rest dialog filter; every 60 ticks calls JT 249	FORMAT.md:1727
 func	2	19392	play_sound		JT 95; plays a 'snd ' id (weapon table w4 fire, w6 empty click)	FORMAT.md:3050
-func	3	1338	create_inventory_window		_NewCWindow, refCon $82; window ptr A5 -$1592	FORMAT.md:3489
+func	3	1338	create_inventory_window		_NewCWindow, refCon $82; window ptr A5 -$1592	FORMAT.md:3565
 func	3	3032	cmd_examine		JT 99; Examine: modal popup with item picture, bold name, STR# 1001 text; MENU 131 item 6	FORMAT.md:1473
-func	3	3160	cmd_drop		JT 101; Drop command (inventory button, MENU 131 item 5)	FORMAT.md:3571
-func	3	3274	inventory_slot_selection		JT 102; inventory slot selection	FORMAT.md:3571
-func	3	6304	create_player_window		_NewCWindow, refCon $83; window ptr A5 -$1596	FORMAT.md:3490
-func	3	6988	draw_crystal_name		JT 105; Player window ready-crystal name (slot +$192), rect 130,52,232,64	FORMAT.md:3542
-func	3	7354	draw_health		JT 107; Player window Health bar/text from player +$60/+$62 via @7964	FORMAT.md:3540
-func	3	7530	draw_power		JT 108; Player window Power bar from +$194 vs crystal word 2 via @7964	FORMAT.md:3541
-func	3	7708	draw_proficiencies		JT 109; Player window proficiency rows via @9462 / @8762	FORMAT.md:3544
-func	3	7964	draw_stat_bar		Health/Power bar from raw pair plus '%d of %d' / '%d.%d of %d' text (/10)	FORMAT.md:3540
+func	3	3160	cmd_drop		JT 101; Drop command (inventory button, MENU 131 item 5)	FORMAT.md:3647
+func	3	3274	inventory_slot_selection		JT 102; inventory slot selection	FORMAT.md:3647
+func	3	6304	create_player_window		_NewCWindow, refCon $83; window ptr A5 -$1596	FORMAT.md:3566
+func	3	6988	draw_crystal_name		JT 105; Player window ready-crystal name (slot +$192), rect 130,52,232,64	FORMAT.md:3618
+func	3	7354	draw_health		JT 107; Player window Health bar/text from player +$60/+$62 via @7964	FORMAT.md:3616
+func	3	7530	draw_power		JT 108; Player window Power bar from +$194 vs crystal word 2 via @7964	FORMAT.md:3617
+func	3	7708	draw_proficiencies		JT 109; Player window proficiency rows via @9462 / @8762	FORMAT.md:3620
+func	3	7964	draw_stat_bar		Health/Power bar from raw pair plus '%d of %d' / '%d.%d of %d' text (/10)	FORMAT.md:3616
 func	3	8762	draw_player_panel_row		per-row Player window draw: headings, Progress sentence STR# 2013[4]/[5] (level +$84 height10 /10, score of 41, treasure), proficiency rows	FORMAT.md:1638
 func	3	9462	next_proficiency_row		walks player +$66 stride 6 skipping rank 0; returns STR# 2006 index and rank	FORMAT.md:1773
-func	3	9618	create_messages_window		_NewCWindow, refCon $81; window ptr A5 -$158E; loads STR# 2010 button labels @9946 (not a JT entry)	FORMAT.md:3488
+func	3	9618	create_messages_window		_NewCWindow, refCon $81; window ptr A5 -$158E; loads STR# 2010 button labels @9946 (not a JT entry)	FORMAT.md:3564
 func	3	10176	messages_button_click		Messages REST/SEARCH/MAP click: _FindControl via @18778; part 1 -> JT 231, 2 -> JT 232, 3 -> JT 88	FORMAT.md:1666
-func	3	10276	post_message		JT 112; append to the 20x80 message ring at A5 -$1680, index -$167C	FORMAT.md:3582
-func	3	10374	draw_clock		JT 113; Messages window clock: player +$06 + $113190 ticks, STR# 2009, format @10700	FORMAT.md:3547
-func	3	13312	create_view_window		_NewCWindow, refCon $80; window ptr A5 -$1586; view record -614/+409 stored @13656/@13664	FORMAT.md:3487
+func	3	10276	post_message		JT 112; append to the 20x80 message ring at A5 -$1680, index -$167C	FORMAT.md:3658
+func	3	10374	draw_clock		JT 113; Messages window clock: player +$06 + $113190 ticks, STR# 2009, format @10700	FORMAT.md:3623
+func	3	13312	create_view_window		_NewCWindow, refCon $80; window ptr A5 -$1586; view record -614/+409 stored @13656/@13664	FORMAT.md:3563
 func	3	17836	load_string_list		GetResource 'STR#' (id, count, dest); used for STR# 2010 / 2011 button labels	FORMAT.md:1663
 func	3	18778	find_control		_FindControl wrapper used by the Messages button click	FORMAT.md:1667
 func	3	24278			JT 143; contains @24450 / @24922, cited as the level load/unload calls to JT 184	FORMAT.md:2092
@@ -116,11 +123,11 @@ func	6	5634	weight_sum_cb		walker callback: add catalog w3	FORMAT.md:1479
 func	6	5690	bulk_sum_cb		walker callback: add @508 bulk over children	FORMAT.md:1446
 func	6	5758	treasure_sum_cb		walker callback: accumulate catalog w5	FORMAT.md:1447
 func	6	5788	count_visible_row_cb		JT 219 callback: count a visible row, stop descent unless JT 208	FORMAT.md:2737
-func	6	5838	walk_inventory_tree		default tree walker: +$4 children then +$6 siblings; descends on JT 207	FORMAT.md:3704
+func	6	5838	walk_inventory_tree		default tree walker: +$4 children then +$6 siblings; descends on JT 207	FORMAT.md:3780
 func	6	5974	count_depth_walk		counts depth, descending only into expanded containers (JT 223)	FORMAT.md:2744
 func	6	6098	inventory_unlink		inventory tree unlink	FORMAT.md:2863
 func	6	6354	inventory_add		JT 229; inventory tree add/link (first child via word 2, else last sibling word 3)	FORMAT.md:2863
-func	6	6874	lead_box_gemstone_cb		walker callback: target id 32 AND node id 10 AND state bit 1 clear	FORMAT.md:3721
+func	6	6874	lead_box_gemstone_cb		walker callback: target id 32 AND node id 10 AND state bit 1 clear	FORMAT.md:3797
 func	6	7314	cedar_box_remember		on insert into id 8: player +$146 = id, +$148 = word 2, +$144 = 3600	FORMAT.md:1709
 func	6	7620	cmd_rest		JT 231; Rest: refusal checks, then JT 108, JT 105, JT 84	FORMAT.md:1721
 func	6	7766	cmd_search		JT 232; Search (Messages button part 2, Actions menu)	FORMAT.md:1668
@@ -133,19 +140,21 @@ func	7	4	creature_def		JT 240; reads the creature catalog A5 -$104A, stride $5C	
 func	7	190	draw_wake		JT 242; renderer calls it per drawn creature; wakes within $A00; gated on A5 -$1BCA	FORMAT.md:3395
 func	7	354	step_creature_projectiles		steps the creature projectile list (player +$2DA, cap 6); frame periods vs catalog +$58/+$5A	FORMAT.md:3186
 func	7	1188	creature_tick		creature tick; state dispatch (states 0-4) at @1434, jmp table @1462; clears pain bit @1226	FORMAT.md:3343
+func	7	1938	creature_mark_repath_all		JT 244; sets path-dirty and $3 = $FF on every active creature (level load)	FORMAT.md:3429
 func	7	2002	hitscan		player hitscan; hit applied by @2536 the same tick	FORMAT.md:3056
 func	7	2536	creature_apply_hit		applies a hitscan hit; with catalog +$0C and pain bit enters state 3	FORMAT.md:3056
 func	7	3242	creature_proximity_revert		reverts a player step that moves within $154 of a creature (gated by A5 -$1BCA)	FORMAT.md:2455
 func	7	3578	wake_creatures		JT 245; creature wake by Manhattan distance (JT 331); radius $2000 / $0A00	FORMAT.md:3385
 func	7	3922	stalker_catalog_poke		JT 246; type 14 immunity +$08: $FFFF on every level load, $FF3F (guns hurt) when last of level 24's twelfth wave	FORMAT.md:2674
-func	7	4288	creature_attack		creature attack when runtime +$08 > catalog +$36: melee if +$38 != 0, else projectile @8964	FORMAT.md:3438
+func	7	4288	creature_attack		creature attack when runtime +$08 > catalog +$36: melee if +$38 != 0, else projectile @8964	FORMAT.md:3514
 func	7	4878			Docs: hit half-extents 113 vs creature, 256 vs player; catalog +$52 is its argument	FORMAT.md:3188
 func	7	5450	los_ray		attack line of sight; stops only on nibble 0 (void) and 7 (pillar), not doors	FORMAT.md:3398
 func	7	5886			Contains @5998, which writes state $80 at creature activation (spawn)	FORMAT.md:3369
 func	7	6134	creature_deactivate		marks object +$A with $8000 and compacts player +$218	FORMAT.md:3414
 func	7	6460	creature_walk_anim		walk / anim body for creature states 0 and 1	FORMAT.md:3344
 func	7	6976	creature_walk_write		creature walk write path -> JT 159; no door test; sector = raw >> 10	FORMAT.md:504
-func	7	7284	creature_set_heading		sets runtime heading +$A via JT 148 at the next cell centre	FORMAT.md:3420
+func	7	7284	creature_set_heading		JT 17 to the next waypoint, then heading +$A = JT 148 toward its centre; route end sets $3 = $FF	FORMAT.md:3478
+func	7	7392	creature_move_allowed		refuses a creature step only for another creature within octile 340, the player within 425, or a Green Ooze while poisoned; no wall test	FORMAT.md:3470
 func	7	8076	creature_set_state		writes state, preserving bit 7: ($2 & $80) | new_state	FORMAT.md:3369
 func	7	8280	creature_remove		removes a dead creature's slot (state 4)	FORMAT.md:3362
 func	7	8964	spawn_creature_projectile		spawns a creature projectile (player +$2DA, stride 16, cap 6)	FORMAT.md:3183
@@ -156,8 +165,8 @@ func	7	11344			Contains the player-step creature range test: cell Manhattan <= 2
 func	7	12696	timed_effects_pulse		timed effects (gemstone drain, potions, poison, crystal charge, trigger-23 timer); Cedar Box: JT 227 on +$144 expiry or rest	FORMAT.md:1733
 func	7	13138	clock_tick		clock +$06 += adjusted delta; bomb (+$1A4) and 132-hour deaths; +$1AE door timer; +$142 swarm bites	FORMAT.md:2546
 func	7	14142	door_proximity_trigger		JT 252; steps four neighbours, calls @15020 with the neighbour's type_addl as door index	FORMAT.md:516
-func	7	14254	step_respawn_roll		per player step (JT 250): random byte into respawn @14300 with flag 0	FORMAT.md:3458
-func	7	14300	respawn_creature		monster_list roll (slot spawns if roll < frequency) on empty nibble-1 floor near the player, cap 12; from rest and every step	FORMAT.md:3457
+func	7	14254	step_respawn_roll		per player step (JT 250): random byte into respawn @14300 with flag 0	FORMAT.md:3534
+func	7	14300	respawn_creature		monster_list roll (slot spawns if roll < frequency) on empty nibble-1 floor near the player, cap 12; from rest and every step	FORMAT.md:3533
 func	7	14860	violet_pod		violet pod ($D302) in the cell: 20 damage, clears +$142, sprite becomes $D303	FORMAT.md:589
 func	7	15020	door_command		JT 253; door-command writer for a door_list index	FORMAT.md:517
 func	7	15230	door_tick		door ticker: cmd 1 toward 0, cmd 2 toward $400 (clamped), rate from A5 -$8E0	FORMAT.md:463
@@ -172,8 +181,8 @@ func	8	970	fetch_indexed_string		JT 272; fetches STR# (dest, resource id, index)
 func	8	2206	decode_256_rle		JT 279; .256 decompressor: b < $80 run b+3, else literal b-$7F; stop at declared size	FORMAT.md:834
 func	11	4	datainit_expand		JT 305; Think C DATAINIT expander, 7592-byte A5 image from CODE 11 +454	FORMAT.md:145
 func	14	4	abs_long		JT 331; abs of one long (checked from bytes); callers sum two calls for the Manhattan wake metric	FORMAT.md:3385
-func	14	1246	strlen		JT 343; strlen of a C string (checked from bytes)	FORMAT.md:3768
-func	15	4402	sprintf		JT 348; C runtime sprintf: output record (dest, limit $7FFFFFFF), formatter CODE 15 @4638, NUL-terminates (checked from bytes)	FORMAT.md:3768
+func	14	1246	strlen		JT 343; strlen of a C string (checked from bytes)	FORMAT.md:3844
+func	15	4402	sprintf		JT 348; C runtime sprintf: output record (dest, limit $7FFFFFFF), formatter CODE 15 @4638, NUL-terminates (checked from bytes)	FORMAT.md:3844
 global		-7118	run_flag		run toggle: DATAINIT 0, written by CODE 3 @14402; caps VBL accumulator at 7, doubles JT 8 delta (TURBO)	FORMAT.md:2430
 global		-7116	dead_light_flag	byte	DATAINIT 0, no writer; its JT 239 branch (view+$14 = 5) is unreachable	FORMAT.md:2589
 global		-7114	proximity_revert_enable	byte	DATAINIT 1, no writer; gates proximity revert @3242, VBL @940, JT 164 @4348	FORMAT.md:2588
@@ -199,20 +208,25 @@ global		-6074	shade_bank_0	256x16	shade remap selector 0, @4044 identity-lerp; 2
 global		-6070	shape_cache	128x8	.256 cache {u32 handle, u16 flags}; slot N = resource N+128; allocated $400 at CODE 5 @108	FORMAT.md:649
 global		-6048	dither_seed	u16	scene-wide dither LFSR seed, DATAINIT 1; written @6382, @11586	FORMAT.md:2405
 global		-6046	neighbour_slot_table	4 entries	{3, 2, 0, 1} indexed by void-neighbour direction (@12740 path)	FORMAT.md:318
-global		-5760	message_ring	20x80	Messages window ring, appended by JT 112	FORMAT.md:3582
-global		-5756	message_ring_index		message ring index	FORMAT.md:3583
+global		-5760	message_ring	20x80	Messages window ring, appended by JT 112	FORMAT.md:3658
+global		-5756	message_ring_index		message ring index	FORMAT.md:3659
 global		-5754	message_button_titles		destination of STR# 2010 REST / SEARCH / MAP (count 3) loaded at CODE 3 @9946	FORMAT.md:1663
-global		-5530	screen_port		screen port used for window layout (+$22)	FORMAT.md:3497
-global		-5526	player_window		Player window (refCon $83), created by CODE 3 @6304	FORMAT.md:3490
-global		-5522	inventory_window		Inventory window (refCon $82), created by CODE 3 @1338	FORMAT.md:3489
-global		-5518	messages_window		Messages window (refCon $81), created by CODE 3 @9618	FORMAT.md:3488
-global		-5510	view_window		view window (refCon $80), created by CODE 3 @13312	FORMAT.md:3487
+global		-5530	screen_port		screen port used for window layout (+$22)	FORMAT.md:3573
+global		-5526	player_window		Player window (refCon $83), created by CODE 3 @6304	FORMAT.md:3566
+global		-5522	inventory_window		Inventory window (refCon $82), created by CODE 3 @1338	FORMAT.md:3565
+global		-5518	messages_window		Messages window (refCon $81), created by CODE 3 @9618	FORMAT.md:3564
+global		-5510	view_window		view window (refCon $80), created by CODE 3 @13312	FORMAT.md:3563
 global		-5442	view_record		view record: +$0C -614 floor, +$10 +409 ceiling, projection fields	FORMAT.md:1843
 global		-5432	view_dimension		view dimension used as the JT 179 scanline fill length	FORMAT.md:2202
 global		-5334	item_catalog	71x16	item catalog, DATAINIT image +2258; indexed by item id (STR# 2000 / 1001)	FORMAT.md:1426
 global		-4198	cedar_admit_list	14xu16	Cedar Box admit list (ids 2, 45, 46, 51-61), directly after the catalog	FORMAT.md:1498
 global		-4170	creature_catalog	17x92	creature catalog indexed by type (STR# 2001); read by JT 240	FORMAT.md:3249
 global		-2604	proficiency_thresholds	7x8	two rank thresholds per STR# 2006 index 0-6	FORMAT.md:1781
+global		-2548	path_vert	8xu16	vertical part of each diagonal direction code (11 = none)	FORMAT.md:3461
+global		-2532	path_horz	8xu16	horizontal part of each diagonal direction code (11 = none)	FORMAT.md:3461
+global		-2516	path_dy	8xu16	dy per path direction code	FORMAT.md:3467
+global		-2500	path_dx	8xu16	dx per path direction code	FORMAT.md:3466
+global		-2484	path_table	ptr->12x32	path records: +0 next step, +2 length ($FFFF free), +4 steps	FORMAT.md:3457
 global		-2282	gemstone_drain_countdown	u16	counts down from 10 while player +$139; JT 237 deals 1 at 0	FORMAT.md:2552
 global		-2280	swarm_countdown	u16	30-tick period of the +$142 swarm bite roll	FORMAT.md:2556
 global		-2272	door_table	16-byte rows	door rows by door_list.texture: +2 face s1, +4 cap s1, +$A rate (dup +$C); +0 unknown	FORMAT.md:467

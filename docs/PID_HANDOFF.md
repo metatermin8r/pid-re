@@ -140,6 +140,7 @@ Full historical table, including earlier harvest dead ends:
 | Potions and use effects | **CLOSED.** JT 214, FORMAT **Use effects**. |
 | Facing 0 = west | **Wrong by 180°.** 0 = east (+X), 128 = south. FORMAT `+0x0752`. |
 | Respawn only on rest | **Wrong.** Also every player step (CODE 7 @14254), except on level 24. |
+| Creature pathing (“8-cell flood”) | **CLOSED.** JT 16 is a breadth-first search in an 8 × 8 window over cell types only (no walls), with a crowd cost, diagonals split into two steps, ≤ 28 steps and 12 path records; re-run for every creature on each player cell change. Movement (@7392) tests only creatures and the player. `check_claims.py creature_path` matches the code route for route. FORMAT **Pathing and movement**. Port note: the original only enters blocked cells at the 31 diagonal pinches and walks through the six cut secret doors, so the Unity Headless walking through walls into the void is most likely a port issue (the port code was not read here). |
 | Ground Floor mesh 390 / 22 against 250 / 20 | **Explained** (Sep 10 chat): the mesher patch that added tag spans and corner chamfers raised the counts on purpose. 250 / 20 is the older baseline. |
 
 ---

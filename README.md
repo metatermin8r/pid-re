@@ -79,7 +79,10 @@ Solved to implementation depth. Numbers and sites live in `docs/FORMAT.md`.
   creatures wake when drawn, when you come within 2 cells, when you
   play the Alien Pipes, or while you rest — not on gunfire or doors.
   No door opening; no kill score / treasure / drop. Gun damage falls
-  by `base/5` per cell and past `rank + 5` cells it heals. Corpse
+  by `base/5` per cell and past `rank + 5` cells it heals. Pathing
+  (JT 16) is a breadth-first search in an 8 × 8 window that reads
+  cell types but never walls, re-run whenever you change cell;
+  creature movement has no wall test of its own. Corpse
   dialogue: 28 `scri` scripts, XOR, `scri_id = 128 + TypeAddl`.
   86 `'snd '` resources extract as 8-bit mono; the sound *engine*
   is still open.
@@ -192,9 +195,11 @@ emulator also fixes Ghidra's mis-modelled `jsr`/`jmp d16(An)` (see
 FORMAT.md, "Reading the 68k / 68020 binary").
 
 `tools/check_claims.py` holds claims from FORMAT.md as runnable
-checks: the Cedar Box timer, the weapon damage formula, and how a
-hit changes a creature's HP. Each sets up the smallest state the
-routine reads and prints PASS or FAIL:
+checks: the Cedar Box timer, the weapon damage formula, how a hit
+changes a creature's HP, and the creature pathfinder (run on the
+shipped levels against the documented model, route for route).
+Each sets up the smallest state the routine reads and prints PASS
+or FAIL:
 
 ```bash
 python tools/check_claims.py                  # all checks

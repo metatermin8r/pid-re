@@ -3366,7 +3366,7 @@ The two bits masked off by `$3F` (63):
 
 | bit | mask | holds |
 |---|---|---|
-| 7 | `$80` (128) | path-dirty / just-activated. @5998 writes `$80` (128) at activation. The first tick runs JT 16 into `$3(a4)` then `andi.b #$3F` (63) at @1346. @8076 preserves it: `($2 & $80) \| new_state` |
+| 7 | `$80` (128) | path-dirty. Set at activation (@5998 writes `$80` (128)), on level load (JT 244) and on every player cell change (@11344). The next tick runs JT 16 into `$3(a4)` then `andi.b #$3F` (63) at @1346. @8076 preserves it: `($2 & $80) \| new_state`. See **Pathing and movement** |
 | 6 | `$40` (64) | pain-eligible this tick. Cleared at every tick start (`andi.b #$BF` (191), @1226), set from JT 150 bit 0 (@1800), consumed by @2536 together with catalog `+$0C` to enter state 3 |
 
 State writers: @5998 (spawn 0, `$2 = $80`); @8076 from @1574 (0),
@@ -3415,23 +3415,99 @@ Deactivation is @6134: mark object `+$A` with `$8000` (32768) and
 compact player `+$218` (536). A creature that loses the player is
 **removed** from the active list; it does not idle in place.
 
-### Movement
+### Pathing and movement
 
-Heading is runtime `+$A` (10), set by @7284 via JT 148 at the next
-JT 17 cell centre. @7284 fires only when **both** sub-cell `$100`
-(256) and `$300` (768) flags trip (the creature crossed the cell
-centre on both axes).
+Checked by running the code: `tools/check_claims.py creature_path`
+runs JT 16 on the shipped levels (Maps records, `dpin` 128 door
+states, real creatures for crowding) and compares every route with
+the model below — eight named cases and 1,000 random pairs over all
+25 levels, with the active creatures moved into the search window
+(crowding changes 75 of the 545 routes). No route differs.
 
-JT 16 paths toward the player with an 8-cell flood, using the same
-door predicate as JT 161: blocked when position `> $200` (512) or
-command `== 2`. Walk speed is catalog `+$0E` × dt through JT 145.
-Blocked by another creature (@7392): no write, no slide.
+**When a creature re-paths.** Runtime bit 7 of `$2` is “path
+dirty”. It is set at activation (@5998), for every active creature
+on level load (JT 244, CODE 7 @1938, which also sets `$3 = $FF`),
+and for every active creature **each time the player enters a new
+cell** (@11344, from JT 250). On its next tick (CODE 7 @1188) the
+creature stores its own cell as the first waypoint (runtime `+$C`
+/ `+$E`), clears the bit, frees its old path (JT 18) and calls JT 16
+(creature cell, player cell) into `$3`. With no route it is
+**deactivated** (@6134) and goes back to sleep.
+
+**JT 16 (CODE 1 @2164)** returns a path record index or −1:
+
+1. **Window (@2444).** Fails if the two cells are 8 or more apart
+   on either axis. Otherwise an 8 × 8 window with origin `min −
+   (8 − span) / 2` per axis, clamped to 0..24. Each cell is blocked
+   (8) if its nibble is 0 (void), 3 (level change) or 7 (pillar), or
+   if it is a door (2) with position `> $200` (512) or command `== 2`
+   (@2688, the JT 161 rule); every other cell is open (`$80`),
+   including nibble 5 (the cut secret doors). **Wall words are never
+   read.**
+2. **Crowding (@2766).** Each active creature standing on an open
+   window cell adds 1 to it.
+3. **Flood (@2926).** Breadth-first from the creature (marked 9) to
+   the player (10). Neighbours are tried N, W, E, S, NW, NE, SW, SE.
+   A newly reached cell is marked with the direction it was entered
+   by: 0 N, 1 NE, 2 E, 3 SE, 4 NW, 5 W, 6 SW, 7 S (`code ^ 7` is
+   the reverse). A cell holding k creatures waits k extra rounds in
+   the queue before it expands: crowded cells cost more but are not
+   blocked. A diagonal checks only the window edge, not its two
+   corner cells. JT 174 (CODE 4 @6820) short-cuts the same cell.
+4. **Trace (@3776).** Takes a free record from the 12 × 32 bytes at
+   A5 `-$9B4` (allocated by JT 14, freed by JT 15 / JT 18; `+0` next
+   step, `+2` length, `$FFFF` free, `+4` steps). Walks back from the
+   player’s cell. A straight step is kept. A diagonal becomes two
+   straight steps (vertical part A5 `-$9F4`, horizontal part `-$9E4`):
+   vertical first, unless the cell that order passes through is
+   blocked, then horizontal first — the other corner is not checked.
+   More than **28 steps** fails. The steps are reversed in place.
+
+Offsets per direction code are A5 `-$9C4` (dx `0, 1, 1, 1, −1, −1,
+−1, 0`) and `-$9D4` (dy `−1, −1, 0, 1, −1, 0, 1, 1`).
+
+**Following the route.** The walk (CODE 7 @6976) moves along heading
+`+$A` (10) by catalog `+$0E` × dt through JT 145. Only @7392 can
+refuse a step: another active creature within octile 340 (`$154`)
+unless the step moves away from it; the player within octile 425
+(`$1A9`), so creatures stop about 0.4 cell short; or a Green Ooze
+(type 13) while the player is poisoned (`+$13E`). There is **no
+wall, void or cell-type test** on creature movement. When the
+creature is a quarter-cell into its waypoint cell on both axes
+(sub-cell `> $100` moving east / south, `< $300` moving west /
+north, or past it), @7284 calls JT 17 to advance the waypoint by the
+next step and points the heading at its centre (JT 148). At the end
+of the route JT 17 frees the record and `$3` becomes `$FF`.
+
+Consequences:
+
+- Creatures pass through the **cut secret doors** the player can
+  never open (L3 (15,6), (5,28), (8,28); L4 (23,29); L5 (21,23);
+  L14 (3,28)): nibble 5 is open to the pathfinder and nothing tests
+  the walls around them. They are the only places in the game where
+  a type-32 wall separates two cells the pathfinder treats as open
+  (ten edges on L3–L5). Checked: L3 (15,5) → (15,7) routes S, S.
+- At the **31 diagonal pinches** (two open cells touching only at a
+  corner, both other cells blocked: L12 4, L13 4, L24 23), a route
+  can step through a blocked cell. Checked: L12 (15,15) → (14,16)
+  routes W into void (14,15), then S.
+- A route through an open door is followed even if the door closes
+  later (see below).
+- A player 8 cells away on either axis, or unreachable inside the
+  window, sends the creature back to sleep.
+- Twelve path records match the cap of 12 active creatures.
+
+A port that moves creatures freely, or tests walls the original
+does not, will not match: the route model above decides where they
+can go.
 
 Creatures **cannot open doors**: no door-command writer on the
 creature tick, and JT 16 @2688 (`cmpi.w #$200` (512), `$2(a2)`)
 refuses a closed leaf. A path computed while the leaf was
 passable is stepped **without** a second check — staleness, not
-an open-door capability.
+an open-door capability. Because every player cell change
+re-paths every creature, a stale route lasts only until the
+player moves to another cell.
 
 ### Attack
 
@@ -3838,7 +3914,8 @@ level 24 as a 12-wave arena, JT 246 as the guardian’s immunity
 switch, and the Alien Gemstone drop; the Nuclear Device, the
 132-hour deadline and the six endings; creature immunity masks
 (types 8, 9, 13); wake callers (no wake on doors or gunfire);
-respawn on every step; the “fifth bank” (it is `-$17FA`).
+respawn on every step; the “fifth bank” (it is `-$17FA`); creature
+pathing (JT 16, `check_claims.py creature_path`).
 
 Working-state list and methodology: `docs/PID_HANDOFF.md`.
 Port mapping: `docs/UNITY_PORT.md`.
