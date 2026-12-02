@@ -1446,6 +1446,158 @@ def check_floor_texture(emu: PidEmulator) -> bool:
     return ok
 
 
+# ---------------------------------------------------------------- autoload's magazine pick
+CATALOG = A5 - 0x14D6                                     # 16-byte item records, w6 capacity, w7 accepts
+
+
+def autoload_pick_model(recs: list, root: int, weapon: int, catalog: list) -> int:
+    """JT 225 (CODE 6 @4858): the magazine autoload loads into `weapon`."""
+    def container(i):
+        return catalog[recs[i][0]][6] > 0                 # JT 207
+    if not container(weapon):
+        return 0
+    loaded = recs[weapon][2]
+    if loaded != -1 and recs[loaded][2] != 0:
+        return loaded
+    accepts = catalog[recs[weapon][0]][7] & 0xFFFF
+
+    def fits(i):                                          # CODE 6 @794 with the callback's rounds test
+        item = recs[i][0]
+        ok = accepts in (item, 0xFFFF) or (accepts == 0xFFFA and 53 <= item <= 55) \
+            or (accepts == 0xFFFB and 58 <= item <= 60)
+        return ok and recs[i][2] != 0
+
+    def walk(i):                                          # CODE 6 @5838: node, its children, then siblings
+        while i != -1:
+            if fits(i):
+                return i
+            if container(i) and recs[i][2] != -1:
+                found = walk(recs[i][2])
+                if found is not None:
+                    return found
+            i = recs[i][3]
+        return None
+    found = walk(root)
+    return -1 if found is None else found
+
+
+def check_autoload_pick(emu: PidEmulator) -> bool:
+    """CODE 6 JT 225: which magazine autoload picks, through the game's own tree walker."""
+    player = new_player(emu)
+    raw = emu.read(CATALOG, 71 * 16)
+    catalog = [[s16(raw[i * 16 + 2 * k:i * 16 + 2 * k + 2]) for k in range(8)] for i in range(71)]
+
+    def run(recs, root=0, weapon=0):
+        reset_player(emu, player)
+        emu.write(player + 0x33A, w16(root))
+        emu.write(player + 0x33C, b"".join(b"".join(w16(v) for v in r) for r in recs))
+        got = s16(emu.call("JT 225", player + 0x33C + 8 * weapon)["d0"].to_bytes(4, "big")[2:])
+        return got, autoload_pick_model(recs, root, weapon, catalog)
+
+    W, MAG, MP41MAG, BAG, AK, KNIFE = 46, 51, 52, 6, 49, 45
+    named = [   # records: (id, state, word 2, next); word 2 = first child for containers, rounds for magazines
+        ("empty Walther; full magazine inside a bag after an MP-41 magazine",
+         [(W, 0, 1, 2), (MAG, 0, 0, -1), (MP41MAG, 0, 8, 3), (BAG, 0, 4, 6), (MAG, 0, 0, 5), (MAG, 0, 7, -1),
+          (MAG, 0, 8, -1)], 5),
+        ("a second Walther, loaded, carried before the spare magazines",
+         [(W, 0, 1, 2), (MAG, 0, 0, -1), (W, 0, 3, 4), (MAG, 0, 9, -1), (BAG, 0, 5, -1), (MAG, 0, 7, -1)], 3),
+        ("the loaded magazine still has rounds", [(W, 0, 1, 2), (MAG, 0, 5, -1), (MAG, 0, 8, -1)], 1),
+        ("nothing compatible", [(W, 0, 1, 2), (MAG, 0, 0, -1), (MP41MAG, 0, 8, -1)], -1),
+        ("AK-47: any of ids 53-55 ($FFFA)", [(AK, 0, 1, 2), (53, 0, 0, -1), (54, 0, 5, -1)], 2),
+        ("a knife is not a container: returns 0", [(KNIFE, 0, -1, 1), (MAG, 0, 8, -1)], 0),
+    ]
+    ok = True
+    for label, recs, want in named:
+        got, model = run(recs)
+        good = got == model == want
+        ok &= good
+        print(f"  {'ok ' if good else 'BAD'} {label}: record {got}")
+    rng = random.Random(225)
+    mism = 0
+    for _ in range(300):
+        recs = [(rng.choice([W, AK, 48, 50]), 0, -1, -1)]
+        pool = [MAG, MP41MAG, 53, 54, 55, 56, 58, 59, BAG, 8, 10, W, AK, 28]
+
+        def add(parent_slot):
+            first, prev = -1, None
+            for _ in range(rng.randrange(0, 4)):
+                i = len(recs)
+                item = rng.choice(pool)
+                recs.append([item, 0, -1, -1])
+                if catalog[item][6] > 0:
+                    if len(recs) < 40:
+                        recs[i][2] = add(i)
+                else:
+                    recs[i][2] = rng.choice([0, 0, 3, 8])
+                if prev is None:
+                    first = i
+                else:
+                    recs[prev][3] = i
+                prev = i
+            return first
+        recs[0] = list(recs[0])
+        recs[0][2] = add(0)
+        recs[0][3] = add(None)
+        recs = [tuple(r) for r in recs]
+        got, model = run(recs)
+        if got != model:
+            mism += 1
+            if mism <= 3:
+                print(f"  BAD random tree {recs}: code {got}, model {model}")
+    print(f"  random: 300 inventories; {mism} differ from the model")
+    return ok and mism == 0
+
+
+# ---------------------------------------------------------------- mouse steering
+def mouse_keys_model(h: int, v: int, width: int, height: int) -> set:
+    """CODE 1 @1618: the arrow keys the mouse position holds down (key-table entries 2-5)."""
+    tw, th = _tdiv(width, 3), _tdiv(height, 3)
+    keys = set()
+    if h < tw:
+        keys.add("left")
+    if h > 2 * tw:
+        keys.add("right")
+    if v < th or (tw < h < 2 * tw and v < 2 * th):
+        keys.add("forward")
+    if v >= 2 * th:
+        keys.add("back")
+    return keys
+
+
+def check_mouse_steering(emu: PidEmulator) -> bool:
+    """CODE 1 @1618: with mouse control on, the pointer's place in the view window holds arrow keys."""
+    names = {2: "forward", 3: "back", 4: "left", 5: "right"}
+    table = A5 - 0x1B98
+    old_table, old_prefs, old_win = emu.read(table, 26 * 6), emu.read(A5 - 0x1B9C, 4), emu.read(A5 - 0x1586, 4)
+    prefs, win, keymap = emu.alloc(0x60), emu.alloc(0x20), emu.alloc(16)
+    ok, bad, n = True, 0, 0
+    try:
+        for k in range(26):                               # runtime form: +0 byte index, +5 bit mask
+            emu.write(table + 6 * k, w16(k if k < 16 else 15) + b"\0\0\0" + bytes([1 if k < 16 else 0]))
+        emu.write(A5 - 0x1B9C, prefs.to_bytes(4, "big"))
+        emu.write(A5 - 0x1586, win.to_bytes(4, "big"))
+        for width, height in [(384, 288), (272, 204)]:
+            emu.write(win + 0x10, w16(0) + w16(0) + w16(height) + w16(width))
+            for v in range(-10, height + 11, 7):
+                for h in range(-10, width + 11, 9):
+                    emu.write(prefs + 0x46, w16(v) + w16(h))
+                    emu.write(keymap, b"\0" * 16)
+                    emu.call("CODE 1 @1618", keymap)
+                    got = {names[k] for k in names if emu.read(keymap + k, 1)[0]}
+                    n += 1
+                    if got != mouse_keys_model(h, v, width, height):
+                        bad += 1
+                        if bad <= 3:
+                            print(f"  BAD {width}x{height} at ({h},{v}): code {sorted(got)}")
+        print(f"  {n} pointer positions over both view sizes; {bad} differ from the model")
+        ok = bad == 0
+    finally:
+        emu.write(table, old_table)
+        emu.write(A5 - 0x1B9C, old_prefs)
+        emu.write(A5 - 0x1586, old_win)
+    return ok
+
+
 CHECKS = {
     "cedar_timer": check_cedar_timer,
     "weapon_damage": check_weapon_damage,
@@ -1459,6 +1611,8 @@ CHECKS = {
     "palette": check_palette,
     "renderer": check_renderer,
     "floor_texture": check_floor_texture,
+    "autoload_pick": check_autoload_pick,
+    "mouse_steering": check_mouse_steering,
 }
 
 

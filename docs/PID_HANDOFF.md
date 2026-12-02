@@ -170,7 +170,8 @@ Full historical table, including earlier harvest dead ends:
 | WDEF 128 | Shipped (2102 bytes), apparently unused. Every `_NewCWindow` site passes procID 0, 1 or 8, never `16 * 128`. |
 | Message-ring STR# remainder | **Closed.** JT 112 feeds: STR# 2002, 2005[0–19], 2015, 2018, and JT 78 C-strings. 1000/1002/1003 are `_ParamText`. 2000/2001 only as `%s` inside 2005. `out/PANEL_STRINGS.md`. |
 | STR# 2006[4] M-16 | Proficiency row and `-$A2C` thresholds (t1=12000, t2=30000). Catalog: Broken M-16 id 25, Magazine id 56 only. No `-$810` row. Absent, not a crash. No known writer of `+$66` index 4. |
-| JT 225 / 218 / 226 | Autoload’s magazine pick and unlink. Not read. The port walks the tree itself. |
+| JT 225 / 218 / 226 | **CLOSED.** First fitting magazine with rounds in inventory order, descending into containers and weapons (a spare loaded gun gives up its magazine). `check_claims.py autoload_pick`. |
+| Gap sweep (Dec 1) | **CLOSED.** Body naming (@3358), Labyrinth pass-2 classes (@7204), the Sentinel shield panel (@4214, @16648; `type_addl` 136–139), death and Revert (@5832, @6976, @3906), mouse steering (@1618), inventory keys (@2190), the swarm mover (JT 22/23). `check_claims.py mouse_steering`. |
 | Emulator tick rate | Port fire rates match the table. The emulator looks slower. |
 | Original chrome run | `@3214` does not advance the unique index, so the original probably blacks out resource 128’s chrome when drawn through the world palette. |
 

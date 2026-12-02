@@ -602,6 +602,7 @@ calls CODE 7 @10634 with the cell and its `type_addl`. Values below
 | 128–132, 141 | — | Proximity doors (mechanism 1 above) |
 | 140 | L17, 33 cells | Violet pod, @14860 |
 | 134, 135 | L15 (8,27), (4,20) | No case. Nothing happens |
+| 136–139 | L16–L18, the nine Sentinel cells | No case. `type_addl − $88` is the side of the Sentinel’s shield panel (see **Creature AI**, Immunity) |
 
 @14860 walks the cell’s object chain for descriptor `$D302` (the
 unburst violet pod). If found: sound `$294A`, JT 237 deals 20
@@ -2511,8 +2512,17 @@ JT 25 (CODE 1 @5574), called from the timed swarm hazard (see **Timed
 hazards**), adds an entry to a list at A5 `-$75A` (16 bytes each, up
 to 6, count `-$6FA`). Each entry is one of the creature kinds at A5
 `-$77A`, starting at the left or right edge at a random height. JT 25
-also plays that kind's bite sound and does a class 64 hit. CODE 1
-@5022 moves the entries. After the walk, JT 24 (CODE 1 @5240) turns
+also plays that kind's bite sound and does a class 64 hit. JT 23
+(CODE 1 @5022) moves the entries every tick by `speed × dt` (in
+1/65536 of the view width) toward the far edge, steps their frames,
+and drops them past the edge; JT 22 (@5010) empties the list on
+level load. The hazard uses kind 0 on level 9 and kind 1 elsewhere:
+
+| kind | images | frames | sound | crosses in | hit |
+|---|---|---|---|---|---|
+| 0 | resource 162 | 2, 10 ticks each | 10340 | ~70 ticks (speed 936) | 4 |
+| 1 | resource 166 | 1 | 10500 | ~60 ticks (speed 1092) | 3 |
+ After the walk, JT 24 (CODE 1 @5240) turns
 each entry into a sprite span (type 2, depth 0, so it is drawn last)
 in screen space, with image `$C000 | kind << 7 | frame`.
 
@@ -3043,6 +3053,34 @@ run-strafe.
 Turn keys change facing by `±2` or `±4` per VBL out of 512, or set a
 continuous-turn latch of `±8` on `device+$1C` (28).
 
+**Keys.** The table’s DATAINIT form is `(Mac key code, action bit)`.
+@1618 reads entry `+0` as a byte index into the `_GetKeys` map and
+`+5` as its mask, so the codes are converted at startup (not traced).
+
+| action bit | keys |
+|---|---|
+| 16 (forward) | Up arrow, keypad 8, P |
+| 32 (back) | Down arrow, keypad 5, keypad 2, ; |
+| 2 (turn left) | Left arrow, keypad 4, L |
+| 4 (turn right) | Right arrow, keypad 6, ' |
+| 128 (fire) | Space, Return, keypad Enter |
+| 256 (crystal) | Tab, keypad * |
+| 512 / 1024 | keypad 7, Z, [ / keypad 9, X, ] (a left/right pair; handler not traced here) |
+| 64 / 8 | Command / Shift |
+
+**Mouse steering (CODE 1 @1618).** With preference byte `+$43` set,
+the VBL (@998) also presses arrow keys from the pointer’s place in
+the view window (preferences `+$46`, against the window’s
+`portRect`), in thirds of its width `w` and height `h`:
+
+- left third: turn left; right third: turn right;
+- top third, or the centre square: forward;
+- bottom third: back.
+
+They combine, so the top-left corner is forward and turn left.
+`tools/check_claims.py mouse_steering` matches 3,114 positions over
+both view sizes.
+
 JT 145 (CODE 4 @38): `delta = table[facing] * speed >> 10`, added to
 `device+$14` (20) (X) and `+$18` (24) (Y). Tables are 512 words at
 A5 `-$1A8E` (6798) (cosine, to X) / `-$1A92` (6802) (sine, to Y),
@@ -3257,6 +3295,32 @@ The text is STR# 1004[n] through `_ParamText`, shown in DLOG 2009
 | 4 | the bomb goes off before the extraction team can carry you clear; you die |
 | 5 | picked up on schedule; the bomb buries the dreaming god; won |
 
+### Death and Revert
+
+When HP reaches 0 the main loop (JT 72) keeps running until no screen
+effect is left (JT 201: the death fade and any shake), then calls
+CODE 2 @5832:
+
+1. JT 205 puts the clean palette back; STR# 1003[player `+$64`], the
+   cause, goes into `^0` (`_ParamText`).
+2. ALRT 2003 (DITL 2010), with JT 137 switching to the true palette
+   around it: **Restore** or **OK**.
+3. **Restore** runs Revert (CODE 2 @6976); **OK** calls @3906(0),
+   which closes the game (A5 `-$1BC8` = 0) without the save prompt,
+   since HP is 0.
+
+**Revert (CODE 2 @6976)**, also on the File menu (@1622): set the
+current level to −1, read the player record back from its slot in
+`Saved Games` (@9788), then that level’s world block (@10066), and
+run the load path at the saved position and facing (@8546). It posts
+STR# 2005[19] “Reverting to “%P”.” A read error shows an alert
+instead.
+
+**Closing a live game (@3906(0))** asks “save changes?” (ALRT 1001)
+first, when the player is alive and more than 120 ticks have passed
+since the last save (A5 `-$1BDE`). It then disposes of the game,
+updates menus 131 and 132, and clears `-$1BC8`.
+
 ### Level 24: the arena
 
 Level 24 (“Ok, Who Else Wants Some?”) is a wave arena. Its one
@@ -3346,9 +3410,14 @@ loop chance 7, run length 2..4, callbacks @4956 (set cell) and @4900
 3. **Walls (@1798, callback @5026).** Pass 1 sets each cell’s north
    and west wall words to `tag << 13 | $100 | (random & 1)`, tag 1
    when either side is void, and slots 2–5 to the tag-0 value. Pass 2
-   matches each inner cell’s 3 × 3 void pattern (@7204) against an
-   18-entry table at A5 `-$1A7E` and rewrites the edge words around
-   it (@5738): the corners and chamfers. Pass 2 is not modelled.
+   classifies each inner cell’s 3 × 3 void pattern (@7204) and looks
+   the class up in an 18-entry table at A5 `-$1A7E`, then rewrites the
+   edge words around it (@5738): the corners and chamfers. @7204
+   builds an 8-bit mask of void neighbours (W `$10`, SW `$04`, S
+   `$02`, SE `$01`, E `$08`, NE `$20`, N `$40`, NW `$80`), inverts it
+   when the cell itself is void, and returns the first of 11
+   `(mask, value)` pairs at A5 `-$1832` with `mask & bits == value`
+   (11 if none), plus 12 for a void cell. Pass 2 is not modelled.
 4. **Clear the world block.** No creatures, objects or items survive:
    t0 count 0, t1 count 0, 500 object links `$FFFE`, 40 t2 slots
    free, the 128-byte tail zeroed. Anything dropped in the Labyrinth
@@ -3662,8 +3731,13 @@ every item on the cell whose object flags `& 7` are nonzero (@13676
 “%s taken.” There is no dialog. In the shipped `dpin` 128 world
 blocks, 135 of the 137 t1 items on corpse sectors have flags
 `& 7 == 0`, so they wait for Search; 142 of 149 floor items have 7.
-Then it walks the cell’s object chain: a dying creature posts STR#
-2005[12] “You see a dead %s.”; a sprite listed in the 18 × 10-byte
+Then it walks the cell’s object chain: a body posts STR#
+2005[12] “You see a dead %s.”, named from STR# 2001 (CODE 7 @3358). A
+body is a sprite whose image belongs to one of the level’s three
+`monster_list` types (selector equal to catalog `+$04 & $FFF`) and
+whose frame is one of the catalog `+$20` frames after the death
+animation (`+$2E` + `+$30` onward). Types 8, 9 and 13 have empty
+names, so they would read “You see a dead .”; a sprite listed in the 18 × 10-byte
 table at A5 `-$9A0` (2464) posts STR# 2002[i]; otherwise nothing.
 One-time alerts through JT 75: ALRT 2008 on the first pickup (player
 `+$14C` bit 0), ALRT 2007 on the first corpse sector (`+$14B` bit 7).
@@ -3984,9 +4058,18 @@ magazine is destroyed anyway. If the magazine came out of item
 When that timer expires the box clones its remembered item (JT
 227); see **Cedar Box** under Item catalog.
 
-JT 225, JT 218 and JT 226, used by autoload to pick a magazine
-and unlink it, have not been read. The port substitutes its own
-tree walk.
+**Which magazine (JT 225, CODE 6 @4858).** If the weapon’s loaded
+magazine still has rounds, that one. Otherwise the first magazine in
+inventory order that fits the weapon (catalog `w7`, see
+**Compatibility**) and has rounds left, found by the tree walker
+(@5838) from the inventory root. The walker descends into every
+container, and weapons are containers, so a loaded spare gun of the
+same kind gives up its magazine if it comes first. Returns −1 if
+nothing fits, and 0 (record 0) if the weapon is not a container.
+JT 218 then finds the magazine’s parent (the Cedar Box test), and
+JT 226 finds the link word that points at it so it can be unlinked.
+`tools/check_claims.py autoload_pick` checks the pick on hand-built
+and 300 random inventories.
 
 Firing empty produces JT 95 (w6) and no STR# message. STR#
 1000[6] is ready-time wording and belongs to a different path.
@@ -4041,7 +4124,7 @@ is state), not the world object.
 | `+$14` (20) / `+$16` (22) / `+$18` (24) | `'snd '` ids |
 | `+$1C` (28) | flag gating JT 158 |
 | `+$1E` (30) | sprite low / counter (pain) |
-| `+$20` (32) | RNG divisor |
+| `+$20` (32) | RNG divisor; also the number of corpse frames after the death animation (@3358 names a body by them) |
 | `+$22` (34) | walk-anim triple base (state ≠ 0): index, count, period |
 | `+$24` (36) | **not a field** — middle word of the `+$22` triple |
 | `+$26` (38) | **not a field** — third word of the `+$22` triple |
@@ -4074,8 +4157,16 @@ UNKNOWN: `+$1A` (26). `+$24` is not an independent field.
 in `+$08` and doubles it when the class is set in `+$0A`. Classes
 `$40` and `$80` are the gun classes: CODE 7 @2002 takes damage from
 `weapon_damage` (@17570) only when `class & $C0`. Type 11
-(Sentinel) is hard-coded at @2536 to take only class 1. DATAINIT
-values (A5 `-$104A` + type × `$5C`):
+(Sentinel) is hard-coded at @2536 to take only class 1. Any other
+hit on a Sentinel calls @4214: player `+$18A` = its cell, `+$18E` =
+that cell’s `type_addl − $88`, and `+$190` = 6, counted down by the
+tick delta (CODE 7 @9242). While `+$190` runs, the cell drawer
+(@17190 → CODE 5 @16648) adds a full-height, unshaded panel across
+that cell: for side 0 or 2, at x `+$100` or `+$300` within the cell,
+running along y; for side 1 or 3, at y `+$300` or `+$100`, running
+along x. All nine Sentinels (L16–L18) stand on trigger cells with
+`type_addl` 137–139, which the trigger switch ignores; the value only
+sets the panel’s side. DATAINIT values (A5 `-$104A` + type × `$5C`):
 
 | type | STR# 2001 | `+$06` HP | `+$08` immune | `+$0A` double |
 |---:|---|---:|---|---|
@@ -4401,6 +4492,12 @@ hour is `d7+1` (0 if `d7==23`), so `+$06=0` reads `Sunday, 0613
 `%s, %02d%02d (%d:%02d %s)`.
 
 ### Inventory window
+
+**Keys (CODE 3 @2190).** Up and down arrows move the selection; with
+Command, up closes the selected container and down opens it. Return,
+Enter or Space uses the selected item (JT 214), then clears the
+selection. Esc, `` ` `` and `~` call @12398 with −1 (not read here).
+Other keys go to @18612.
 
 Its own window, no DITL, not a List Manager LDEF. 20 rows
 (`#$14` (20)) before it scrolls. Line height is a literal 13
@@ -4765,9 +4862,6 @@ Also unsolved, lower impact (do not treat as closed):
 - Class 5’s suffix collides with class 8 on `(on wrist)`.
   Confirmed unreachable in play: no class 5 item is ever seen
   equipped.
-- JT 225, JT 218 and JT 226, used by autoload to pick a magazine
-  and unlink it, have not been read. The port substitutes its own
-  tree walk.
 - Whether the emulator runs PID at the full tick rate. Fire rates
   in the port match the table exactly and the AK’s w9 = 6 is 600
   rounds a minute at 60 Hz, the real weapon’s rate. The emulator

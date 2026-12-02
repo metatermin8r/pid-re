@@ -989,3 +989,23 @@ were run. Reports live under `reference/docs/`.
   cover all of it, with hooks standing in for the cell and face
   drawers. The floor model was wrong once (the two view+$1C products
   swapped) and was fixed against the code.
+- **2026-12-01 (gap sweep)** — Eight small routines hanging off
+  documented systems:
+  - Bodies are named by matching the sprite to the level's three
+    monster types and their corpse frames (CODE 7 @3358).
+  - The Labyrinth's pass-2 pattern classifier is @7204.
+  - Hitting a Sentinel with anything but class 1 flashes a
+    full-height panel across its cell for 6 ticks. Its cell's
+    `type_addl` (137–139) only sets the panel's side.
+  - Death shows ALRT 2003 with Restore (Revert, @6976) or OK
+    (close the game).
+  - Mouse control steers by thirds of the view window. The key
+    table's DATAINIT gives the bindings.
+  - The inventory window has arrow and Return keys.
+  - The swarm mover (JT 23) and its two creature kinds.
+  - Autoload's magazine pick (JT 225) was the handoff's open item. It
+    takes the first fitting magazine with rounds in inventory order
+    and descends into weapons, so a spare loaded gun of the same kind
+    can be emptied.
+
+  Two checks: `autoload_pick` and `mouse_steering`.
