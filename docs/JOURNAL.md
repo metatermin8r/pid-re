@@ -1111,3 +1111,18 @@ were run. Reports live under `reference/docs/`.
   - Crystals roll damage (`base + random % range`); Saved Games
     repairs slots that point past the end of the file; Esc, `` ` ``
     and `~` swap View and Inventory from any panel.
+- **2026-12-02 (leftovers checked)** — Four new emulator checks, 20 in
+  all:
+  - `integrity_checksum` runs the game's own checksum code over CODE
+    2: `$38C9` as shipped, `$3FC9` (the value in `scri` 156) with
+    `beq.w` back at @4292. The copy-protection patch is proven.
+  - `player_step` runs about 3,500 steps on levels 0, 7 and 16 through CODE 7
+    @11560. New detail: a Sentinel still reacting to a bump (state 3)
+    stops the next one without a new panel.
+  - `keys` runs the VBL's key handler (CODE 1 @998) over 1,056 states.
+    Command and Shift are the first table entries, so they always
+    apply before the turn keys.
+  - `helpers` covers max HP from points, the level clut table, the
+    preferences checksum, save offsets, file errors, proficiency slots
+    and the crystal table (now in FORMAT: the Black Crystal does
+    10,000–10,999).

@@ -50,7 +50,8 @@ shows the statistics dialog at any time.
       across its cell for a moment, and guns don't hurt it (it takes
       only class 1 hits). Which weapon is class 1 is worth noting.
       Walking into a Sentinel's cell flashes the same panel and stops
-      you (**Player movement**, Blocked cells).
+      you; walking into it again straight away stops you without a new
+      flash (**Player movement**, Blocked cells).
 - [ ] Shots from far enough away **heal** a creature (**Damage**).
 - [ ] Stepping onto a body says “You see a dead …”. A level’s three
       monster types are named.

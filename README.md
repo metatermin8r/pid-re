@@ -250,7 +250,10 @@ centring), palette effects (fades, flashes, the IR tint, and
 which damage class flashes what), the view triangle and cell walk
 (every cell and face drawn, on all levels), occlusion trimming, the
 switched-off textured floor, autoload's magazine pick, mouse
-steering, and the statistics dialog's numbers. `PidEmulator.hook()` turns a
+steering, the statistics dialog's numbers, the game's own CODE 2
+checksum (which shows copy protection was patched out), stepping into
+doors, pillars and Sentinels, the movement keys (turn, glance,
+strafe), and small helpers such as max HP from points. `PidEmulator.hook()` turns a
 Python function into a callable address, for routines the game
 reaches through a pointer such as the Speak dialog callbacks.
 Each sets up the smallest state the routine reads and prints PASS

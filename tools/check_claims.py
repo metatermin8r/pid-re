@@ -1788,6 +1788,370 @@ def check_reference_export(emu: PidEmulator) -> bool:
     return ok
 
 
+# ---------------------------------------------------------------- the leftovers (helper index)
+APP_RSRC = ROOT / "data/hfs/Pathways_1995/Pathways Into Darkness.rsrc"
+
+
+def check_integrity_checksum(emu: PidEmulator) -> bool:
+    """CODE 1 @5866 / @6000: CODE 2 fails its own checksum (scri 156) as shipped, and passes with beq.w back at @4292."""
+    from mac_containers import resources_of_type
+    code2 = (ROOT / "reference/docs/code/CODE_02.bin").read_bytes()
+    ref = emu.alloc(resources_of_type(APP_RSRC, b"scri")[156])
+    ok = code2[4292:4294] == b"\x60\x00"
+    print(f"  {'ok ' if ok else 'BAD'} CODE 2 @4292 holds {code2[4292:4294].hex(' ')} (bra.w)")
+
+    def summed(data: bytes, per_tick: bool = False) -> tuple[int, int]:
+        buf, ctx = emu.alloc(data), emu.alloc(14)          # kind +4 = 0, sum +6 = 0
+        if per_tick:                                       # as the VBL does: one word per call (@690)
+            for i in range(len(data) // 2):
+                emu.call("CODE 1 @5866", ctx, buf + 2 * i, 2)
+        else:
+            emu.call("CODE 1 @5866", ctx, buf, len(data))
+        return int.from_bytes(emu.read(ctx + 6, 2), "big"), emu.call("CODE 1 @6000", ctx, ref)["d0"] & 0xFF
+
+    head = code2[:1024]
+    tick, block = summed(head, True)[0], summed(head)[0]
+    good = tick == block == sum(int.from_bytes(head[i:i + 2], "big") for i in range(0, 1024, 2)) & 0xFFFF
+    ok &= good
+    print(f"  {'ok ' if good else 'BAD'} one word per tick sums the same as one call: ${tick:04X} over 512 words")
+    restored = code2[:4292] + b"\x67\x00" + code2[4294:]
+    for label, data, want_sum, want_eq in [("as shipped", code2, 0x38C9, 0),
+                                           ("with beq.w at @4292", restored, 0x3FC9, 1)]:
+        s, eq = summed(data)
+        good = s == want_sum and eq == want_eq
+        ok &= good
+        print(f"  {'ok ' if good else 'BAD'} {label:20s} sum ${s:04X}; matches scri 156: {'yes' if eq else 'no'}")
+    return ok
+
+
+def step_clip_model(blocks, side_blocks, old: tuple[int, int], new: tuple[int, int]) -> tuple[int, int]:
+    """CODE 7 @11560 as FORMAT **Blocked cells** describes it."""
+    ocx, ocy, ncx, ncy = old[0] >> 10, old[1] >> 10, new[0] >> 10, new[1] >> 10
+    if not blocks(ncx, ncy):
+        return new
+    bx = by = False
+    if ncx == ocx:
+        by = True
+    elif ncy == ocy:
+        bx = True
+    elif not side_blocks(ocx, ncy):
+        bx = True
+    else:
+        by = True
+        bx = side_blocks(ncx, ocy)
+    x, y = new
+    if bx:
+        x = (old[0] & ~0x3FF) | (0 if ncx < ocx else 0x3FF)
+    if by:
+        y = (old[1] & ~0x3FF) | (0 if ncy < ocy else 0x3FF)
+    return x, y
+
+
+def check_player_step(emu: PidEmulator) -> bool:
+    """CODE 7 @11560 and @3768: doors, pillars and Sentinels stop a step at the cell edge, and the player slides."""
+    maps = (ROOT / "data/hfs/Pathways_1995/Maps").read_bytes()
+    code7 = (ROOT / "reference/docs/code/CODE_07.bin").read_bytes()
+    panel = code_addr(7, 4214)
+    saved_panel = emu.read(panel, 74)
+    emu.write(panel, code7[4214:4288])                     # creature_hit stubs it; run the real one
+    p = new_player(emu)
+    reset_player(emu, p)
+    world, level = emu.alloc(0x2398), emu.alloc(16834)
+    emu.write(WORLD_PTR, world.to_bytes(4, "big"))
+    emu.write(LEVEL_PTR, level.to_bytes(4, "big"))
+    old_ptr, new_ptr = emu.alloc(8), emu.alloc(8)
+    rng = random.Random(11560)
+    ok = True
+    try:
+        for L in (0, 7, 16):
+            lv = maps[L * 16834:(L + 1) * 16834]
+            emu.write(level, lv)
+            wb = bytearray(0x2398)
+            for i in range(15):                            # door list: 15 x (command, position)
+                wb[0x39C + 4 * i:0x3A0 + 4 * i] = w16(rng.choice([0, 0, 2])) + w16(rng.choice([0, 512, 513, 1024]))
+            cells = [(x, y) for y in range(1, 31) for x in range(1, 31)]
+            sentinel = None
+            spots = [c for c in cells if _sector(lv, *c)[0] == 4 and 0x88 <= _sector(lv, *c)[1] <= 0x8B]
+            if spots:                                      # one active Sentinel (type 11) on a shield cell
+                sentinel = spots[0]
+                wb[0:2] = w16(1)
+                wb[2:10] = w16(11) + w16(100) + w16(0) + w16(0)
+                wb[0x3D8:0x3E0] = (sentinel[0] * 1024 + 512).to_bytes(4, "big") + (sentinel[1] * 1024 + 512).to_bytes(4, "big")
+                emu.write(p + 0x216, w16(1))
+                emu.write(p + 0x218, w16(0) + b"\x01\x00" + b"\x00" * 12)
+            else:
+                emu.write(p + 0x216, w16(0))
+            emu.write(world, bytes(wb))
+
+            def door_blocks(x, y):                         # JT 161
+                kind, ta = _sector(lv, x, y)
+                if kind == 7:
+                    return True
+                if kind == 2:                              # read where JT 161 reads, past the list too
+                    cmd, pos = _s16(wb, 0x39C + 4 * ta), _s16(wb, 0x39E + 4 * ta)
+                    return pos > 512 or cmd == 2
+                return False
+
+            def blocks(x, y):
+                return door_blocks(x, y) or (x, y) == sentinel
+
+            starts = [c for c in cells if _sector(lv, *c)[0] not in (0, 7)]
+            targets = [c for c in cells if blocks(*c)]
+            bad = n = n_blocked = n_panel = 0
+            for k in range(1500):
+                if k % 3 == 0 and targets:                 # aim at a blocking cell from beside it
+                    t = rng.choice(targets)
+                    c = (t[0] + rng.choice([-1, 0, 1]), t[1] + rng.choice([-1, 0, 1]))
+                    if c not in starts:
+                        continue
+                    old = (c[0] * 1024 + rng.randrange(1024), c[1] * 1024 + rng.randrange(1024))
+                    new = (t[0] * 1024 + rng.randrange(1024), t[1] * 1024 + rng.randrange(1024))
+                else:
+                    c = rng.choice(starts)
+                    old = (c[0] * 1024 + rng.randrange(1024), c[1] * 1024 + rng.randrange(1024))
+                    new = (old[0] + rng.randrange(-700, 701), old[1] + rng.randrange(-700, 701))
+                if (new[0] >> 10, new[1] >> 10) not in cells:
+                    continue
+                emu.write(p + 0x18A, b"\x00" * 8)
+                if sentinel:                               # a fresh Sentinel each time (state 1)
+                    emu.write(p + 0x218, w16(0) + b"\x01\x00" + b"\x00" * 12)
+                emu.write(old_ptr, old[0].to_bytes(4, "big") + old[1].to_bytes(4, "big"))
+                emu.write(new_ptr, new[0].to_bytes(4, "big") + new[1].to_bytes(4, "big"))
+                emu.call("CODE 7 @11560", old_ptr, new_ptr)
+                got = (s32(emu.u32(new_ptr)), s32(emu.u32(new_ptr + 4)))
+                want = step_clip_model(blocks, door_blocks, old, new)
+                n += 1
+                n_blocked += got != new
+                hit = (new[0] >> 10, new[1] >> 10) == sentinel
+                if hit:
+                    n_panel += 1
+                    cell = emu.read(p + 0x18A, 4)
+                    side, timer = s16(emu.read(p + 0x18E, 2)), s16(emu.read(p + 0x190, 2))
+                    if cell != w16(sentinel[0]) + w16(sentinel[1]) or timer != 6 \
+                            or side != _sector(lv, *sentinel)[1] - 0x88:
+                        want = None                        # the shield panel did not show
+                if got != want:
+                    bad += 1
+                    if bad <= 3:
+                        print(f"  BAD L{L} {old} -> {new}: code {got}, model {want}")
+            if sentinel:                                   # a second bump while it reacts to the first
+                x, y = sentinel
+                old, new = ((x - 1) * 1024 + 900, y * 1024 + 512), (x * 1024 + 100, y * 1024 + 512)
+                emu.write(p + 0x218, w16(0) + b"\x01\x00" + b"\x00" * 12)
+                seen = []
+                for _ in range(2):
+                    emu.write(p + 0x18A, b"\x00" * 8)
+                    emu.write(old_ptr, old[0].to_bytes(4, "big") + old[1].to_bytes(4, "big"))
+                    emu.write(new_ptr, new[0].to_bytes(4, "big") + new[1].to_bytes(4, "big"))
+                    emu.call("CODE 7 @11560", old_ptr, new_ptr)
+                    seen.append((s32(emu.u32(new_ptr)), s16(emu.read(p + 0x190, 2)), emu.read(p + 0x21A, 1)[0] & 0x3F))
+                edge = (x - 1) * 1024 + 0x3FF
+                good2 = seen == [(edge, 6, 3), (edge, 0, 3)]
+                ok &= good2
+                print(f"  {'ok ' if good2 else 'BAD'} bumping it twice: both stop at x {edge}; panel timer "
+                      f"{seen[0][1]} then {seen[1][1]} (no new panel while it reacts, state 3)")
+            good = bad == 0 and n > 500
+            ok &= good
+            extra = f", {n_panel} into the Sentinel at {sentinel} (shield panel shown)" if sentinel else ""
+            print(f"  {'ok ' if good else 'BAD'} level {L:2d}: {n} steps, {n_blocked} stopped{extra}")
+    finally:
+        emu.write(panel, saved_panel)
+        emu.write(p + 0x216, w16(0))
+    return ok
+
+
+def keys_model(pressed: set, table: list, facing: int, glance: int, running: bool):
+    """CODE 1 @998 as FORMAT **Keys** describes it: (facing, glance, moves, fire, crystal)."""
+    shift = strafe = False
+    latch, done, moves, fire, crystal = 1, 0, [], False, False
+    turn, side = (4, 24) if running else (2, 12)
+    for code, action in table:
+        if code not in pressed or action & done:
+            continue
+        done |= action
+        if action in (2, 512, 4, 1024):
+            left = action in (2, 512)
+            strafe |= action in (512, 1024)
+            if strafe:
+                done |= 0x200 if left else 0x400
+                moves.append((side, (facing + (-128 if left else 128)) & 511))
+            elif shift:
+                latch = 2 if left else 4
+            else:
+                facing = (facing + (-turn if left else turn)) & 511
+        elif action == 8:
+            shift, strafe = True, False
+        elif action == 64:
+            strafe = True
+        elif action == 16:
+            moves.append((34 if running else 17, facing))
+        elif action == 32:
+            moves.append((-24 if running else -12, facing))
+        elif action == 128:
+            fire = True
+        elif action == 256:
+            crystal = True
+    if latch == 1 and glance:
+        latch = 4 if glance < 0 else 2
+    if latch == 2 and glance > -128:
+        glance -= 8
+    elif latch == 4 and glance < 128:
+        glance += 8
+    return facing, glance, moves, fire, crystal
+
+
+def check_keys(emu: PidEmulator) -> bool:
+    """CODE 1 @998: turn keys turn, Shift makes them glance, Command (or Z / X) makes them strafe."""
+    table_addr = A5 - 0x1B98
+    old_table, old_dev, old_run = emu.read(table_addr, 26 * 6), emu.read(A5 - 0x1B9C, 4), emu.read(A5 - 0x1BCE, 1)
+    table = [(int.from_bytes(old_table[6 * k:6 * k + 2], "big"), int.from_bytes(old_table[6 * k + 2:6 * k + 4], "big"))
+             for k in range(26)]                           # DATAINIT form: (Mac key code, action bit)
+    move = code_addr(*emu.jt[145])
+    saved_move = emu.read(move, 6)
+    dev, pos, glance_p, facing_p = emu.alloc(0x60), emu.alloc(8), emu.alloc(2), emu.alloc(2)
+    keymap = bytearray(16)
+    moves = []
+
+    def get_keys(word):                                    # GetKeys(VAR KeyMap): fill it, pop the pointer
+        sp = emu.reg("SP")
+        emu.write(emu.u32(sp), bytes(keymap))
+        emu.set_reg("SP", sp + 4)
+
+    def on_move(e):                                        # JT 145 (pos, speed, angle)
+        moves.append((s32(e.arg(1)), s32(e.arg(2)) & 511))
+
+    names = {0x37: "Cmd", 0x38: "Shift", 0x7E: "Up", 0x7D: "Down", 0x7B: "Left", 0x7C: "Right",
+             0x06: "Z", 0x07: "X", 0x31: "Space", 0x30: "Tab"}
+    combos = [set(), {0x7B}, {0x7C}, {0x7E}, {0x7D}, {0x38, 0x7B}, {0x38, 0x7C}, {0x37, 0x7B}, {0x37, 0x7C},
+              {0x06}, {0x07}, {0x37, 0x06}, {0x37, 0x38, 0x7B}, {0x38}, {0x7E, 0x7B}, {0x37, 0x7E, 0x7C},
+              {0x7B, 0x7C}, {0x38, 0x7B, 0x7C}, {0x06, 0x07}, {0x31}, {0x30}, {0x38, 0x7E}]
+    ok, bad, n, old_handler = True, 0, 0, None
+    try:
+        for k, (code, action) in enumerate(table):         # runtime form: +0 byte index, +4 mask
+            emu.write(table_addr + 6 * k, w16(code >> 3) + w16(action) + w16(1 << (code & 7)))
+        emu.write(A5 - 0x1B9C, dev.to_bytes(4, "big"))
+        emu.write(move, b"\x4E\xF9" + emu.hook(on_move).to_bytes(4, "big"))
+        old_handler = emu.handlers.get(0xA976)
+        emu.handlers[0xA976] = get_keys
+        for running in (False, True):
+            emu.write(A5 - 0x1BCE, bytes([running]))
+            for combo in combos:
+                for facing in (0, 3, 130, 510):
+                    for glance in (0, -8, 64, -128, 128, -120):
+                        keymap[:] = bytes(16)
+                        for code in combo:
+                            keymap[code >> 3] |= 1 << (code & 7)
+                        emu.write(dev, bytes(0x60))
+                        emu.write(facing_p, w16(facing))
+                        emu.write(glance_p, w16(glance))
+                        moves.clear()
+                        emu.call("CODE 1 @998", pos, glance_p, facing_p)
+                        got = (s16(emu.read(facing_p, 2)) & 511, s16(emu.read(glance_p, 2)), list(moves),
+                               bool(emu.read(dev + 0x22, 1)[0]), bool(emu.read(dev + 0x23, 1)[0]))
+                        want = keys_model(combo, table, facing, glance, running)
+                        n += 1
+                        if got != want:
+                            bad += 1
+                            if bad <= 3:
+                                print(f"  BAD {'+'.join(names[c] for c in sorted(combo))} run={running} "
+                                      f"facing {facing} glance {glance}: code {got}, model {want}")
+        for label, combo in [("Shift+Left", {0x38, 0x7B}), ("Cmd+Left", {0x37, 0x7B}), ("Z", {0x06})]:
+            print(f"  {label:10s} at facing 0, glance 0, walking: {keys_model(combo, table, 0, 0, False)[:3]}")
+        print(f"  {n} key states (keys x running x facing x glance); {bad} differ from the model")
+        ok = bad == 0
+    finally:
+        emu.write(table_addr, old_table)
+        emu.write(A5 - 0x1B9C, old_dev)
+        emu.write(A5 - 0x1BCE, old_run)
+        emu.write(move, saved_move)
+        if old_handler is None:
+            emu.handlers.pop(0xA976, None)
+        else:
+            emu.handlers[0xA976] = old_handler
+    return ok
+
+
+def check_helpers(emu: PidEmulator) -> bool:
+    """Small exact helpers: max HP from points, level clut, prefs checksum, save offsets, file errors, crystals."""
+    p = new_player(emu)
+    reset_player(emu, p)
+    ok = True
+
+    def report(good, text):
+        nonlocal ok
+        ok &= good
+        print(f"  {'ok ' if good else 'BAD'} {text}")
+
+    bad = 0                                                # CODE 6 @8580
+    for points in range(0, 46):
+        for prior in (0, 60, 140, 260, 600):
+            emu.write(p + 0x0A, w16(points))
+            emu.write(p + 0x62, w16(prior))
+            emu.call("CODE 6 @8580")
+            bad += s16(emu.read(p + 0x62, 2)) != max(prior, 60 + 20 * (points // 4))
+    report(bad == 0, "CODE 6 @8580: max HP = max(old, 60 + 20 x (points / 4)), 230 cases")
+
+    clut = []                                              # CODE 4 @6294
+    for level in range(25):
+        emu.write(p + 0x54, w16(level))
+        clut.append(129 + (emu.call("CODE 4 @6294")["d0"] & 0xFFFF))
+    want = [129] * 6 + [130] + [131] * 3 + [133] * 3 + [132] + [134] * 2 + [130] * 8 + [135]
+    report(clut == want, "CODE 4 @6294: clut by level " + " ".join(map(str, clut)))
+
+    rng = random.Random(6062)                              # CODE 2 @6062 / @5996
+    prefs = emu.alloc(0x60)
+    old_prefs = emu.read(A5 - 0x1BC6, 4)
+    emu.write(A5 - 0x1BC6, prefs.to_bytes(4, "big"))
+    bad = 0
+    for k in range(40):
+        rec = bytearray(rng.randrange(256) for _ in range(0x52))
+        total = sum(rec[4:0x52]) & 0xFFFF
+        rec[2:4] = w16(total if k % 2 else total ^ 0x0101)
+        emu.write(prefs, bytes(rec))
+        bad += emu.call("CODE 2 @6062", prefs)["d0"] & 0xFFFF != total
+        emu.call("CODE 2 @5996", prefs)
+        bad += emu.read(prefs + 0x4A, 1)[0] != (rec[0x4A] if k % 2 else rec[0x4A] ^ 0xFF)
+    emu.write(A5 - 0x1BC6, old_prefs)
+    report(bad == 0, "CODE 2 @6062 / @5996: checksum = byte sum of +4..+$51; a wrong one inverts +$4A")
+
+    good = all(emu.call("CODE 2 @10300", k)["d0"] == k * 2876 + 0x6F4 for k in range(10)) and \
+        all(emu.call("CODE 2 @10328", i)["d0"] == i * 9112 + 30540 for i in range(40))
+    report(good, "CODE 2 @10300 / @10328: player record k*2876 + $6F4, world block i*9112 + 30540")
+
+    errs = {-61: 9, -46: 9, -45: 9, -44: 9, -34: 7, -33: 7, -43: 6, -39: 6, -36: 6, -35: 6, 0: 6}
+    got = {e: emu.call("CODE 2 @10790", e)["d0"] & 0xFFFF for e in errs}
+    report(got == errs, "CODE 2 @10790: locked or write-protected -> STR# 128[9], full -> [7], else [6]")
+
+    weapons = emu.read(A5 - 0x810, 5 * 0x1E)
+    slot = {s16(weapons[r * 0x1E:r * 0x1E + 2]): s16(weapons[r * 0x1E + 2:r * 0x1E + 4]) for r in range(5)}
+    got = {i: emu.call("CODE 7 @18992", i)["d0"] & 0xFFFF for i in range(40, 70)}
+    report(got == {i: slot.get(i, 4) for i in got},
+           f"CODE 7 @18992: proficiency slot from the weapon table {slot}, 4 for any other id")
+
+    table = emu.read(A5 - 0x870, 0x70)                     # crystals: 6 x 16 bytes, then the weapon table
+    rec = [(s16(table[16 * r:16 * r + 2]), s16(table[16 * r + 6:16 * r + 8]), s16(table[16 * r + 8:16 * r + 10]),
+            s16(table[16 * r + 10:16 * r + 12])) for r in range(6)]
+    rnd_addr = code_addr(*emu.jt[150])
+    saved_rnd = emu.read(rnd_addr, 6)
+    roll = [0]
+    emu.write(rnd_addr, b"\x4E\xF9" + emu.hook(lambda e: roll[0]).to_bytes(4, "big"))
+    bad = 0
+    try:
+        for cid, base, spread, charge in rec:
+            emu.write(p + 0x33C, w16(cid) + w16(0) + w16(-1) + w16(-1))
+            emu.write(p + 0x192, w16(0))
+            for r in ((0, 1, 7, 100, 4095, 0x7FFF, 0xFFFF) if spread > 0 else ()):
+                roll[0] = r
+                bad += s16(w16(emu.call("CODE 7 @17466")["d0"])) != base + r % spread
+            bad += s16(w16(emu.call("CODE 7 @17820", cid)["d0"])) != charge
+    finally:
+        emu.write(rnd_addr, saved_rnd)
+        emu.write(p + 0x192, w16(-1))
+    report(bad == 0, "CODE 7 @17466 / @17820: crystal damage = base + random % range; full charge "
+           + ", ".join(f"id {c}: {b}+r%{s}, {ch}" for c, b, s, ch in rec))
+    return ok
+
+
 CHECKS = {
     "cedar_timer": check_cedar_timer,
     "weapon_damage": check_weapon_damage,
@@ -1804,6 +2168,10 @@ CHECKS = {
     "autoload_pick": check_autoload_pick,
     "mouse_steering": check_mouse_steering,
     "statistics": check_statistics,
+    "integrity_checksum": check_integrity_checksum,
+    "player_step": check_player_step,
+    "keys": check_keys,
+    "helpers": check_helpers,
     "reference": check_reference_export,
 }
 

@@ -2419,7 +2419,8 @@ passes the entry to JT 188 (A5 `-$17A6`). The palette build then loads
 | 24 | 135 | red | (60, 30, 30) → (4, 2, 2) |
 
 130 and 135 hold the same colours. The backdrop ramp above draws with
-these entries, so its colour changes with the level.
+these entries, so its colour changes with the level. The level table
+is checked by `check_claims.py helpers`.
 
 Ground Floor global palette **after** the clut 129 plant at index
 106 (`$6A`). 15 planted greys, then leftover unique `$79`:
@@ -3113,6 +3114,10 @@ out of 512. Two modifiers change what they do (CODE 1 @1070–@1606):
   facing `∓128` and speed 12 (24 running). Keys 512 and 1024 strafe
   without the modifier.
 
+Command and Shift are the first two entries in the key table, so they
+apply before the turn keys; with both held, Shift wins.
+`check_claims.py keys` runs @998 over 1,056 key states.
+
 **Keys.** The table’s DATAINIT form is `(Mac key code, action bit)`.
 @1618 reads entry `+0` as a byte index into the `_GetKeys` map and
 `+5` as its mask, so the codes are converted at startup (not traced).
@@ -3168,6 +3173,11 @@ other axis keeps its movement, so the player slides along. A diagonal
 step tries the cell at (old x, new y) first. If it is open, only x is
 stopped. If not, y is stopped, and x as well when (new x, old y) is
 blocked too. Then the void-face clamps below apply (@11914).
+
+The bump puts the Sentinel into its hit reaction (slot state 3).
+Bumping it again before that ends still stops the step, but shows no
+new panel. `check_claims.py player_step` runs about 3,500 steps on levels
+0, 7 and 16 against this description.
 
 Keep-out from nibble-0 (void) faces only: the player is clamped to
 cell-relative `$199` (409) or `$266` (614) (CODE 7 @12090 / @12102 /
@@ -3840,7 +3850,8 @@ taken container score none.
 **Points raise max health.** When an item scores, @8364 adds the
 points, plays sound 10510, and calls @8580: max HP (`+$62`) becomes
 `60 + 20 × ⌊points / 4⌋` if that is higher. It never goes down. On the
-Player window that is 6.0 plus 2.0 for every 4 points.
+Player window that is 6.0 plus 2.0 for every 4 points
+(`check_claims.py helpers`).
 
 **Search (JT 232, CODE 6 @7766 → JT 89, CODE 2 @11928).** @13560
 lists every t1 item on the cell, with **no** flags test. None: STR#
@@ -4038,6 +4049,18 @@ of 6 × 16-byte records at A5 `-$870` (`+0` id, `+6` base, `+8`
 range, `+$A` full charge). JT 258 (@17820) gives a new crystal its
 full charge as word 2. Both find the record by id with no fallback;
 a missing id would read on into the weapon table at `-$810`.
+
+| id | crystal | damage | full charge |
+|---|---|---|---|
+| 64 | Yellow | (0, 0; it talks to the dead instead) | 300 |
+| 65 | Blue | 20 + random % 15 | 60 |
+| 66 | Orange | 55 + random % 10 | 60 |
+| 68 | Violet | 90 + random % 30 | 60 |
+| 69 | Green | 100 + random % 100 | 360 |
+| 70 | Black | 10,000 + random % 1,000 | 10 |
+
+Read from the A5 image and run through @17466 and @17820 by
+`check_claims.py helpers`.
 
 **Rank and range trade off in the same term:** damage falls 20%
 of base per cell, and each rank buys back one cell. Every
@@ -4850,7 +4873,8 @@ before each save (@6034). A wrong sum resets the preferences (see
 **Copy protection**). `+4`…`+$23` hold the four window rectangles
 relative to the screen, View, Inventory, Player and Messages; JT 118
 saves them after every move or resize, and JT 116 reopens the windows
-there. `+$24`…`+$3B` are three more rectangles, always zero.
+there. `+$24`…`+$3B` are three more rectangles, always zero. The
+checksum is checked by `check_claims.py helpers`.
 
 #### Saving
 
@@ -4871,7 +4895,10 @@ branch that decides whether to ask (CODE 2 @4292) is a `bra.w`
 asked. The game’s own checksum for CODE 2 (`scri` 156, see
 **Integrity check**) is `$3FC9`, and the segment sums to `$38C9`. The
 `$0700` difference is exactly a `beq.w` (`67 00`) turned into
-`bra.w`, so the shipped code almost certainly read `beq.w`.
+`bra.w`. Run through the game’s own checksum code
+(`check_claims.py integrity_checksum`), CODE 2 sums to `$38C9` as
+shipped and to `$3FC9`, the value in `scri` 156, with `beq.w` put
+back. So the shipped game read `beq.w`.
 
 Two steps before that branch still run. @5996 checks the
 preferences record’s checksum (the byte sum of `+4`…`+$51`, kept at
