@@ -25,28 +25,10 @@
 *.image
 
 # ---------------------------------------------------------------------------
-# Generated output under reference/ (directory rules)
+# Everything the tools write under reference/ is made from the game: local only
 # ---------------------------------------------------------------------------
-/reference/docs/256/
-/reference/sounds/
-/reference/export/
-/reference/port/
-/reference/levels/
-/reference/docs/code/
-/reference/docs/scri_dec/
-/reference/saves/
-/reference/shapes/
-/reference/aleph_shapes/
-/reference/palettes/
-/reference/scri/
-/reference/docs/sectors/*
-!/reference/docs/sectors/agreement.tsv
-
-# Generated dumps at reference root
-/reference/dpin_128.bin
-/reference/dpin_blockmap_*.png
-/reference/palette.png
-/reference/stride_scores.png
+/reference/*
+!/reference/README.md
 
 # Local analysis scratch: constructed saves, DATAINIT dumps, reports
 /out/
@@ -73,7 +55,6 @@
 !README.md
 !**/README.md
 !/LICENSE
-!/reference/INDEX.md
 
 /tools/bin/*
 !/tools/bin/.gitkeep
