@@ -59,7 +59,7 @@ written. They now follow the original’s rule.
 |---|---|---|
 | textures | R8 index (point, no mips, no sRGB) | `.256` palette index |
 | shade LUTs | one 256×16 per `(level, resource, variation)` | `out[band][i] = i + ((N-1-off)*band)/14`; band 15 = `$0F` (15) |
-| wall texture `u` | perspective-correct (GPU default); `_AffineUV` stays OFF | @5708: `u = u0 + du × num / den` per column, linear `v`; `check_claims.py wall_texture` |
+| wall texture `u` | perspective-correct (GPU default); `_AffineUV` stays OFF | CODE 5 @5708: `u = u0 + du × num / den` per column, linear `v`; `check_claims.py wall_texture` |
 | shader | `PID/Indexed`: band + hash dither | octagonal metric + Galois LFSR (`#$B400` (46080)) |
 | `PidShade` | `view+$14` 3/5/7 | JT 239 |
 | floors / ceilings | collision mesh only; not in the render mesh | no floor/ceiling geometry |
@@ -136,7 +136,7 @@ Honest list. These do **not** match the original’s rule.
   end of 60 on the tinted channels (FORMAT **The planted fade
   colours**); the port should take the colour per level. Dark end dithers (2, 2, 2) vs
   `$0F` black; `$79` (121) is leftover unique (245, 171, 94) and
-  is never emitted by @4742.
+  is never emitted by CODE 5 @4742.
 - **Proximity door auto-open.** PID has no such thing. Doors open
   from the trigger dispatch, not from walking near them.
 - **Door initial position hardcoded closed.** The level JSON does
@@ -154,6 +154,10 @@ Honest list. These do **not** match the original’s rule.
 
 ## TODO (gaps in the source prompt, not invented)
 
+- **Span order on ties.** The original sorts spans with the V7 Unix
+  `qsort`, which is not stable (FORMAT **View triangle and cell
+  walk**). A port with a stable sort can order equal-key spans
+  differently; only that algorithm reproduces the original exactly.
 - **Interface behaviour worth copying** (FORMAT **Interface windows**,
   **Dialogs and alerts**): a click on a panel that is not in front
   also acts; the view dims while paused; the arming code is 6580334;

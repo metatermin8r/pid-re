@@ -14,7 +14,8 @@ Usage:
   python tools/save_editor.py catalog <savefile>
   python tools/save_editor.py blockmap <savefile>
   python tools/save_editor.py set-block <savefile> --index N -o <out>
-      # writes table[9][0] at 0x06C2 (sink FROM -$1AD8). NOT +0x090C.
+      # writes table[9][0] at 0x06C2: level 0 in the live row, which loading
+      # overwrites from the slot's row (FORMAT, Saved Games). NOT +0x090C.
   python tools/save_editor.py set-dungeon <savefile> --level N -o <out>
       # writes player+0x54 at file B+0x0748 (load-path dungeon). NEVER in place.
   python tools/save_editor.py set-position <savefile> --x N --y N -o <out>
@@ -1369,8 +1370,8 @@ def apply_player_edits(
     if level is not None or x is not None or y is not None:
         print(
             "INERT +0x090C/+0x0918/+0x091A confirmed in game: writing these "
-            "fields does nothing. Block-index authority is u16be at 0x06C2 "
-            "(set-block, UNTESTED)."
+            "fields does nothing. 0x06C2 (set-block) is table[9][0], which "
+            "loading overwrites from the slot's row."
         )
     if level is not None:
         write_u16_field(data, buf, base + OFF_LEVEL, new_level, "level_INERT", changes)
@@ -2383,7 +2384,7 @@ def cmd_set_block(path: Path, levels: LevelIndex, args: argparse.Namespace) -> i
         f"set-block slot={slot} col={col} file_off={off} (0x{off:X}) "
         f"old={u16(data, off)} new={args.index} "
         f"file_pos_new={WORLD_BASE + args.index * WORLD_STRIDE} "
-        f"THIS is the block-index authority (0x06C2 when slot=9 col=0). "
+        f"0x06C2 (slot=9 col=0) is the live row; loading overwrites it from the slot's row. "
         f"+0x090C / +0x0918 / +0x091A are INERT (confirmed in game). "
         f"0x06C2 is UNTESTED in game."
     )
@@ -2414,7 +2415,7 @@ def cmd_set_dungeon(path: Path, levels: LevelIndex, args: argparse.Namespace) ->
         f"set-dungeon writes u16be at B+0x{OFF_DUNGEON:04X} "
         f"(player+0x54 / k*2876+0x0748). "
         f"NOT B+0x0054 (stride prefix / name table). "
-        f"+0x090C is INERT. 0x06C2 is a sink written FROM -$1AD8."
+        f"+0x090C is INERT. 0x06C2 is a sink: loading overwrites row 9."
     )
     for decoded in targets:
         base = decoded["base"]

@@ -22,6 +22,9 @@ shows the statistics dialog at any time.
   - [ ] Headless, Ghouls, Zombies, Ooze and Skitters flash red.
 - [ ] With the **Pale Violet Potion**'s shield up, hits flash pale
       yellow briefly and cost no health.
+- [ ] With the **Infra-Red Goggles** on, **Invisible Wraiths** can be
+      seen and **Phantasms** cannot; with them off it is the other way
+      round (**View record fields**, `+$18`).
 - [ ] The **Infra-Red Goggles** turn the whole view orange, with a
       shimmering grain (**Dither LFSR**). Without them the dither
       stays still.
@@ -60,6 +63,9 @@ shows the statistics dialog at any time.
 - [ ] **Swarm** on L17 (trigger cells 18–21): creatures fly across
       the view from one side, biting. Resting is refused (“strange
       creatures flying around your head”).
+- [ ] A **Fragmentation** cartridge (M-79) also hits a creature
+      standing behind a wall, if it is near the middle of the view
+      (**Accuracy**).
 - [ ] **Autoload** takes a full magazine out of a second, loaded
       Walther if that gun is listed above your spare magazines
       (**Reload**).
@@ -79,6 +85,9 @@ shows the statistics dialog at any time.
       2870334 (“…The rest of your team must have changed it…”) and
       arms with **6580334**, the code a dead teammate gives
       (**Bomb Code**).
+- [ ] Leaving **level 24** and coming back puts it back as it was at
+      the start: dropped items and killed creatures there are not kept
+      (**Per-level world state**).
 - [ ] **RESET** (typed) sets the 132-hour clock back to zero.
 - [ ] **LEFT** / **RIGHT** (typed) set handedness (player `+$51`). What
       changes on screen is not traced: note it.
@@ -88,7 +97,9 @@ shows the statistics dialog at any time.
 - [ ] With **Movement: Mouse**, holding the button in the view steers
       by thirds (left / right turn, top or centre forward, bottom
       back). The bottom-right corner resizes instead
-      (**Player movement**).
+      (**Player movement**). The pointer changes to one of nine
+      cursors as it crosses the thirds, and is the arrow outside the
+      view.
 - [ ] Holding **Shift** with a turn key glances up to 90° to that side;
       letting go swings the view back. **Command** with a turn key, or
       Z / X, steps sideways (**Player movement**).

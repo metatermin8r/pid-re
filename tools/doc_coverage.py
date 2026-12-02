@@ -15,12 +15,20 @@ Citation forms, and how a segment is assigned:
 - `CODE n @off`, `CODE n +off`, `CODE n file offset off`: explicit.
 - `JT n`: the jump-table entry's function. A bare `@off` directly after
   it (`JT 141 (@22422)`) takes that entry's segment.
+- a list: a bare `@off` separated from `CODE n @off` (or an earlier item
+  of the same list) only by commas, slashes, semicolons, "and" or "or"
+  (`CODE 5 @7998, @8230 and @8470`) takes that segment. It counts as
+  explicit.
 - bare `@off` / `@a–b`: the last `CODE n` in the same paragraph, else in
-  the same section. An inferred segment is kept only if `off` is a function
-  start or a recorded instruction site in that segment (explicit citations
-  pass that check about 97% of the time). Failing that, `off` is placed
-  where it is a function start, or a recorded site, in exactly one segment.
-  Anything else is reported as unresolved and not counted.
+  the same section. The inferred segment is kept only if `off` is an
+  instruction boundary there (a linear sweep of each function) or a
+  recorded site. Anything else is reported as unresolved and not counted;
+  a bare offset is never placed by searching other segments, since nearly
+  every even offset is an instruction somewhere.
+
+The check catches a wrong context only about half the time, so the docs
+write the segment out wherever a paragraph's last `CODE n` is not the
+segment meant (the 2026-12-02 citation audit).
 
 Game code is CODE 1-16 minus 11 and 15 (C runtime; FORMAT.md).
 
@@ -49,8 +57,11 @@ RUNTIME = {11, 15}
 TOKEN = re.compile(
     r"CODE\s+(?P<seg>\d+)(?:\s+(?:@|\+|file offset\s+)(?P<segoff>\d+))?"
     r"|JT\s+(?P<jt>\d+)"
-    r"|@(?P<off>\d{1,5})(?:\s*[–-]\s*@?(?P<off2>\d{1,5}))?")
+    r"|(?<!\w)@(?P<off>\d{1,5})(?:\s*[–-]\s*@?(?P<off2>\d{1,5}))?")
 HEADING = re.compile(r"^#{1,6}\s")
+# A bare offset that continues a list after `CODE n @off` ("CODE 5 @7998, @8230
+# and @8470", "CODE 3 @8740 / @8750") takes that segment as stated, not inferred.
+LIST_GAP = re.compile(r"[\s,/;]*(?:\b(?:and|or)\b)?[\s,/;]*")
 A5_DISP = re.compile(r"-\$([0-9A-Fa-f]{1,4})\b")
 
 # Dominant Toolbox family of an uncited function, by trap-name substring.
@@ -90,8 +101,26 @@ def load_inventory():
                         s.add(r["target"])
             for lp in f["loops"]:
                 s.update((lp["start"], lp["end"]))
+        s |= sweep_boundaries(c, fs)
         insn[c] = s
     return funcs, starts, insn
+
+
+def sweep_boundaries(c: int, fs: list[dict]) -> set[int]:
+    """Instruction starts from a linear sweep of each function (empty if no binary)."""
+    p = INV.parent / f"CODE_{c:02d}.bin"
+    if not p.exists():
+        return set()
+    from capstone import CS_ARCH_M68K, CS_MODE_BIG_ENDIAN, CS_MODE_M68K_020, Cs
+    md = Cs(CS_ARCH_M68K, CS_MODE_BIG_ENDIAN | CS_MODE_M68K_020)
+    data, out = p.read_bytes(), set()
+    for f in fs:
+        off, end = f["start_offset"], f["end_offset"]
+        while off < end:
+            out.add(off)
+            ins = next(md.disasm(data[off:end + 1], off, count=1), None)
+            off += ins.size if ins else 2
+    return out
 
 
 FUNCS, STARTS, INSN = load_inventory()
@@ -147,14 +176,6 @@ def blocks_of(text: str):
         yield start, "\n".join(cur)
 
 
-def place(lo: int):
-    for pool, conf in ((STARTS, "unique-start"), (INSN, "unique-insn")):
-        cand = [c for c in FUNCS if lo in pool[c]]
-        if len(cand) == 1:
-            return cand[0], conf
-    return None, None
-
-
 def collect(texts: dict[str, str]):
     sites, unresolved, jts = [], [], set()
     for name, text in texts.items():
@@ -164,15 +185,19 @@ def collect(texts: dict[str, str]):
                 section_seg = None
                 continue
             para_seg, jt_end, jt_seg = None, -99, None
+            list_end, list_seg = -1, None
             for m in TOKEN.finditer(block):
                 if m.group("seg"):
                     s = int(m.group("seg"))
                     para_seg = section_seg = s
+                    list_end, list_seg = -1, None
                     if m.group("segoff") and s in FUNCS:
                         o = int(m.group("segoff"))
                         sites.append(("explicit", s, o, o, name, lineno))
+                        list_end, list_seg = m.end(), s
                 elif m.group("jt"):
                     j = int(m.group("jt"))
+                    list_end, list_seg = -1, None
                     if j in JT:
                         jts.add(j)
                         c, o = JT[j]
@@ -181,6 +206,11 @@ def collect(texts: dict[str, str]):
                 else:
                     lo = int(m.group("off"))
                     hi = max(lo, int(m.group("off2") or lo))
+                    if list_seg is not None and LIST_GAP.fullmatch(block[list_end:m.start()]):
+                        sites.append(("list", list_seg, lo, hi, name, lineno))
+                        list_end = m.end()
+                        continue
+                    list_end, list_seg = -1, None
                     if m.start() - jt_end <= 3 and jt_seg:
                         seg, conf = jt_seg, "jt-adjacent"
                     elif para_seg is not None:
@@ -192,8 +222,6 @@ def collect(texts: dict[str, str]):
                     if seg is not None and (seg not in FUNCS or hi > SEG_END[seg]
                                             or lo not in INSN[seg]):
                         seg, conf = None, None
-                    if seg is None:
-                        seg, conf = place(lo)
                     if seg is None:
                         unresolved.append((name, lineno, lo))
                         continue
@@ -238,7 +266,7 @@ def main() -> None:
 
     texts = {d.name: read_doc(d, args.rev) for d in DOCS}
     sites, unresolved, jts = collect(texts)
-    strict = cited(sites, {"explicit", "jt-adjacent"}) & GAME
+    strict = cited(sites, {"explicit", "jt-adjacent", "list"}) & GAME
     best = cited(sites) & GAME
     G_FN, G_B = len(GAME), nbytes(GAME)
 
@@ -267,9 +295,14 @@ def main() -> None:
           + ", ".join(f"{c} {n}" for c, n in by_conf.most_common())
           + f"), {len(unresolved)} unresolved")
     print(f"Jump-table entries cited: {len(jts)} / {len(JT)}")
-    a5 = {int(k) for k in json.loads((INV / "a5globals.json").read_text())}
+    # The inventory's positive displacements are jump-table addresses (A5 + $22 + 8n,
+    # function pointers) and 0 is A5 reused as a pixel pointer by the sprite drawers:
+    # neither is a global (FORMAT **A5 globals**, "Not globals").
+    a5_all = {int(k) for k in json.loads((INV / "a5globals.json").read_text())}
+    a5 = {d for d in a5_all if d < 0}
     a5_cited = {-int(h, 16) for t in texts.values() for h in A5_DISP.findall(t)} & a5
-    print(f"A5 globals cited: {len(a5_cited)} / {len(a5)}")
+    print(f"A5 globals cited: {len(a5_cited)} / {len(a5)}"
+          f"  (not counted: {len(a5_all - a5)} jump-table addresses and A5-as-register sites)")
     print()
     print(f"Game code (CODE 1-16 minus runtime 11, 15): {G_FN} functions, {G_B} bytes")
     for label, keys in (("explicit citations only", strict),

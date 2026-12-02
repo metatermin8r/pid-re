@@ -805,7 +805,7 @@ were run. Reports live under `reference/docs/`.
   art, absent from published gameplay rips.
 - **2026-09-03 (later)** — Same method past `.256`: jump table
   (355 × 8, segment field +4), 68020 decode required. Descriptor
-  bit fields; pillars via @1454 not @1618; `Sector.item` is an
+  bit fields; pillars via CODE 5 @1454 not CODE 5 @1618; `Sector.item` is an
   object-table index; `-$1A86(A5)` is the 9,112-byte world-state
   block, FSRead/FSWrite by level; `dpin` 128 initialises the save
   file. Several “data” open items were code questions. The
@@ -884,7 +884,7 @@ were run. Reports live under `reference/docs/`.
   Ghouls behind the Ground Floor exit).
 - **2026-12-01 (pathing)** — Read JT 16 and its four internal
   routines (CODE 1 @2444, @2766, @2926, @3776), the waypoint stepper
-  JT 17 and the creature move check @7392. The “8-cell flood” is a
+  JT 17 and the creature move check CODE 7 @7392. The “8-cell flood” is a
   breadth-first search in an 8 × 8 window over cell types only,
   with a queue-delay cost for crowded cells and diagonals split
   into two straight steps. Nothing in creature pathing or movement
@@ -993,11 +993,11 @@ were run. Reports live under `reference/docs/`.
   documented systems:
   - Bodies are named by matching the sprite to the level's three
     monster types and their corpse frames (CODE 7 @3358).
-  - The Labyrinth's pass-2 pattern classifier is @7204.
+  - The Labyrinth's pass-2 pattern classifier is CODE 4 @7204.
   - Hitting a Sentinel with anything but class 1 flashes a
     full-height panel across its cell for 6 ticks. Its cell's
     `type_addl` (137–139) only sets the panel's side.
-  - Death shows ALRT 2003 with Restore (Revert, @6976) or OK
+  - Death shows ALRT 2003 with Restore (Revert, CODE 2 @6976) or OK
     (close the game).
   - Mouse control steers by thirds of the view window. The key
     table's DATAINIT gives the bindings.
@@ -1149,3 +1149,71 @@ were run. Reports live under `reference/docs/`.
   own GWorld layer (with two latent bugs), CODE 10 SANE glue, CODE 12
   and 13 the C library's I/O and drivers, CODE 16 maths. The runtime's
   names are MPW-style, so "Think C" may be wrong.
+- **2026-12-02 (libraries)** — Read the last 41 uncited functions,
+  all library code without Toolbox calls: CODE 12's MPW-style I/O
+  core, CODE 13's drivers (files, console, `dev:` pseudo-devices),
+  CODE 14's strings, `qsort`, `rand` and `time`, and a CODE 16 maths
+  helper. Every function in CODE 1–16 except the runtime segments 11
+  and 15 is now cited.
+  - FORMAT named the span sort "JT 334 `qsort`"; it is JT 337, the V7
+    Unix quicksort, which is not stable. Noted for a port.
+  - The game RNG is seeded in the copy-protection routine, before the
+    patched branch, from `time()` (seconds since 1904).
+  - The arming dialog's `sscanf` is the only path into the C I/O
+    layer; it builds the port table and opens the console, but no
+    data passes. `signal` / `raise` are dead code.
+- **2026-12-02 (citation audit)** — The coverage tool counted 80.7 %
+  of the game's code as cited explicitly and the rest through bare
+  `@offset`s whose segment it guessed from context, or, failing that,
+  from whichever segment had a function or instruction at that
+  offset. Checking every bare offset against the code showed the
+  guesses were often wrong: a stray `CODE n` earlier in a section
+  (CODE 3 in **Distance shading**, CODE 2 in **The Labyrinth
+  generator**, CODE 1 in **Integrity check**) misled every offset
+  after it.
+  - About 300 offsets now carry their segment. Eleven functions had
+    been "cited" only by such accidents, so the earlier reading rounds
+    skipped them: JT 13 (the Mouse-mode cursor, `crsr` 500–508), JT 38
+    `EqualString` glue, JT 44 `OpenDF` glue, JT 185 (a shape frame's
+    scaled size), JT 304 (SANE decimal to extended), the event
+    dispatcher (CODE 2 @588), the copy-protection dialog's filter
+    (CODE 2 @4678), the About window's set-up (CODE 3 @342), the
+    inventory selection (CODE 3 @5592), JT 221's walker callback
+    (CODE 6 @6962) and a one-line level reset (CODE 2 @7854). All are
+    in FORMAT **Helper index**.
+  - JT 221 was "find-parent"; it returns a record's visible row, the
+    inverse of JT 222.
+  - `doc_coverage.py` now checks a bare offset against a full
+    instruction sweep of its context segment and never places one by
+    searching other segments. An offset that continues a list after
+    `CODE n @x` (`CODE 5 @7998, @8230`) counts as explicit. Explicit
+    coverage is 100 %.
+- **2026-12-02 (naming pass)** — Every function and A5 global now has
+  a name. The 88 functions that were cited only inside a section (or
+  by a note with no name) were read from the disassembly and given a
+  FORMAT **Helper index** row each; 98 globals that no doc mentioned
+  were classified (87 globals, now in FORMAT **A5 globals**; ten
+  jump-table addresses, A5 + `$22` + 8n; and A5 used as the sprite
+  drawers' pixel pointer), and 51 that the docs mentioned without a
+  name were named. `symbols.tsv`: 751 functions, 223 globals.
+  - New behaviour: the view's object mask (`+$18`) is 2 with the IR
+    goggles and 1 without, and creature catalog `+$02` gives the
+    Invisible Wraith 2 and the Phantasm 1, so the goggles show one
+    and hide the other. With a width (the Fragmentation cartridge)
+    JT 198 ignores walls. Level 24's world block is never stored
+    (CODE 2 @8446). The main loop shows the first-run welcome (ALRT
+    2002) after 300 ticks and the background warning (ALRT 130) when
+    more than 14 event waits in 900 ticks took 4 ticks or more.
+  - Corrections: CODE 2 @8436 writes a new block index into
+    `table[9][level]`, not `-$1AD8` into `0x06C2`; JT 90 and JT 91
+    call `_Alert` without JT 289; JT 272 copies its string, the caller
+    appends; @9396 is a row index, not scrolling; panel `+$1A` is a
+    pointer; CODE 3 @14622 closes the View window; JT 184's level
+    call is JT 154; the corner chamfer has four constants; the save
+    prompt comes at 120 ticks, not after; the key table is converted
+    by JT 1; the crystal table has wear (`+$C`) and discharges
+    (`+$E`); creature catalog `+$00`, `+$10`, `+$52` and `+$54` are
+    now known.
+  - Capstone drops the scale factor of a 68020 indexed operand with a
+    displacement (`(d, An, Xn*8)` prints as `(d, An, Xn)`); check the
+    extension word before trusting a table stride.
