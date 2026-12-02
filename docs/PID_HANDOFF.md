@@ -1,9 +1,21 @@
 # Pathways Into Darkness — session handoff
 
 Companion to `docs/FORMAT.md` (the spec) and `docs/UNITY_PORT.md`
-(the port mapping). This file is current working state: what
-the port does, what is still open, and the disproven list for
-this phase.
+(the port mapping). This file is the project’s state: what the
+port does, the disproven list, what this phase settled, and what is
+still open.
+
+**State at close-out (2 December 2026).** Reverse engineering of the
+game is complete: every gameplay system, dialog and player-visible
+part of the Mac shell is read, and 78 % of the 68020 code is cited,
+including every function in CODE 1–8 that makes no Toolbox calls
+(FORMAT **Helper index**). The rest is Toolbox-heavy window and
+dialog code, the libraries in CODE 9–16 and the C runtime. `tools/check_claims.py`
+holds 16 checks that run the game’s own code against models of what
+the docs say. `tools/export_reference.py` turns those models into
+test data for a port (`docs/REFERENCE_DATA.md`).
+`docs/PLAYTEST.md` lists what only playing the original can
+confirm.
 
 Do not re-open a closed item without new bytes.
 
@@ -70,7 +82,7 @@ counts, which are unique per colour and therefore unambiguous.
 | A far plane exists in the renderer | No depth test in projection; the cell walk stops at the view triangle, `light × 1024` deep, where shading is already black. |
 | The cell walk is unbounded | It stays inside the view triangle's cell rows (JT 194/195) and never steps back. Visited bitset is a stack local, not A5 `-$2EA`. `check_claims.py renderer`. |
 | The player has a collision radius against the door leaf | The mover contains no radius and no `(1024 − position)` term anywhere. |
-| A5 `-$1BCA` (7114) is runtime state | It is not. DATAINIT 1, no writer. **Hardcode 1.** A port **must run** the SET branches: creature proximity revert @3242, VBL path CODE 1 @940, JT 164 path CODE 4 @4348. Opposite of `-$1BCC`. |
+| A5 `-$1BCA` (7114) is runtime state | It is not. DATAINIT 1, no writer. **Hardcode 1.** A port **must run** the SET branches: creature proximity revert @3242, JT 164 path CODE 4 @4348. Opposite of `-$1BCC`. |
 | A5 `-$1BCC` (7116) is runtime state | It is not. DATAINIT 0, no writer. **Hardcode 0.** A port **must omit** the CLEAR branch (JT 239 returning `view+$14` (20) = 5). Opposite of `-$1BCA`. |
 | GPU affine-per-triangle reproduces the engine's affine-per-column texture mapping | Refuted in game: near walls smear. The supporting measurement used symmetric test cases whose errors cancelled at the sampled midpoint. |
 | Wall texture mapping is affine per column | It is perspective-correct: @5708 divides per column (`u = u0 + du × num / den`, 64-bit). `check_claims.py wall_texture` draws five walls with the game's code; within one texel of true perspective, up to 81 texels from affine. |
@@ -110,6 +122,7 @@ counts, which are unique per colour and therefore unambiguous.
 | The tile’s lift applies to the weapon overlay | It does not. Overlay is bottom-centre, scaled by the view. |
 | Index 0 is the transparent colour | It is padding and is discarded. Index 2 is transparent. |
 | STR# 2008[0] is a general unequipped default | Empty-magazine label only. Ids outside 51–57 never reach it. |
+| Copy protection runs at startup and quits on failure | Patched out of this copy (CODE 2 @4292 `bra.w`, originally `beq.w` by the checksum); the VBL's CODE 2 checksum is bypassed too (CODE 1 @918). |
 
 Full historical table, including earlier harvest dead ends:
 `docs/FORMAT.md` **Disproven**.
@@ -146,46 +159,52 @@ Full historical table, including earlier harvest dead ends:
 
 ---
 
-## Still open
+## Settled this phase (Nov–Dec 2026)
 
-| Item | One line |
+Kept for the record; do not re-open without new bytes.
+
+| Item | Outcome |
 |---|---|
-| The unreproduced door-500 clip | The player was blocked at position 500 with the freeze intact, twice in one evening (creatures active, then asleep but visible). The traced mover passes at 0, 200, 350, 500 and 512; a save-edited retest passed at 512 and blocked at 513. Best candidate is still the @3242 creature proximity revert; drawing a creature wakes it (JT 242), so `+$216` = 0 in the save does not rule it out. Retry once; do not spend more. |
-| `type_addl` 134 and 135 (L15 (8,27), (4,20)) | The trigger routine (CODE 7 @10634) has no case for them; nothing else reads them. |
-| STR# 2001 types 8, 9, 13 | No in-game names. Masks settled (see Corrections). Not seen in game for this project. |
-| `+$1B8` (440) monster-frequency poke | Gated on the twelfth level-24 wave. The unindexed write is a probable original bug; confirm before replicating. |
-| 11,372 trailing packed bytes | Resource 192 leftover after declared count, starts `13 14 15 16`. UNKNOWN. Not missing tile data. Resource 191’s tail is 11,359 bytes; unexamined. |
-| Pickup, drop, looting | Done in the port by Sep 19; the code facts behind it are in FORMAT **Pickup, drop and Search** where checked. |
+| `type_addl` 134 and 135 (L15 (8,27), (4,20)) | **CLOSED.** Inert: the trigger switch has no case for them and nothing else reads them. |
+| `+$1B8` (440) monster-frequency poke | **CLOSED.** Behaviour exact: the loop tests each `monster_list` slot but always writes slot 0’s frequency (15). Intent unknowable; copy as is. |
+| 11,372 trailing packed bytes | **CLOSED.** Never read: the decoder stops at the declared size. The tails of 192 and 191 decode as more RLE pixel data, most likely the end of an older packing. |
 | Renderer: span pipeline and texture mapping | **CLOSED.** JT 195 builds the span list, JT 197 sorts it (@15578) and draws; walls perspective-correct per column, shading screen-linear in 16 dithered bands, sprite translucency for texels 1–15. `check_claims.py wall_texture`. FORMAT **Frame pipeline**. Needed an emulator fix: Ghidra's 64-bit `divs.l` is wrong when the low dividend word has bit 31 set. |
 | Sprite skip test vs. index 2 | **CLOSED.** The load remap (CODE 5 @3670, via @4) maps the header `+$12` index (2 in all 50) to texel 0 and every other entry to its palette slot. |
 | Renderer: visibility and floors | **CLOSED.** View triangle (JT 194/195), the cell walk's rules, depth sort, occlusion trimming (JT 196), the swarm overlays (JT 24). Textured floors/ceilings (@19976, resources 195–202 by level via JT 170) are switched off in JT 197. `check_claims.py renderer`, `floor_texture`. |
 | Automap (Check Map) | **CLOSED.** Needs the Map. Seen-bitmap at world `+$2318`, set only on entering a cell by a forward-cone flood (CODE 7 @10116) 2 / 4 / 6 deep by light; drawn from resource 190 tiles by type with joined walls, centred on the seen area; compass and STR# 2003 legend. `check_claims.py automap`. FORMAT **The automap (Check Map)**. |
 | Level-change type 4 | **CLOSED.** Inert: every reader skips types outside 0–3. Four cells on L22. |
 | Palette effects | **CLOSED.** JT 199 fades (4-tick steps, 16 ticks per level change each way), JT 203–206 flashes by damage class with an 8-tick step back, the IR goggles' orange tint, a fade to white in the winning sequence. Class 1 hits (and the Green Crystal) shake the view (JT 251) instead of flashing. `check_claims.py palette`. FORMAT **Palette effects**. |
-| View window and game start | **CLOSED.** Drag-resizing keeps 4:3, width a multiple of 16 from 128 up to a memory-derived limit (JT 114); the field of view is fixed at every size; Low Resolution halves the frame. Start order: Saved Games (JT 139, modeless) → copy protection → main loop; Begin (JT 77), New Game (JT 78: first empty slot, template, credits), Delete (JT 90 / 82). From reading (Toolbox and SANE calls), not emulated. |
+| View window and game start | **CLOSED.** Drag-resizing keeps 4:3, width a multiple of 16 from 128 up to a memory-derived limit (JT 114); the field of view is fixed at every size; Low Resolution halves the frame. Start order: Saved Games (JT 139, modeless) → copy protection (patched out in this copy) → main loop; Begin (JT 77), New Game (JT 78: first empty slot, template, credits), Delete (JT 90 / 82). From reading (Toolbox and SANE calls), not emulated. |
+| Game-logic leftovers | **CLOSED.** All 127 small uncited functions in CODE 1–8 read and indexed (FORMAT **Helper index**). New behaviour found: points raise max HP (60 + 20 per 4 points); the fade colours use a different `clut` per level; crystals roll damage; Saved Games repair on open; the preferences checksum; Shift glances and Command strafes. Copy protection and the VBL integrity check are patched out of this copy. |
 | Port reference data | **DONE.** `tools/export_reference.py` writes 17 JSON files of known-correct cases (all from models the checks match against the code; `check_claims.py reference` replays samples) to git-ignored `reference/port/`; C# classes in `tools/generated/PidReference.cs`. `docs/REFERENCE_DATA.md`. |
-| Interface dialogs | **CLOSED.** Every DLOG/ALRT mapped to its opener. Statistics formulas (`check_claims.py statistics`; the accuracy bonus starts at 60 %, not 50 %), preferences and what reads them, the save-rune rule (JT 230), copy protection, the typed codes (CARNAGE, TURBO, ANYWHERE, RESET, LEFT, RIGHT). DLOG 2009, 5000 and ALRT 27309 have no opener. FORMAT **Dialogs and alerts**. |
+| Interface dialogs | **CLOSED.** Every DLOG/ALRT mapped to its opener. Statistics formulas (`check_claims.py statistics`; the accuracy bonus starts at 60 %, not 50 %), preferences and what reads them, the save-rune rule (JT 230), copy protection and the VBL integrity check (both patched out in this copy: CODE 2 @4292 `bra.w`, CODE 1 @918 `bra.b`), the typed codes (CARNAGE, TURBO, ANYWHERE, RESET, LEFT, RIGHT). DLOG 2009, 5000 and ALRT 27309 have no opener. FORMAT **Dialogs and alerts**. |
 | Sound engine | **CLOSED.** JT 95: variants (up to 5 consecutive ids), three channels (player / creatures / world) with a loudness-based interrupt rule, linear distance falloff with a floor of 32, left / right pan from the angle, pitch from the speed mode. Event-to-sound table in FORMAT **Sound**. `check_claims.py sound_mix`. |
 | Corpse conversations (`scri`) | **CLOSED.** Bytecode for a six-instruction interpreter (JT 21); keyword match by Ratcliff/Obershelp score above 80 on the last typed word; per-corpse state word at player `+$1B2`; `dark` / `lock` tests. `check_claims.py scri_interpreter`. FORMAT `scri` 128–157. |
-| State word bits 2–15 | No isolated reader. Fourteen unused bits is a lot of room. |
-| Long-range shots healing | Settled in code; not yet observed in game. |
-| Item id 9 (Red Velvet Bag) | Named in STR# 2000[9]. JT 217 skips its w3 and does not descend, so it and its contents weigh nothing. Name known; behaviour unexplained. |
-| WDEF 128 | Shipped (2102 bytes), apparently unused. Every `_NewCWindow` site passes procID 0, 1 or 8, never `16 * 128`. |
+| State word bits 2–15 | **CLOSED** as unused: no reader anywhere. |
+| Item id 9 (Red Velvet Bag) | **CLOSED.** A bag of holding: capacity 12,000, and the weight walk (CODE 6 @5634) skips id 9 and its contents. One on L16 at (11, 11), holding a Clear Blue Potion. |
+| WDEF 128 | **CLOSED.** The Saved Games dialog’s frame on System 6: JT 139 passes procID `$805` unless System 7 or later (then 5). |
 | Message-ring STR# remainder | **Closed.** JT 112 feeds: STR# 2002, 2005[0–19], 2015, 2018, and JT 78 C-strings. 1000/1002/1003 are `_ParamText`. 2000/2001 only as `%s` inside 2005. `out/PANEL_STRINGS.md`. |
-| STR# 2006[4] M-16 | Proficiency row and `-$A2C` thresholds (t1=12000, t2=30000). Catalog: Broken M-16 id 25, Magazine id 56 only. No `-$810` row. Absent, not a crash. No known writer of `+$66` index 4. |
+| STR# 2006[4] M-16 | **CLOSED** as absent: a proficiency row and thresholds, no weapon. Not a Colt-style crash. |
 | JT 225 / 218 / 226 | **CLOSED.** First fitting magazine with rounds in inventory order, descending into containers and weapons (a spare loaded gun gives up its magazine). `check_claims.py autoload_pick`. |
 | Gap sweep (Dec 1) | **CLOSED.** Body naming (@3358), Labyrinth pass-2 classes (@7204), the Sentinel shield panel (@4214, @16648; `type_addl` 136–139), death and Revert (@5832, @6976, @3906), mouse steering (@1618), inventory keys (@2190), the swarm mover (JT 22/23). `check_claims.py mouse_steering`. |
-| Emulator tick rate | Port fire rates match the table. The emulator looks slower. |
-| Original chrome run | `@3214` does not advance the unique index, so the original probably blacks out resource 128’s chrome when drawn through the world palette. |
-
-Lower-impact leftovers that remain in `docs/FORMAT.md` (do not treat
-as closed): player-island flag bits (`0x0840` / `0x0864`);
-`unknown1`; Carlos `TypeAddl=200` (no conversation, own map tile 25); STR# 2006[4] M-16 (thresholds at `-$A2C`, catalog only
-Broken M-16 id 25 and Magazine id 56, no `-$810` row — absent,
-not a Colt-style crash).
 
 ---
 
-## TODO (gaps in the source prompt, not invented)
+## Still open
 
-- View-record `+$16` (22) gates the @11586 LFSR reset to 1. No writer identified.
+Everything here needs the original running, or is not a question
+the code can answer. `docs/PLAYTEST.md` lists what to look for.
+
+| Item | One line |
+|---|---|
+| The unreproduced door-500 clip | The player was blocked at position 500 with the freeze intact, twice in one evening (creatures active, then asleep but visible). The traced mover passes at 0, 200, 350, 500 and 512; a save-edited retest passed at 512 and blocked at 513. Best candidate is still the @3242 creature proximity revert; drawing a creature wakes it (JT 242), so `+$216` = 0 in the save does not rule it out. Retry once; do not spend more. See `docs/PLAYTEST.md`. |
+| STR# 2001 types 8, 9, 13 | No in-game names. Masks settled (see Corrections). Not seen in game for this project; see `docs/PLAYTEST.md`. |
+| Long-range shots healing | Settled in code (CODE 7 @2536 subtracts a negative amount); not yet seen in game. See `docs/PLAYTEST.md`. |
+| Original chrome run | Settled in code: the remap (CODE 5 @3196) runs before the plant (@3214), so the chrome keeps indices 106–120 and shows the level’s fade colours, nearly black on Ground Floor; dialogs show it blue (`clut` 128). Not yet seen in game; see `docs/PLAYTEST.md`. |
+| Emulator tick rate | A port / emulator question, not a code one: port fire rates match the table, an emulator looked slower. |
+
+Smaller unknowns that stay open in `docs/FORMAT.md`: the
+player-island flag bits (`0x0840` / `0x0864`); the level header’s
+`unknown1`; why Carlos’s corpse has `type_addl` 200 (no
+conversation, its own map tile 25); untabulated view fields such
+as `+$38`.

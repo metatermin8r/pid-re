@@ -164,6 +164,7 @@ docs/FORMAT.md           spec — offsets, enums, disproven, open questions
 docs/PID_HANDOFF.md      session handoff and current working state
 docs/UNITY_PORT.md       DERIVED vs ACCOMMODATION for the Unity port
 docs/REFERENCE_DATA.md   reference cases for testing a port against the original rules
+docs/PLAYTEST.md         what only playing the original can confirm, as a checklist
 docs/JOURNAL.md          how it was solved, including dead ends
 formats/pid_level.ksy    Kaitai map-record parser (not the full spec)
 formats/mac_traps.tsv    Mac A-line trap names and argument shapes (MIT, multiversal)

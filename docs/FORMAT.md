@@ -781,7 +781,9 @@ for all 28 in-range corpses. `TypeAddl=200` has no `scri 328`.
 DeadScripts headings omit `129` and `135`. Both resources exist and
 decrypt to dialogue: `129` (209 bytes) is Lock&Load SE “Cold Guy”
 (`I’m cold, so cold …`); `135` is Ascension Joachim. They are not
-unused. Stub `scri 156` has a heading but no corpse.
+unused. `scri 156` and `157` are not dialogue: 156 is the checksum
+record for the VBL integrity check (see **Integrity check**), and
+157 has the same shape but matches nothing in this build.
 
 Derived decrypt (Gray was off by 2): skip the first **2** bytes, then
 XOR the rest with `00 01 02 …` wrapping at 256. Confirmed: plaintext
@@ -918,9 +920,11 @@ The real palettes are `clut` 128–135: 128 bytes each.
 | size | u16be | 14 (→ 15 colours) |
 | entries | 15 × (u16 index, u16 R, u16 G, u16 B) | index 0..14; Mac 16-bit channel, 8-bit = value >> 8 |
 
-Eight tables, matching eight `texture_list` slots. Variations observed
-on maps are only 0–3, so `variation N → clut 128+N` is **not** 1:1 with
-all eight tables. PNGs: `reference/palettes/clut_128.png` … `clut_135.png`.
+They are not per-variation tables. Each is planted at palette indices
+106–120 (`$6A`–`$78`). `clut` 128 is a blue ramp, (231, 239, 255) down
+to (16, 16, 49), and fills those entries while a dialog shows the true
+palette (JT 187). 129–135 are the 3D view’s fade colours, one per
+level (see **The planted fade colours**). PNGs: `reference/palettes/clut_128.png` … `clut_135.png`.
 
 ### `.256` — art resources
 
@@ -1463,6 +1467,15 @@ INERT display mirror (confirmed in game). Load-path dungeon is
 - CODE 2 @10066 `SetFPos` to `index*9112 + 30540` then `FSRead`.
 - CODE 2 @10174 is the matching `FSWrite`.
 
+**Repair on open (CODE 2 @10492).** When the Saved Games file is
+opened, the game counts the blocks it holds,
+`(EOF − 30,540) / 9,112`. A slot 0–7 whose level table points at a
+block past the end has its name cleared, which drops that save; then
+STR# 128[15] reports the repair and the header is rewritten.
+
+**New blocks (CODE 2 @10670)** take the lowest index from 25 up that
+no named slot’s table uses; rows 8 and 9 always count as used.
+
 An earlier window at **39,392** was 8,852 bytes late. The claim
 that those 25 blocks are live world state was **correct**; only
 the offset was wrong. Do not use 39,392.
@@ -1479,7 +1492,7 @@ Internal layout, from the sentinel initialiser (jump table entry
 | 0x025C | 320 | t2: 40 × 8, world item instances. Same four-word tree as an inventory record: `(id, state, word2, next-sibling)`. `$FFFF` in word 0 marks empty. Word 2 is the authored round count on magazines (see Item catalog). |
 | 0x039C | 60 | t3: 15 × 4, door runtime. `+0` command, `+2` position `0..$400` (1024). Authored in the 9112-byte world image; no code initialiser. See **Doors** |
 | 0x03D8 | 8000 | **500 records of 16 bytes — the object table** |
-| 0x2318 | 128 | 128 zeros (JT 164 `CLR.B`) |
+| 0x2318 | 128 | the automap’s seen bitmap, 32 × 32 bits (see **The automap**); zero in `dpin` 128, cleared by JT 164 and JT 169 |
 | **total** | **9112** | `$2398` |
 
 t0 / t1 field meanings beyond the columns above are still thin.
@@ -2055,6 +2068,8 @@ branches also swap which depth is used first and flip `$18` (24) /
 | `+$0C` (12) | −614 floor |
 | `+$10` (16) | +409 ceiling |
 | `+$14` (20) | shade divisor (see Distance shading) |
+| `+$16` (22) | IR goggles on (JT 134, from player `+$132`): the dither seed is not reset per span |
+| `+$17` (23) | Low Resolution: the 2 × 2 drawers (JT 74 → JT 134) |
 | `+$1A` (26) | `trunc(5W/8)` |
 | `+$1C` (28) | `trunc(5H/6)` |
 | `+$1E` (30) | `trunc(512 * atan_term / 2pi + 1)` |
@@ -2062,6 +2077,8 @@ branches also swap which depth is used first and flip `$18` (24) /
 | `+$22` (34) | H/2 |
 | `+$24` (36) | `+$1C * +$0C` |
 | `+$28` (40) | `+$1C * +$10` |
+| `+$2C` (44) | the view triangle’s reach, `round(light × 1024 / cos(atan 0.8))` |
+| `+$30` (48) | side-plane slope, `1024 × +$1A / +$20` (1280) |
 | `+$34` (52) | `+$14 * $400` (1024) |
 | `+$40` (64) | eye XY |
 | `+$48` (72) | facing |
@@ -2233,6 +2250,9 @@ Filled by @4332 with a divide by 15 and a window origin:
 | `-$17CA` (6090) | 4 | `$100` (256) table via @4544 | |
 | `-$17CE` (6094) | 5 | `$100` (256) table via @4544 | |
 
+@4332 divides by `N − 1` with no guard for a one-colour run (@4544
+has one). No level’s load set has such a run, so it never fires.
+
 Windows are 15 entries, not 16, and origins 0 / 16 / 31 are not
 contiguous: index 15 (`$0F`) is deliberately skipped because it is
 the reserved black slot. The fifth `$1000` (4096) allocation is
@@ -2276,14 +2296,22 @@ field. The 216 files are about 50 distinct tables.
 13 resources have no table and never did: 187 to 191 and 195 to
 202. None appear in any level’s load set.
 
-OPEN: `plant_clut` not advancing its index is the original’s
-rule, so the original probably loses that chrome run too, for
-art drawn through the world palette. A dialog composites
-through the resource’s own colour table and does not. That
-predicts the resource 128 object on Ground Floor renders with
-black where the examine dialog shows blue. The port now draws
-both from the resource’s own table, which may make it more
-correct than the original.
+**What the original does with that chrome run (from the code).** The
+palette build remaps every cached shape (CODE 5 @3196 → @3586)
+**before** it plants the clut (@3206 / @3214), and builds the shade
+table after (@3448). So the colours collected at 106–120, resource
+128’s fifteen-step chrome run on Ground Floor, keep those indices.
+Once the plant lands they show the level’s fade colours: on Ground
+Floor the greys 30 down to 2, nearly black. In a dialog the same
+entries hold `clut` 128, the matching blue ramp (JT 187), so the
+chrome shows blue there. The lookup (@2916) never misses in this
+order; its no-match result would be the count − 1. The port draws
+both from the resource’s own table, so it shows the chrome blue in
+the world too.
+
+`tools/export_256_indices.py`’s per-level diagnostic remapped
+against the already-planted list with `clut` 129 for every level. It
+now remaps first and plants the level’s clut, as the game does.
 
 ### Door geometry
 
@@ -2371,6 +2399,27 @@ Each long is four dithered pixels choosing `lo = $6A+d6` vs
 is **never emitted**. Phase 0 (outer edge) is `$6A`/`$6B`; phase
 239 (band edge) is `$78`/`$0F`. The ramp is linear in **row →
 phase**, then quantized to 15 index pairs — not linear in RGB.
+
+#### The planted fade colours
+
+Which `clut` fills indices 106–120 depends on the level. After a level
+loads, CODE 4 @1526 looks the level up in a table (CODE 4 @6294) and
+passes the entry to JT 188 (A5 `-$17A6`). The palette build then loads
+`clut` 129 + that entry (CODE 5 @4986):
+
+| levels | clut | tint | brightest → darkest |
+|---|---|---|---|
+| 0–5 | 129 | grey | (30, 30, 30) → (2, 2, 2) |
+| 6 | 130 | red | (60, 30, 30) → (4, 2, 2) |
+| 7–9 | 131 | blue | (30, 30, 60) → (2, 2, 4) |
+| 10–12 | 133 | yellow | (60, 60, 30) → (4, 4, 2) |
+| 13 | 132 | cyan | (30, 60, 60) → (2, 4, 4) |
+| 14–15 | 134 | green | (30, 60, 30) → (2, 4, 2) |
+| 16–23 | 130 | red | (60, 30, 30) → (4, 2, 2) |
+| 24 | 135 | red | (60, 30, 30) → (4, 2, 2) |
+
+130 and 135 hold the same colours. The backdrop ramp above draws with
+these entries, so its colour changes with the level.
 
 Ground Floor global palette **after** the clut 129 plant at index
 106 (`$6A`). 15 planted greys, then leftover unique `$79`:
@@ -2729,13 +2778,16 @@ shade fraction.
 
 A5 `-$17A0` (6048) is the scene-wide seed. DATAINIT word = 1.
 Wall span drawer @5708 copies it into ctx `+$14` (`-$24(a6)` at
-@5892), then writes the advanced value back (@6382). **Not** reset
-per span or per column: free-running across the scene, so the
-pattern depends on draw order.
+@5892), then writes the advanced value back (@6382).
 
-@11586 `move.w #$1, -$17a0(a5)` runs in @11164 when
-`view+$16` (22) is 0. Meaning of `view+$16` is NOT FOUND. JT 150
-is a separate LFSR at `-$1A98` (6808), same tap, not used here.
+**Reset per span, except with the IR goggles.** JT 197’s draw loop
+sets the seed back to 1 before each span (@11586 `move.w #$1,
+-$17a0(a5)`) whenever `view+$16` (22) is 0. JT 134 copies player
+`+$132` (Infra-Red Goggles on) into `view+$16` (CODE 3 @14974). So
+normally every wall and sprite starts its dither from 1 and looks the
+same every frame. With the goggles on, the seed carries on from span
+to span and frame to frame, and the dither shimmers. JT 150 is a
+separate LFSR at `-$1A98` (6808), same tap, not used here.
 
 ---
 
@@ -3050,8 +3102,16 @@ flag, a fire-rate cheat as well as a move-speed one. See
 **Correction:** 24 is **not** the walk step. 24 is run-backward and
 run-strafe.
 
-Turn keys change facing by `±2` or `±4` per VBL out of 512, or set a
-continuous-turn latch of `±8` on `device+$1C` (28).
+Turn keys change facing by `±2` (walking) or `±4` (running) per VBL
+out of 512. Two modifiers change what they do (CODE 1 @1070–@1606):
+
+- **Shift (8): glance.** The turn keys move the glance offset
+  `device+$1C` (28) by 8 per VBL, up to `±128` (90°). With no turn key
+  it swings back by 8 per VBL. JT 5 adds it to the facing the view is
+  drawn with; the player’s own facing does not change.
+- **Command (64): strafe.** The turn keys step sideways instead, at
+  facing `∓128` and speed 12 (24 running). Keys 512 and 1024 strafe
+  without the modifier.
 
 **Keys.** The table’s DATAINIT form is `(Mac key code, action bit)`.
 @1618 reads entry `+0` as a byte index into the `_GetKeys` map and
@@ -3065,8 +3125,10 @@ continuous-turn latch of `±8` on `device+$1C` (28).
 | 4 (turn right) | Right arrow, keypad 6, ' |
 | 128 (fire) | Space, Return, keypad Enter |
 | 256 (crystal) | Tab, keypad * |
-| 512 / 1024 | keypad 7, Z, [ / keypad 9, X, ] (a left/right pair; handler not traced here) |
-| 64 / 8 | Command / Shift |
+| 512 (strafe left) | keypad 7, Z, [ |
+| 1024 (strafe right) | keypad 9, X, ] |
+| 64 (strafe modifier) | Command |
+| 8 (glance modifier) | Shift |
 
 **Mouse steering (CODE 1 @1618).** In Mouse movement mode
 (Preferences → Movement; JT 11 copies preference `+$46` to the VBL
@@ -3093,6 +3155,19 @@ heap-filled by JT 147. Facing 0 walks east (+X); see Saved Games.
 
 Player is a **point** against geometry. There is no collision radius
 against walls or against the door leaf.
+
+**Blocked cells (CODE 7 @11560).** Each step is first tested against
+the cell it lands in. The cell blocks when JT 161 says so (a closed
+door, or a pillar, nibble 7), or when an active Sentinel stands on it
+(a trigger cell with `type_addl` `$88`–`$8B`). Bumping a Sentinel
+hits it with class `$40` and no damage (@3768), which only shows its
+shield panel. A blocked step keeps the player in the old cell: on
+each blocked axis the coordinate is set to that cell’s edge (cell
+offset 0 moving west or north, `$3FF` moving east or south), and the
+other axis keeps its movement, so the player slides along. A diagonal
+step tries the cell at (old x, new y) first. If it is open, only x is
+stopped. If not, y is stopped, and x as well when (new x, old y) is
+blocked too. Then the void-face clamps below apply (@11914).
 
 Keep-out from nibble-0 (void) faces only: the player is clamped to
 cell-relative `$199` (409) or `$266` (614) (CODE 7 @12090 / @12102 /
@@ -3232,8 +3307,8 @@ hardcode the reachable path, not allocate them as mutable globals.
 
 | A5 | size | DATAINIT | Writers | Reachable path | Port |
 |---|---|---|---|---|---|
-| `-$1BCA` (7114) | byte | 1 | none | Branches are **LIVE**: creature proximity revert @3242, VBL path CODE 1 @940, JT 164 path CODE 4 @4348, JT 242 draw wake CODE 7 @190 | Hardcode 1; **implement** those branches |
-| `-$1BCC` (7116) | byte | 0 | none | Its branch (`view+$14` (20) = 5 from this flag) is **UNREACHABLE** | Hardcode 0; do not implement that branch. `view+$14` is 7 / 5 / 3 from JT 239 only |
+| `-$1BCA` (7114) | byte | 1 | none | Branches are **LIVE**: creature proximity revert @3242, JT 164 path CODE 4 @4348, JT 242 draw wake CODE 7 @190 | Hardcode 1; **implement** those branches |
+| `-$1BCC` (7116) | byte | 0 | none | Its branches are **UNREACHABLE**: `view+$14` (20) = 5, and CODE 1 @940, which would keep the VBL running after a failed integrity check (itself bypassed) | Hardcode 0; do not implement that branch. `view+$14` is 7 / 5 / 3 from JT 239 only |
 | `-$17F6` (6134) | 16 words | the @4742 dither pattern (see Floors and ceilings) | none (one read: `lea.l -$17f6(a5)` @4750) | Always the DATAINIT table | Hardcode the 16 words; do not generate them |
 
 `-$17A0` (6048) is DATAINIT 1 but **has** writers (@6382, @11586).
@@ -3423,6 +3498,8 @@ loop chance 7, run length 2..4, callbacks @4956 (set cell) and @4900
    when the cell itself is void, and returns the first of 11
    `(mask, value)` pairs at A5 `-$1832` with `mask & bits == value`
    (11 if none), plus 12 for a void cell. Pass 2 is not modelled.
+   JT 164’s one call (@3996) passes 1, so the wall pass’s other
+   branch (a table at A5 `-$19CA` and @5904) never runs.
 4. **Clear the world block.** No creatures, objects or items survive:
    t0 count 0, t1 count 0, 500 object links `$FFFE`, 40 t2 slots
    free, the 128-byte tail zeroed. Anything dropped in the Labyrinth
@@ -3699,11 +3776,12 @@ The same message covers both incompatibility and over-fill.
 JT 217 sums w3 / 28 and descends on JT 207, **not** JT 208 — so
 collapsed contents still weigh. Format STR# 2016, `%3.2f kg`.
 
-**Anomaly.** Item id 9 (named Red Velvet Bag in STR# 2000[9])
-has catalog w3 = 2. JT 217 skips that w3 and does not descend,
-so it and its contents weigh nothing. The weightlessness is the
-walk, not a zero in the data. Why the walk skips id 9 is
-unexplained.
+**The Red Velvet Bag (id 9) is a bag of holding.** Catalog w3 is 2,
+but the weight walk’s callback (CODE 6 @5634) tests for id 9 and
+skips it and everything inside, so the bag and its contents weigh
+nothing. Its capacity (w6) is 12,000 against the Canvas Bag’s 400.
+One is placed in the game, on level 16 at (11, 11), holding a Clear
+Blue Potion.
 
 ### Tree mutation
 
@@ -3758,6 +3836,11 @@ object is freed (JT 158) and later t1 entries shift down (JT 335).
 only, once per item id (a bit per id at player `+$16A` (362),
 @8284–@8324). Dropping never removes points; the contents of a
 taken container score none.
+
+**Points raise max health.** When an item scores, @8364 adds the
+points, plays sound 10510, and calls @8580: max HP (`+$62`) becomes
+`60 + 20 × ⌊points / 4⌋` if that is higher. It never goes down. On the
+Player window that is 6.0 plus 2.0 for every 4 points.
 
 **Search (JT 232, CODE 6 @7766 → JT 89, CODE 2 @11928).** @13560
 lists every t1 item on the cell, with **no** flags test. None: STR#
@@ -3948,6 +4031,13 @@ Rank is `+$66` (102) `+ 6 *` (STR# 2006 index). Base is a hard
 switch on weapon id then magazine id — **not** the catalog and
 **not** a table field. The knife returns flat 20 before the
 formula, leaving early.
+
+**Crystals are the exception (CODE 7 @17466).** They roll: damage is
+`base + random % range`, rolled for each creature hit, from a table
+of 6 × 16-byte records at A5 `-$870` (`+0` id, `+6` base, `+8`
+range, `+$A` full charge). JT 258 (@17820) gives a new crystal its
+full charge as word 2. Both find the record by id with no fallback;
+a missing id would read on into the weapon table at `-$810`.
 
 **Rank and range trade off in the same term:** damage falls 20%
 of base per cell, and each rank buys back one cell. Every
@@ -4475,9 +4565,12 @@ level name from STR# 2018; inventory / messages STR#
 `+$04`, default STR# 2012[3] `Untitled Game`. STR# 2012[2] is
 `Pathways Into Darkness`.
 
-**Anomaly.** WDEF 128 exists, 2102 bytes, and is apparently
-**unused** — every `_NewCWindow` site passes procID 0, 1 or 8,
-never `16 * 128`. Preserve it.
+**WDEF 128** (2102 bytes) is the game’s own movable dialog frame for
+System 6. The windows use procID 0, 1 or 8, but the Saved Games
+dialog (JT 139, `_NewCDialog`) passes `$805` (WDEF 128, variant 5)
+and switches to the built-in movable modal (procID 5) only when
+`SysEnvirons` reports System 7 or later. System 6 had no movable
+modal frame of its own.
 
 ### Player window — field to source
 
@@ -4501,7 +4594,11 @@ hour is `d7+1` (0 if `d7==23`), so `+$06=0` reads `Sunday, 0613
 **Keys (CODE 3 @2190).** Up and down arrows move the selection; with
 Command, up closes the selected container and down opens it. Return,
 Enter or Space uses the selected item (JT 214), then clears the
-selection. Esc, `` ` `` and `~` call @12398 with −1 (not read here).
+selection. Esc, `` ` `` and `~` call JT 127 (CODE 3 @12398) with −1:
+the Inventory comes to the front if the View is frontmost, otherwise
+the View does. JT 127 is also the Windows menu (1–4 select View,
+Inventory, Messages, Player). The Player and Messages windows handle
+those three keys the same way.
 Other keys go to @18612.
 
 Its own window, no DITL, not a List Manager LDEF. 20 rows
@@ -4528,6 +4625,10 @@ labels; MENU 131 items 5/6 → JT 101 / JT 99.
 Buttons are laid out from the **right** edge, so they read in
 the reverse of their string-list order: STR# 2011 is
 `EXAMINE`, `DROP` and shows as `DROP EXAMINE`.
+
+The Inventory and Player windows resize and zoom only in height, at a
+fixed width of 238; the Messages window may be 250 to 400 wide
+(CODE 3 @1792, @6928, @10148).
 
 ### Messages window
 
@@ -4616,6 +4717,17 @@ field of view is 77.3° × 61.9° at every size and shape. A window that
 is not 4:3 (only possible through the zoom box) shows a stretched
 picture.
 
+**Screen depth (JT 129, CODE 3 @12530).** The game compares the
+screen’s colour table with its offscreen one. A new seed at the same
+depth just rebuilds the offscreen (JT 136). A change of depth clears
+A5 `-$15A0`; while it is clear (JT 115) the main loop skips the game,
+and clicks and menu picks only show STR# 128[5] (256 colours or
+greys) through JT 128, which does not quit.
+
+**Leaving the View window (CODE 3 @16846)** pauses the game (JT 2),
+stops all sound (JT 94) and shows the arrow cursor. The game runs only
+while the View is the active window and the depth is right.
+
 ### Starting a game
 
 At launch JT 72 runs, in this order:
@@ -4623,7 +4735,8 @@ At launch JT 72 runs, in this order:
 1. Startup (@2174), including JT 114’s view limit.
 2. The Saved Games screen (JT 139), which stays open as a modeless
    dialog (A5 `-$158A`).
-3. Copy protection (CODE 2 @4150); failing it quits.
+3. Copy protection (CODE 2 @4150), patched out in this copy (see
+   **Copy protection**).
 4. Mouse steering setup if Movement is Mouse.
 5. The main loop. The first-run welcome (ALRT 2002) and the
    background warning (ALRT 130) come from inside it.
@@ -4666,7 +4779,7 @@ alert through JT 289. The Saved Games screen builds its own (JT 139,
 | DLOG 2004 | JT 87 | statistics, below |
 | DLOG 2005 | JT 88 | Check Map |
 | DLOG 2006 | JT 86, from JT 99 | Examine |
-| DLOG 2007 | CODE 2 @4150, at startup | copy protection, below |
+| DLOG 2007 | CODE 2 @4150, at startup (unreachable in this copy) | copy protection, below |
 | DLOG 2008 | JT 139 | Saved Games: Begin, New Game, Delete Game; at startup, from the menu, after death and after the ending |
 | DLOG 2010 | JT 141 | Save, below |
 | DLOG 2009, 5000 | none found | name / sex / handedness, and “Test Script #”: leftovers |
@@ -4728,8 +4841,16 @@ Three Channel and Stereo are disabled when the machine lacks them
 (@18718). Turning Stereo on shows STR# 1002[4]; turning Background
 Warnings off shows STR# 1002[5]. The record also holds the copy
 protection’s last-pass time (`+$3C`), a counter at `+$40` (3 at
-first, one less per pass, never acted on) and a disk or machine id
-(`+$4A`). Defaults are written by CODE 2 @3444.
+first, one less per pass; the patched-out test stops asking at 0)
+and a disk or machine id (`+$4A`). Defaults are written by CODE 2 @3444.
+
+The rest of the record: `+0` is `$FFFE`; `+2` is a checksum, the byte
+sum of `+4`…`+$51` (@6062), checked at startup (@5996) and rewritten
+before each save (@6034). A wrong sum resets the preferences (see
+**Copy protection**). `+4`…`+$23` hold the four window rectangles
+relative to the screen, View, Inventory, Player and Messages; JT 118
+saves them after every move or resize, and JT 116 reopens the windows
+there. `+$24`…`+$3B` are three more rectangles, always zero.
 
 #### Saving
 
@@ -4744,10 +4865,27 @@ characters.
 
 #### Copy protection (CODE 2 @4150)
 
-At startup JT 72 calls it, and quits (`_ExitToShell`) if it fails.
-It is skipped when it last passed less than 12 hours ago
-(`GetDateTime` against preference `+$3C`, or the clock was set
-back). Otherwise:
+**Patched out in this copy.** JT 72 calls it at startup, but the
+branch that decides whether to ask (CODE 2 @4292) is a `bra.w`
+(`60 00`) that always jumps to the end (@4646). The question is never
+asked. The game’s own checksum for CODE 2 (`scri` 156, see
+**Integrity check**) is `$3FC9`, and the segment sums to `$38C9`. The
+`$0700` difference is exactly a `beq.w` (`67 00`) turned into
+`bra.w`, so the shipped code almost certainly read `beq.w`.
+
+Two steps before that branch still run. @5996 checks the
+preferences record’s checksum (the byte sum of `+4`…`+$51`, kept at
+`+2`) and, if it is wrong, inverts the id byte at `+$4A`. Then, if the 8-byte disk or
+machine id (@20758) does not match `+$4A` (@20904), the preferences
+are reset to defaults (@3444), which stores the new id. So editing
+the preferences file, or moving the game to another disk or machine,
+resets the preferences.
+
+With `beq.w` restored, it asks only when more than 12 hours (43,200 s,
+`GetDateTime` against preference `+$3C`) have passed or the clock was
+set back, **and** the counter at `+$40` is not 0. The counter starts
+at 3 and drops by one per pass, so a copy is asked at most three
+times. Then:
 
 1. A random `r % 38` gives page `r / 2 + 1` (1–19) and side STR#
    2014[1 or 2] (“right” / “left”).
@@ -4755,7 +4893,26 @@ back). Otherwise:
    order, picked from images in collection 61. Four clicks enable
    OK, and Delete takes one back.
 3. You get three tries, with STR# 2014[0] “That is incorrect, try
-   again.” between them. A pass stores the time.
+   again.” between them. A pass stores the time; failing quits
+   (`_ExitToShell`).
+
+#### Integrity check
+
+A second check sums CODE 2 in the background, also bypassed in this
+copy. JT 11 (CODE 1 @474) stores CODE 2’s handle, its length in words
+and `scri` 156 in the VBL record (A5 `-$1B9C` `+$24`, `+$3E`, `+$28`).
+Each VBL tick adds one more word into a running record at `+$2C`
+(@5866 / @5918). Once every word is counted, @930 compares the record
+with `scri` 156 (@6000: mode 0 at `+4` compares the word sums at `+6`).
+On a mismatch the VBL does not re-arm itself unless A5 `-$1BCC` is
+set (@940), and since the VBL runs the keys and movement, the game
+would stop responding. That flag is DATAINIT 0 with no writer.
+
+In this copy CODE 1 @918 is a `bra.b` straight to the re-arm (@946),
+so the compare never runs and the copy-protection patch goes
+unnoticed. `scri` 156 is 14 bytes: mode 0 at `+4`, sum `$3FC9` at
+`+6`. `scri` 157 has the same shape with sum `$09C3`; it matches no
+segment of this build, and nothing loads it.
 
 #### Typed codes
 
@@ -4783,6 +4940,196 @@ File Open and Save As reach `_HiliteMenu` only, on the @1804
 table.
 
 ---
+
+## Helper index
+
+The small functions the sections above use without describing them:
+accessors, callbacks, list and file helpers, and the C runtime in
+CODE 1. All were read from the disassembly. Names match
+`formats/symbols.tsv`; offsets are decimal.
+
+### CODE 1 helpers
+
+The VBL’s accessors and checksum helpers, the Think C runtime and the File Manager glue.
+
+| Where | JT | Name | What it does |
+|---|---|---|---|
+| CODE 1 @286 | 4 | `get_player_xy` | Copies player X/Y (two longs at VBL device +$14/+$18) into the caller’s 8-byte buffer. |
+| CODE 1 @310 | 5 | `get_view_heading` | Returns view heading = wrap\_angle\_512(device facing +$1E + glance offset +$1C), 0…511. |
+| CODE 1 @342 | 6 | `set_player_xy` | Copies an 8-byte X/Y from the caller’s buffer into VBL device +$14/+$18. |
+| CODE 1 @366 | 7 | `set_facing` | Sets device facing +$1E to the argument word and clears the glance offset +$1C. |
+| CODE 1 @4260 | 20 | `skip_c_strings` | Returns the pointer just past n NUL-terminated strings (n = low word of arg 2). |
+| CODE 1 @5866 |  | `checksum_update` | Checksum context update: if kind word ctx+4 is 0, sums the buffer (@5918); kinds 1, 2 and others do nothing. |
+| CODE 1 @5918 |  | `checksum_add_words` | Adds len/2 big-endian words from buf into ctx word +6 (an odd trailing byte is dropped). |
+| CODE 1 @6000 |  | `checksum_equal` | For a kind-0 context returns 1 if ctx+6 equals ref+6, else 0; other kinds return 0 or leftover d0. |
+| CODE 1 @7488 | 27 | `atexit` | Think C atexit: puts fn in the first free slot of 32 at (\*A5 -$3EE)+$10…+$8C; returns 0, or 1 if full. |
+| CODE 1 @7570 | 28 | `exit` | Think C exit: masks status to 24 bits and calls \_RTExit (@7602). |
+| CODE 1 @7602 |  | `rt_exit` | Think C \_RTExit: calls exit procs last-first, stores status if A5 -$3E0 set, then table exit proc or longjmp. |
+| CODE 1 @7708 | 29 | `lmul` | 32x32 multiply runtime, d0 = d0 \* d1 (low 32 bits) from three mulu.w partial products. |
+| CODE 1 @7746 | 30 | `ldiv_signed` | Signed 32-bit divide runtime, d0 = d0 / d1. |
+| CODE 1 @7782 | 31 | `ldiv_unsigned` | Unsigned 32-bit divide runtime, d0 = d0 / d1. |
+| CODE 1 @7818 | 32 | `lmod_signed` | Signed 32-bit remainder runtime, d0 = d0 % d1 (takes the dividend’s sign). |
+| CODE 1 @7898 | 33 | `lmod_unsigned` | Unsigned 32-bit remainder runtime, d0 = d0 % d1. |
+| CODE 1 @8010 |  | `setjmp` | Think C setjmp: saves d2-d7, return address, a2-a4, a6-a7 into the jmp\_buf and returns 0. |
+| CODE 1 @8022 |  | `longjmp` | Think C longjmp: restores the jmp\_buf registers and returns val (0 becomes 1) at the setjmp site. |
+| CODE 1 @8040 | 34 | `sig_dfl` | Think C default signal action: exits via \_RTExit with status (lowest set bit index + 1) << 24. |
+| CODE 1 @8416 | 46 | `fsread` | FSRead(refNum, &count, buffer) glue: PBRead at fsAtMark, \*count = ioActCount, returns OSErr. |
+| CODE 1 @8420 | 47 | `fswrite` | FSWrite(refNum, &count, buffer) glue, same body as JT 46 but PBWrite. |
+| CODE 1 @9062 | 61 | `hgetvol` | HGetVol(volName, &vRefNum, &dirID) Pascal glue around PBHGetVol. |
+| CODE 1 @9134 | 62 | `hopen` | HOpen(vRefNum, dirID, name, permission, &refNum) Pascal glue around PBHOpen. |
+| CODE 1 @9224 | 63 | `hcreate` | HCreate(vRefNum, dirID, name, creator, type): PBHCreate, then PBHGetFInfo/PBHSetFInfo for type and creator. |
+| CODE 1 @9358 | 64 | `hdelete` | HDelete(vRefNum, dirID, name) Pascal glue around PBHDelete. |
+| CODE 1 @10362 | 69 | `ctopstr_pascal` | Think C CtoPstr (pascal): C string to Pascal string in place, length capped at 255; returns the pointer. |
+| CODE 1 @10416 |  | `ptocstr_pascal` | Think C PtoCstr (pascal): Pascal string to C string in place; returns the pointer. |
+| CODE 1 @10480 | 71 | `c2pstr` | C-convention c2pstr: C string to Pascal string in place (at most 255 chars); returns the pointer. |
+
+### CODE 2 helpers
+
+The preferences record, the Saved Games file and the Maps file.
+
+| Where | JT | Name | What it does |
+|---|---|---|---|
+| CODE 2 @4134 |  | `prefs_window_rects` | Returns a pointer to the window-rectangle block inside the preferences record (prefs + 4). |
+| CODE 2 @5996 |  | `verify_prefs_checksum` | Recomputes the preferences checksum; if it differs from the word at prefs +2, inverts the id byte at prefs +$4A. |
+| CODE 2 @6034 |  | `store_prefs_checksum` | Stores the preferences checksum (@6062) into prefs +2. |
+| CODE 2 @6062 |  | `prefs_checksum` | Returns the 16-bit sum of the 78 bytes at prefs +4…+$51 (window rects, pass time, counter, options, id). |
+| CODE 2 @9214 |  | `close_data_files` | Exit handler: closes the Maps file (-$1AD6) and the Saved Games file (-$1AD4) if their refnums are not -1. |
+| CODE 2 @9968 |  | `read_level_record` | Reads level N’s $41C2-byte record from Maps into the level buffer; fatal STR# 128[10] (Maps corrupted) on error. |
+| CODE 2 @10300 |  | `player_record_offset` | Returns the Saved Games file offset of slot k’s player record: k \* $B3C + $6F4. |
+| CODE 2 @10328 |  | `world_block_offset` | Returns the Saved Games file offset of world block i: i \* $2398 + $774C. |
+| CODE 2 @10492 |  | `repair_saved_games` | Counts world blocks in the file; empties any slot 0-7 whose table points past the end, then STR# 128[15] and rewrites the header. |
+| CODE 2 @10670 |  | `find_free_world_block` | Returns the lowest world-block index >= 25 not used by any named slot’s level table or by rows 8 and 9. |
+| CODE 2 @10790 |  | `file_error_string_index` | Maps a File Manager OSErr to an STR# 128 index: locked or write-protected → 9, disk or directory full → 7, other → 6. |
+| CODE 2 @17890 |  | `corpse_shape_at_player` | Returns the descriptor of the first object on the player’s cell whose sprite slot is 28, 32, 33 or 37, else $C000. |
+| CODE 2 @20904 |  | `ids_equal_8` | Returns 1 if the two 8-byte blocks at arg1 and arg2 are identical, else 0. |
+
+### CODE 3 helpers
+
+Window handlers, list scrolling and the screen-depth checks.
+
+| Where | JT | Name | What it does |
+|---|---|---|---|
+| CODE 3 @1736 |  | `inventory_update` | Inventory window update: redraws the weight line, then the panel (separator lines, buttons, controls, rows). |
+| CODE 3 @1760 |  | `inventory_zoom` | Inventory zoom-box handler: zooms the window to a standard width of 238. |
+| CODE 3 @1792 |  | `inventory_grow` | Inventory grow-box handler: height only, width min = max = 238. |
+| CODE 3 @1820 |  | `inventory_activate` | Inventory activate/deactivate: shows or hides its scroll bar and redraws the grow icon. |
+| CODE 3 @2604 |  | `inventory_use_row` | Uses the item on inventory row r (JT 214): -19 redraws the row, -20 deselects and removes it, other codes go to ALRT 2000. |
+| CODE 3 @3082 | 100 | `inventory_rows_inserted` | N rows added at row r: selection +1 if r <= selection, or total-weight line redrawn if none; list opens n rows. |
+| CODE 3 @3286 | 103 | `inventory_row_removed` | Row r removed: deselects if it was selected, shifts a lower selection up one, closes the row, refreshes weight. |
+| CODE 3 @6232 |  | `contrast_text_color` | Picks text colour for a background RGB: white (-$65C) if (R+G+B)/3 < $4000, else black (-$656). |
+| CODE 3 @6802 |  | `player_activate` | Player window activate/deactivate: shows or hides its scroll bar. |
+| CODE 3 @6830 |  | `player_click` | Player window content click: tracks its scroll bar through find\_control; the result is ignored. |
+| CODE 3 @6858 |  | `player_key` | Player window keys: Esc, ` or ~ call JT 127(-1) (View / Inventory toggle); other keys go to list scrolling @18612. |
+| CODE 3 @6928 |  | `player_grow` | Player grow-box handler: height only, width min = max = 238. |
+| CODE 3 @6956 |  | `player_zoom` | Player zoom-box handler: zooms to a standard width of 238. |
+| CODE 3 @9560 |  | `count_ranked_proficiencies` | Stores in \*out how many of the 7 weapon-proficiency records (player +$66, stride 6) have a nonzero rank. |
+| CODE 3 @10026 |  | `messages_update` | Messages window update: redraws the clock (JT 113), then the panel (separator lines, buttons, controls, rows). |
+| CODE 3 @10050 |  | `messages_activate` | Messages window activate/deactivate: shows or hides its scroll bar. |
+| CODE 3 @10078 |  | `messages_key` | Messages window keys: Esc, ` or ~ call JT 127(-1) (View / Inventory toggle); other keys go to list scrolling @18612. |
+| CODE 3 @10148 |  | `messages_grow` | Messages grow-box handler: width limited to 250…400, height limits from the list. |
+| CODE 3 @11138 | 115 | `screen_depth_wrong` | True while A5 -$15A0 is clear, i.e. the screen’s pixel type or size no longer matches the offscreen GWorld. |
+| CODE 3 @11310 | 117 | `close_game_windows` | Closes the View, Inventory, Messages and Player windows. |
+| CODE 3 @11334 | 118 | `save_window_rects` | Stores each window’s screen-relative rect into a block: view +0, inventory +8, player +$10, messages +$18. |
+| CODE 3 @12502 | 128 | `warn_256_colors` | Non-fatal alert with STR# 128[5] (only works in 256 colors or grays, reset your monitor). |
+| CODE 3 @12530 | 129 | `check_screen_depth` | Compares screen and offscreen colour tables; seed changed at same depth → JT 136 resync; depth changed → -$15A0 = 0. |
+| CODE 3 @15406 | 136 | `rebuild_offscreen` | If the view window exists, UpdateGWorld the offscreen (-$159E) to the view’s global rect, reset cursor, redraw view. |
+| CODE 3 @16776 |  | `view_click` | View window content-click handler; does nothing. |
+| CODE 3 @16846 |  | `view_activate` | View activate: game runs (JT 2) only if active and depth OK; on deactivate arrow cursor, all sound stopped, frame redrawn. |
+| CODE 3 @18972 |  | `scroll_row_into_view` | Scrolls a panel list so row r is fully visible, with a 2-pixel margin. |
+| CODE 3 @19822 |  | `scroll_list_lines` | Scrolls a panel’s list area up by n rows of 13 pixels and redraws the exposed rows. |
+| CODE 3 @23232 |  | `save_dialog_filter` | ModalDialog filter for Save (DLOG 2010): name-field clicks and keys it handles return item 13; the rest go to JT 286. |
+
+### CODE 4 helpers
+
+Level shapes, the object chains and the Labyrinth’s helpers.
+
+| Where | JT | Name | What it does |
+|---|---|---|---|
+| CODE 4 @1510 | 153 | `release_level_shapes` | Marks every .256 cache slot the current level uses (textures, monsters, readied weapon) as releasable (JT 181) before a level change. |
+| CODE 4 @1526 | 154 | `load_level_shapes` | After a level load: sets the level clut (@6294 → JT 188), marks the level’s shapes and slot 0 needed (JT 180), then JT 184 loads/frees. |
+| CODE 4 @1740 |  | `cell_is_void` | Labyrinth wall-pass callback: true if the cell’s sector type nibble is 0 (void). |
+| CODE 4 @3088 | 156 | `rebuild_object_chains` | Sets all 1024 sector object-chain heads to $FFFF, then links every live object (+$E != $FFFE) into the chain of the cell it is in. |
+| CODE 4 @4956 |  | `labyrinth_set_cell` | Labyrinth set-cell callback: type nibble 0 (void) if the flag is true, else 1 (floor); keeps the high nibble; object chain = $FFFF. |
+| CODE 4 @5026 |  | `labyrinth_wall_word` | Wall-word callback: (tag & 7) << 13 \| $100 (selector 2 = .256 194) \| (random & 1), so tile 0 or 1. |
+| CODE 4 @5092 |  | `place_object_in_cell` | Inserts an object (shape word, flags 7) in a cell: at the centre if the flag is set, else at random 256…767 in x and y; returns index. |
+| CODE 4 @5904 |  | `merge_short_wall_word` | Writes a wall word retagged to a new tag into a slot; tags 2+3 or any 4 (short both) write the given ’both’ word; old tag 1 always retagged. |
+| CODE 4 @6094 |  | `for_each_level_shape` | Calls a callback on each .256 word the level needs: texture\_list (8), monster types’ shapes (JT 240), the readied weapon’s hands (JT 255). |
+| CODE 4 @6294 |  | `level_clut_index` | Level (player +$54) → clut offset for the planted fade colours: L0-5 0, L6 1, L7-9 2, L10-12 4, L13 3, L14-15 5, L16-23 1, L24 6. |
+| CODE 4 @6590 | 172 | `set_point` | Writes (x, y) into a cell point and returns its address. |
+| CODE 4 @6706 |  | `set_area` | Writes four words (x0, y0, x1, y1) into an area rect and returns its address. |
+| CODE 4 @7204 |  | `classify_void_pattern` | Labyrinth pass 2: 8-neighbour void mask (inverted if the cell is void) → first of 11 (mask, value) pairs at A5 -$1832; +12 if void. |
+| CODE 4 @7854 |  | `labyrinth_fill` | Sets every cell of the parameter block’s area to void through its set-cell callback (+$14) with flag 1. |
+| CODE 4 @7930 |  | `labyrinth_push` | Pushes a direction byte on the carve stack (A5 -$181A, depth -$1816); no overflow check. |
+| CODE 4 @7956 |  | `labyrinth_pop` | Pops a direction from the carve stack; -1 when empty. |
+| CODE 4 @7990 |  | `labyrinth_rng` | Carver LFSR at A5 -$181C: shift right, XOR $B400 if bit 0 was set; returns state & $7FFF. |
+
+### CODE 5 helpers
+
+The shape cache, the palette build and the wall drawer’s inner steps.
+
+| Where | JT | Name | What it does |
+|---|---|---|---|
+| CODE 5 @794 | 180 | `mark_shape_needed` | Cache slot word & $FFF gets flags \|= 1 (keep/load) and variation (word >> 12) & $F at +6. |
+| CODE 5 @850 | 181 | `mark_shape_releasable` | Cache slot word & $FFF gets flags \|= 2, so JT 184 frees it unless JT 180 also marks it. |
+| CODE 5 @2730 | 188 | `set_level_clut` | Stores the clut offset at A5 -$17A6; the palette build loads clut 129 + n for the 15 fade colours planted at 106. |
+| CODE 5 @2812 | 191 | `shape_pixel_base` | Pointer to a cached .256’s s3 pixel data, \*handle + header v3 (+$A). |
+| CODE 5 @2862 |  | `rgb_breaks_run` | Run test: true if the candidate RGB exceeds the previous one on any channel (unsigned), ending a darkening run. |
+| CODE 5 @2916 |  | `find_rgb_index` | Index of the first 6-byte RGB record equal to the given RGB; no match falls off returning count-1 (loop residue). |
+| CODE 5 @3586 |  | `remap_all_cached_shapes` | Remaps every loaded .256 cache slot’s colours into the collected RGB table (@3670) using the slot’s variation and flag 0. |
+| CODE 5 @4332 |  | `fill_shade_bank` | 16x256 bank: run position j → origin+W-1-p, darkened by p\*band/15 (p = (N-1-j)(W-1)/(N-1)); band 15 = $0F. |
+| CODE 5 @4544 |  | `fill_window_remap` | 256-byte remap: run position j → origin + (W-1)\*j/(N-1); one-colour runs and the run starting at 106 → origin+W-1. |
+| CODE 5 @7806 |  | `edge_step_init` | Edge DDA setup: x0, y0, x\_end, y0 as 16.16 and slope ((y0-y1)<<16)/(x0-x1); slope 0 when x0 == x1. |
+| CODE 5 @7906 |  | `edge_step` | Advances the edge DDA one column: y16 += slope, y = (y16 + $8000) >> 16, x++. |
+| CODE 5 @8128 |  | `wall_column_pixels` | One wall column: texel col[v>>16], v += dv; per pixel an LFSR ($B400) below the fraction picks the next band row, else this band. |
+| CODE 5 @9250 | 192 | `alloc_span_buffers` | Allocates the span pool (6000 bytes = 100 spans of 60) at A5 -$175A and its 100-pointer sort array (400 bytes) at -$175E. |
+
+### CODE 6 helpers
+
+Inventory-tree walkers and item messages.
+
+| Where | JT | Name | What it does |
+|---|---|---|---|
+| CODE 6 @4536 | 220 | `row_visible_span` | Number of visible inventory rows row n covers: 1 plus its visible descendants if an open container; 0 if the row is empty. |
+| CODE 6 @4728 | 222 | `record_at_row` | Inventory record index on visible row n (walk descends only into open containers); -1 past the end. |
+| CODE 6 @5728 |  | `copy_record_cb` | Walker callback: copies the visited 8-byte record to the same index of the scratch array in ctx. |
+| CODE 6 @5824 |  | `count_record_cb` | Walker callback: adds 1 to the counter in ctx for every record visited (never stops descent). |
+| CODE 6 @6486 |  | `post_toggle_message` | Posts the item’s inventory line plus STR# 2015 suffix after a toggle: ready/put away (class 3-4), on/off (6), worn/removed (7-9). |
+| CODE 6 @6686 |  | `find_parent_rec` | Recursive search of a sibling chain for a record, descending containers; on the way out sets \*parent to the innermost enclosing record. |
+| CODE 6 @6806 |  | `pick_magazine_cb` | Pick\_magazine walker callback: stops at the first record the weapon accepts (item\_accepts) with nonzero word 2 (rounds); stores index. |
+| CODE 6 @8580 |  | `raise_max_hp_from_points` | Raises max HP (player +$62) to 60 + 20 x floor(points / 4) when that is higher; never lowers it. |
+
+### CODE 7 helpers
+
+The active-creature list, projectiles, crystals and proficiency slots.
+
+| Where | JT | Name | What it does |
+|---|---|---|---|
+| CODE 7 @286 |  | `deactivate_creature_of` | Finds the active-list slot (player +$218) holding a t0 creature index and deactivates it; no not-found guard. |
+| CODE 7 @1866 | 243 | `deactivate_all_creatures` | Level exit: deactivates every active creature (last first), then removes every creature projectile. |
+| CODE 7 @3768 |  | `sentinel_bump` | If an active Sentinel (type 11) is on the given cell, hits it with class $40 and 0 damage (shield panel) and returns true. |
+| CODE 7 @5722 |  | `remove_creature_projectile` | Frees a creature projectile’s object (JT 158) and closes its gap in the list at player +$2DA (count +$2D8). |
+| CODE 7 @5860 |  | `creature_catalog_entry` | Returns a pointer to the creature catalog record for a type: A5 -$104A + type x $5C. |
+| CODE 7 @8178 |  | `active_slot_for_object` | Maps a world object index to the active slot of the t0 creature using it; -1 if none or not active. |
+| CODE 7 @8724 |  | `evict_farthest_creature` | With 12 active: deactivates the active creature farthest from the player if farther than the new position; true if one went. |
+| CODE 7 @9176 |  | `renumber_projectile_owners` | After active slot k is removed: projectile owners above k shift down one; projectiles of k get owner 12 (none). |
+| CODE 7 @15940 | 255 | `ready_weapon_hands` | The readied weapon’s hands shape selector (weapon table w2; .256 128 + w2) for the shape loader. |
+| CODE 7 @17466 |  | `crystal_damage_roll` | Damage for the readied crystal: crystal table +6 + random % +8, the record found by id in 6 x 16 bytes at A5 -$870. |
+| CODE 7 @17820 | 258 | `crystal_full_charge` | Crystal table +$A, stored by create\_world\_item as a new crystal’s word 2 (charge threshold). |
+| CODE 7 @18992 |  | `weapon_proficiency_slot` | Proficiency slot (weapon table w1, STR# 2006 index) for a weapon id; ids not in the table fall off returning 4 (the M-16 slot). |
+
+### CODE 8 helpers
+
+Toolbox wrappers.
+
+| Where | JT | Name | What it does |
+|---|---|---|---|
+| CODE 8 @656 | 266 | `is_app_window` | True if the window is non-null and its windowKind (+$6C) >= 0, i.e. not a desk-accessory window. |
+| CODE 8 @734 |  | `set_rgb` | Fills a 3-word RGBColor from the low words of args 2-4 (red, green, blue) and returns the pointer. |
+| CODE 8 @2066 | 276 | `psprintf` | Sprintf into a Pascal string: vsprintf to dst+1, length byte = strlen; returns vsprintf’s count. |
+| CODE 8 @2192 | 278 | `deref_handle` | Returns \*h, the handle’s master pointer. |
+| CODE 8 @2294 | 280 | `write_preferences` | Opens the prefs file (spec at \*A5 -$54C) read/write, writes GetPtrSize(prefs) bytes, closes; returns OSErr. |
+| CODE 8 @3028 | 284 | `set_dialog_draw_proc` | Stores a draw callback in A5 -$53E; dialog filter @3056 calls it on update via @4832 (clip = portRect + 4). |
+| CODE 8 @3042 | 285 | `set_dialog_ibeam` | Sets flag A5 -$540; when set, dialog filter @3056 shows the I-beam over the edit-text item (@5286). |
 
 ## Disproven
 
@@ -4865,7 +5212,7 @@ table.
 | The cell walk (@12052) is an unbounded BFS, visited bitset at A5 `-$2EA` | It only queues cells inside the view triangle's rows (JT 195), bars stepping back, and keeps the bitset on its own stack frame (`-$2EA(A6)`). `check_claims.py renderer`. |
 | Index 2 transparency comes from the shade table's alpha | The load remap (CODE 5 @3670) turns the header `+$12` index (2) into texel 0, which the drawers skip. |
 | The player has a collision radius against the door leaf | The mover contains no radius and no `(1024 − position)` term. JT 161 is `position > $200` (512) (`bgt`, so 513+) or `command == 2`. |
-| A5 `-$1BCA` (7114) is runtime state | It is not. DATAINIT 1, no writer. **Hardcode 1.** A port **must run** the SET branches (they always run in the original): creature proximity revert @3242, VBL path CODE 1 @940, JT 164 path CODE 4 @4348. Opposite of `-$1BCC`. |
+| A5 `-$1BCA` (7114) is runtime state | It is not. DATAINIT 1, no writer. **Hardcode 1.** A port **must run** the SET branches (they always run in the original): creature proximity revert @3242, JT 164 path CODE 4 @4348. Opposite of `-$1BCC`. (CODE 1 @940 tests `-$1BCC`, not this flag.) |
 | A5 `-$1BCC` (7116) is runtime state | It is not. DATAINIT 0, no writer. **Hardcode 0.** A port **must omit** the CLEAR branch (JT 239 returning `view+$14` (20) = 5) — it is unreachable. Opposite of `-$1BCA`. |
 | GPU affine-per-triangle reproduces the engine’s affine-per-column texture mapping | Refuted in game: near walls smear. The supporting measurement used symmetric test cases whose errors cancelled at the sampled midpoint. A triangle interpolator cannot reproduce per-column `u`. |
 | Eye height and FOV were fitted to screenshots | Both are derived from the code arithmetic (floor −614, ceiling +409; `tan(HFOV/2) = 0.8`, `tan(VFOV/2) = 0.6`). |
@@ -4926,6 +5273,9 @@ table.
 | Catalog `+$34` is the JT 237 cause for creature damage | It is the damage class (JT 237's first argument: the flash). The cause (JT 237's fourth argument, kept at player `+$64` for the death message) comes from the projectile (`+$4`, @354) or the attacker's object (@4654), not from `+$34`. |
 | Wall texture mapping is affine per column | It is perspective-correct: `u = num / den` per column, both linear in screen x (@5708, set up by @14006). What is screen-linear is the shade band. `tools/check_claims.py wall_texture`. |
 | JT 246 runs at level apply only | It runs with 1 on every load (CODE 2 @8546) and with 0 on level 24 when one creature is left after the twelfth wave (CODE 7 @8280). |
+| Copy protection runs at startup and quits on failure | Not in this copy: CODE 2 @4292 is a `bra.w`, so the question is never asked. The original `beq.w` asked at most three times (**Copy protection**). |
+| `scri` 156 is a stub script | It is the CODE 2 checksum record for the VBL integrity check, which CODE 1 @918 bypasses (**Integrity check**). |
+| CODE 1 @940 is a `-$1BCA` branch | It tests `-$1BCC`, inside the bypassed integrity check. |
 
 ---
 
@@ -5029,14 +5379,16 @@ Also unsolved, lower impact (do not treat as closed):
   on L19 ×6 (HP 240). Their immunity masks are settled (see
   **Catalog fields**); the names are the hint book’s. Not seen in
   game for this project.
-- 11,372 trailing packed bytes on resource 192 after the declared
-  count (starts `13 14 15 16`). Purpose UNKNOWN. Not missing tile
-  data. Resource 191’s unread tail is 11,359 bytes, almost the same
-  size; unexamined.
-- The `+$1B8` (440) monster-frequency poke (CODE 2 @8710): gated on
-  the twelfth level-24 wave (see **Level 24 and the endgame**). The
-  unindexed write is still a probable original bug; confirm before
-  replicating.
+- 11,372 trailing packed bytes on resource 192, and 11,359 on 191,
+  after the declared size. The game never reads them: the decoder
+  (CODE 8 @2206) stops at the declared size. Both decode cleanly as
+  more of the same RLE (14,806 and 22,356 bytes of pixel-like
+  values). Most likely the end of an older packing left in the
+  resource.
+- The `+$1B8` (440) monster-frequency write (CODE 2 @8710) is settled
+  as code: the loop tests each `monster_list` slot but always writes
+  slot 0’s frequency. Whether that was meant cannot be known; a port
+  should copy it as is.
 - Colt .45 (id 47) is **closed as usable content**: no `-$810`
   (2064) row; @18620 leaves a4 = 47 as a pointer; contemporary
   reports say the game crashes. Unusable set dressing; a port
@@ -5047,10 +5399,6 @@ Also unsolved, lower impact (do not treat as closed):
   known: any path that writes `+$66` index 4. Unlike the Colt,
   the weapon is absent rather than crash-on-use.
 - Inventory state word bits 2–15: no isolated reader.
-- Item id 9 is named Red Velvet Bag (STR# 2000[9]). Catalog w3
-  is 2. JT 217 skips that w3 and does not descend, so it and
-  its contents weigh nothing. The walk is unexplained; the data
-  is not a zero.
 - Class 5’s suffix collides with class 8 on `(on wrist)`.
   Confirmed unreachable in play: no class 5 item is ever seen
   equipped.
@@ -5065,7 +5413,7 @@ Also unsolved, lower impact (do not treat as closed):
   @3214, so the original probably loses resource 128’s chrome run
   for art drawn through the world palette. The port now draws from
   the resource’s own table.
-- WDEF 128 (2102 bytes): shipped, apparently unused.
+- WDEF 128 (2102 bytes): the Saved Games dialog’s frame on System 6.
 
 `.256` 195–202 remain unreferenced by `texture_list`. They are not
 a missing floor/ceiling selector: PID does not render floors or
@@ -5085,14 +5433,11 @@ ceilings as geometry.
 
 ## TODO (gaps in the source prompt, not invented)
 
-- View-record `+$16` (22) gates the @11586 LFSR reset to 1. No writer
-  identified. Other untabulated view fields (`+$2C`, `+$30`, `+$38`,
-  …) are unnamed here.
+- Untabulated view fields such as `+$38` are unnamed here (`+$16`,
+  `+$17`, `+$2C` and `+$30` are now in **View record fields**).
 - Texture 2 is absent from every level’s `door_list` (see
   **Doors**).
-- Unused WDEF 128; remaining combat / crystal STR# feeds; the
+- Remaining combat / crystal STR# feeds; the
   crystal-to-event-class mapping (`$01`..`$20`, see **Catalog
   fields**).
 - JT 85’s code check and which branch shows STR# 1002[9] / [10].
-- Why JT 217 skips id 9 (Red Velvet Bag) and its contents.
-  Catalog w3 is 2; the skip is the walk, not a zero in the data.

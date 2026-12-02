@@ -1060,3 +1060,54 @@ were run. Reports live under `reference/docs/`.
   - Both rest on Toolbox and SANE calls the emulator lacks, so they
     are read, not checked. The old `post_credits` name for JT 78
     described only its last few lines and was replaced.
+- **2026-12-02 (close-out)** — Settled the open items the code could
+  answer:
+  - The level-24 `+$1B8` write is exact: the loop tests each slot but
+    always writes slot 0's frequency.
+  - Resources 191 and 192's tails are never read; they decode as more
+    RLE.
+  - The Red Velvet Bag is a bag of holding: capacity 12,000, and the
+    weight callback skips id 9.
+  - WDEF 128 is the Saved Games dialog's frame on System 6.
+  - `type_addl` 134/135, state-word bits 2–15 and the M-16 are inert
+    or absent.
+
+  Along the way `view+$16`'s meaning turned up: JT 134 copies the IR
+  goggles flag into it. The draw loop resets the dither seed per span
+  unless it is set, so the dither normally stays still and shimmers
+  only with the goggles. That corrects FORMAT's "free-running" claim
+  and the port note.
+
+  New `docs/PLAYTEST.md` lists what only playing can confirm. The
+  handoff now opens with the project's state, keeps what this phase
+  settled in its own table, and leaves five genuinely open items.
+- **2026-12-02 (game-logic leftovers)** — Read the 127 small functions
+  in CODE 1–8 that no doc cited and that make no Toolbox calls, plus
+  CODE 7 @11560, which the list had missed. FORMAT has a new **Helper
+  index** with one line for each, and `formats/symbols.tsv` names them
+  (440 named functions). Coverage went from 71 % to 78 %; no
+  non-Toolbox code in CODE 1–8 is left uncited.
+
+  What the reading turned up:
+  - **Copy protection is patched out of this copy.** CODE 2 @4292 is
+    a `bra.w`. The game's own CODE 2 checksum (`scri` 156) differs
+    from the segment by exactly `beq.w` → `bra.w`, so the shipped
+    game asked at most three times and only after 12 hours. A second
+    check, a VBL that sums CODE 2 a word per tick, is bypassed too
+    (CODE 1 @918). This corrects the 1 December write-up, which had
+    the question running and the counter "never acted on".
+  - The preferences record carries a checksum; a bad sum, or a new
+    disk or machine id, resets the preferences.
+  - **Points raise max HP**: `60 + 20 × ⌊points / 4⌋` on each scoring
+    pickup.
+  - **The fade colours change by level**: `clut` 129–135 (grey, red,
+    blue, cyan, yellow, green). `clut` 128 is the blue ramp dialogs
+    use. The remap runs before the plant, which settles the chrome
+    question in code: nearly black in the world, blue in dialogs.
+    `export_256_indices.py`'s per-level diagnostic now does the same.
+  - Shift + turn glances up to 90° and springs back; Command + turn,
+    or Z / X, strafes. Walking into a closed door, pillar or Sentinel
+    stops the step at the cell edge and slides along it.
+  - Crystals roll damage (`base + random % range`); Saved Games
+    repairs slots that point past the end of the file; Esc, `` ` ``
+    and `~` swap View and Inventory from any panel.

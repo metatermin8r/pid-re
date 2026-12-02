@@ -1,0 +1,109 @@
+# Playtest checklist
+
+Things the code says that only playing the original can confirm.
+Each line gives where to look and what should happen. Tick it, or
+note what you saw instead, and the docs will be updated. Section
+names refer to `docs/FORMAT.md`.
+
+Two typed codes make most of this quick to reach (type them in the
+game; see **Typed codes**). **ANYWHERE** lets you save anywhere but
+levels 13 and 24, so you can set up a test and reload it. **CARNAGE**
+shows the statistics dialog at any time.
+
+## Screen effects (**Palette effects**)
+
+- [ ] A **Ghast** hit jolts the view for about 2/3 s, with no colour
+      flash.
+- [ ] Hits flash by creature:
+  - [ ] **Nightmares** turn the screen negative.
+  - [ ] **Phantasms** and **Shocking Spheres** give a blue two-tone
+        flash.
+  - [ ] The **Venomous Skitter** flashes green and poisons you.
+  - [ ] Headless, Ghouls, Zombies, Ooze and Skitters flash red.
+- [ ] With the **Pale Violet Potion**'s shield up, hits flash pale
+      yellow briefly and cost no health.
+- [ ] The **Infra-Red Goggles** turn the whole view orange, with a
+      shimmering grain (**Dither LFSR**). Without them the dither
+      stays still.
+- [ ] A **killing blow** eases the screen to black before the death
+      alert (Restore / OK).
+- [ ] Level changes fade to black and back, about a quarter second
+      each way.
+- [ ] The dark edge of the backdrop is tinted by level: grey on 0–5,
+      red on 6 and 16–24, blue on 7–9, yellow on 10–12, cyan on 13,
+      green on 14–15 (**The planted fade colours**).
+
+## Map (**The automap**)
+
+- [ ] Time stops while the map is open (creatures don't move; the
+      clock doesn't advance).
+- [ ] The map fills in only as you step into cells. Turning on the
+      spot reveals nothing new.
+- [ ] Reach in the dark is about 2 cells ahead; with the flashlight
+      4; with the goggles 6.
+- [ ] Secret doors draw as plain wall. Closed doors show as bars;
+      open doors don't show at all.
+
+## Creatures and combat
+
+- [ ] Shooting a **Sentinel** (levels 16–18) flashes a flat panel
+      across its cell for a moment, and guns don't hurt it (it takes
+      only class 1 hits). Which weapon is class 1 is worth noting.
+      Walking into a Sentinel's cell flashes the same panel and stops
+      you (**Player movement**, Blocked cells).
+- [ ] Shots from far enough away **heal** a creature (**Damage**).
+- [ ] Stepping onto a body says “You see a dead …”. A level’s three
+      monster types are named.
+- [ ] Creature types 8, 9 and 13 have no names: a body of one should
+      read “You see a dead .” (type 8 is on L15, type 9 on L19).
+- [ ] **Swarm** on L17 (trigger cells 18–21): creatures fly across
+      the view from one side, biting. Resting is refused (“strange
+      creatures flying around your head”).
+- [ ] **Autoload** takes a full magazine out of a second, loaded
+      Walther if that gun is listed above your spare magazines
+      (**Reload**).
+
+## Saving, items, scoring
+
+- [ ] Save works standing next to a save rune, not only on it
+      (**Saving**).
+- [ ] The **Red Velvet Bag** (L16, cell (11, 11)) and everything in it
+      weigh nothing.
+- [ ] Picking up a scoring item for the first time raises maximum
+      health: 6.0 plus 2.0 for every 4 points (**Pickup, drop and
+      Search**, Score).
+- [ ] Statistics: at 50–59 % overall accuracy the Accuracy Bonus is
+      +0. At 60 % it is +2 (**Statistics**).
+- [ ] **RESET** (typed) sets the 132-hour clock back to zero.
+- [ ] **LEFT** / **RIGHT** (typed) set handedness (player `+$51`). What
+      changes on screen is not traced: note it.
+
+## Interface
+
+- [ ] With **Movement: Mouse**, holding the button in the view steers
+      by thirds (left / right turn, top or centre forward, bottom
+      back). The bottom-right corner resizes instead
+      (**Player movement**).
+- [ ] Holding **Shift** with a turn key glances up to 90° to that side;
+      letting go swings the view back. **Command** with a turn key, or
+      Z / X, steps sideways (**Player movement**).
+- [ ] Dragging the view window's corner keeps it 4:3, in 16-pixel
+      steps (**The view window**). The zoom box can make it non-4:3
+      and stretched.
+- [ ] **Low Resolution** draws in 2 × 2 pixel blocks.
+- [ ] No copy-protection question at startup: this copy has it
+      patched out (**Copy protection**). If one appears, the copy is
+      a different one.
+- [ ] **Expert Mode** stops the first-pickup and first-corpse
+      explanations.
+
+## Left over from earlier sessions
+
+- [ ] The **door at position 500** that blocked the player twice
+      (see PID_HANDOFF.md, Still open). It has not been reproduced
+      since.
+- [ ] **Resource 128's chrome** (the title art) drawn in the 3D view:
+      the code says nearly black greys on Ground Floor, where its
+      dialog shows blue (PID_HANDOFF.md, “Original chrome run”).
+- [ ] Carlos's body (L23, (1, 28)): no conversation, and a different
+      body glyph on the map.

@@ -150,7 +150,12 @@ def color_specs(buf: bytes, variation: int) -> list[tuple[int, tuple[int, int, i
 
 
 def lookup_rgb(unique: list[tuple[int, int, int]], rgb: tuple[int, int, int]) -> int:
-    """CODE 5 @2916. Returns match index, or len(unique) if none."""
+    """CODE 5 @2916. Returns match index, or len(unique) if none.
+
+    The game's own no-match result is count - 1 (loop residue). It never
+    misses there, because the remap (@3196) runs before the plant
+    (@3214). len(unique) is kept as this tool's not-found sentinel.
+    """
     for i, u in enumerate(unique):
         if u[0] == rgb[0] and u[1] == rgb[1] and u[2] == rgb[2]:
             return i
@@ -193,6 +198,15 @@ def plant_clut(
         else:
             buf.append(rgb)
     return buf
+
+
+# CODE 4 @6294: level index (player +$54) -> clut offset for JT 188.
+# The palette build loads clut 129 + offset (CODE 5 @4986).
+LEVEL_CLUT_OFFSET = [0] * 6 + [1] + [2] * 3 + [4] * 3 + [3] + [5] * 2 + [1] * 8 + [6]
+
+
+def level_clut_id(level_index: int) -> int:
+    return 129 + LEVEL_CLUT_OFFSET[level_index]
 
 
 def group_runs(unique: list[tuple[int, int, int]], count: int) -> list[tuple[int, int]]:
@@ -279,7 +293,9 @@ def build_own_lut_arrays(
     Unity samples lut[band][native_index]. The Mac unique list is a merge
     of every loaded .256 plus a clut plant at unique[106..120] that does
     not bump d6. Resource 128 is slot 0, so its later runs land in that
-    plant window and remap to d6 → shade prefill $0F. force_nonzero also
+    plant window. In the game the remap (@3196) runs before the plant
+    (@3214), so those runs keep indices 106..120 and show the level's
+    planted clut colours. force_nonzero also
     steals unique[0] (128 index 3 = white). Neither belongs in a
     per-resource LUT.
     """
@@ -628,18 +644,20 @@ def main() -> int:
 
     # ---- per-level remaps -----------------------------------------------
     level_state: list[dict] = []
-    for lv in levels:
+    for li, lv in enumerate(levels):
         loaded, notes = loaded_slots_for_level(lv)
         unique = collect_unique(decoded, loaded)
         d6 = len(unique)
-        planted = plant_clut(unique, clut_used)
+        clut_lv = clut_rgbs.get(level_clut_id(li)) or clut_used
+        planted = plant_clut(unique, clut_lv)
         shade = shade_table(planted, d6)
         remaps: dict[tuple[int, int], list[int]] = {}
         for slot, var in loaded.items():
             rid = slot + 128
             if rid in decoded and decoded[rid]["buf"]:
+                # @3196 remaps against the collected list, before the plant
                 remaps[(rid, var)] = remap_table(
-                    decoded[rid]["buf"], var, planted, d6
+                    decoded[rid]["buf"], var, unique, d6
                 ).tolist()
         level_state.append(
             {

@@ -122,13 +122,19 @@ export already composites those.
 Honest list. These do **not** match the original’s rule.
 
 - **Hash dither.** The original advances a Galois LFSR (tap
-  `#$B400` (46080)) per pixel from ctx `+$14` (20), free-running
-  across the scene (draw-order dependent). A fragment shader cannot
-  reproduce that sequence. The hash of screen position and time has
-  the same distribution; it is the correct compromise.
+  `#$B400` (46080)) per pixel. Without the IR goggles it restarts at
+  1 for every wall and sprite span, so each surface's dither is fixed
+  and does not change between frames; with the goggles it runs on
+  across spans and frames and shimmers (FORMAT **Dither LFSR**). A
+  shader could match the steady case per surface, from the pixel's
+  index within the span; the port's hash of screen position and time
+  only matches the goggles case.
 - **Backdrop `_Edge` colour.** The port picked 0.12 grey by eye.
-  The exact bright end after clut 129 at index 106 is
-  (30, 30, 30) = 30/255 = 0.1176. Dark end dithers (2, 2, 2) vs
+  On Ground Floor the exact bright end after clut 129 at index 106
+  is (30, 30, 30) = 30/255 = 0.1176. Other levels plant other cluts
+  (130–135), tinted red, blue, cyan, yellow or green with a bright
+  end of 60 on the tinted channels (FORMAT **The planted fade
+  colours**); the port should take the colour per level. Dark end dithers (2, 2, 2) vs
   `$0F` black; `$79` (121) is leftover unique (245, 171, 94) and
   is never emitted by @4742.
 - **Proximity door auto-open.** PID has no such thing. Doors open
@@ -137,8 +143,9 @@ Honest list. These do **not** match the original’s rule.
   not carry t3 (`+$3D4` (980), 50 bytes).
 - **Door resource hardcoded to 192.** The manifest already has
   `wall_resource` per level (192 / 193 / 194).
-- Mouse look; the original turns in `±2`, `±4` or `±8` steps of a
-  512-unit circle (0 = east, 128 = south, 256 = west, 384 = north;
+- Mouse look; the original turns in `±2` or `±4` steps per VBL of a
+  512-unit circle, and Shift glances up to `±128` in steps of 8
+  (FORMAT **Player movement**) (0 = east, 128 = south, 256 = west, 384 = north;
   corrected 2026-12-01, FORMAT `+0x0752`). If the port was built
   on the old 0 = west reading, its saves and spawn facings are 180°
   off.
@@ -147,6 +154,9 @@ Honest list. These do **not** match the original’s rule.
 
 ## TODO (gaps in the source prompt, not invented)
 
+- **Points raise max health.** Each scoring pickup sets max HP to
+  `60 + 20 × ⌊points / 4⌋` when that is higher (FORMAT **Pickup,
+  drop and Search**, Score). Check the port does this.
 - Creature movers and projectiles-through-doors are not mapped
   here. The automap is in FORMAT **The automap (Check Map)**: mark
   cells only on entering a cell, with the cone flood, not by
