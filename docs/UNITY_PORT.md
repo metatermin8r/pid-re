@@ -90,6 +90,14 @@ with byte `+8` set treat texels 1–15 as translucency: the pixel becomes
 `table[texel × 256 + pixel behind]` (CODE 5 @8908). The port does not
 do this yet.
 
+Visibility: the original draws only cells inside the view triangle,
+`light × 1024` deep, which is black beyond anyway, and trims sprites
+horizontally behind nearer walls (JT 196). A sprite seen past both sides
+of a nearer pillar shows on one side only there; a depth buffer shows
+both. Textured floors and ceilings (resources 195–202) are in the code
+but switched off; enabling them would be a departure from the shipped
+game.
+
 Palette effects (FORMAT **Palette effects**) all act on colours after
 the index lookup: the IR tint is `max(R, G, B) × orange`, flashes blend
 toward a colour by `amount / 8` and step back every 8 ticks, and fades

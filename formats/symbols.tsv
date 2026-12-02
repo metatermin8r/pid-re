@@ -1,17 +1,17 @@
 kind	code	offset	name	size	note	doc_ref
-func	1	392	tick_delta		JT 8; tick delta: doubled under TURBO, 0 if under 2 (keeps accumulating), else full count and clears	FORMAT.md:3667
-func	1	434	read_fire_latch		JT 9; read-and-clear fire latch at device +$22	FORMAT.md:3676
-func	1	642	vbl_task		VBL path; player step applied @642 -> @902 -> @998; @940 is the -$1BCA branch	FORMAT.md:2903
-func	1	998	vbl_key_actions		VBL key handling (_GetKeys); action $80 writes fire latch device+$22 = 1	FORMAT.md:3678
-func	1	2108	path_table_alloc		JT 14; NewPtr $180: 12 path records x 32 bytes at A5 -$9B4	FORMAT.md:4111
-func	1	2128	path_table_clear		JT 15; marks all 12 path records free (length $FFFF)	FORMAT.md:4111
-func	1	2164	creature_find_path		JT 16; creature route to the player: 8x8 window, BFS, crowd cost, diagonals split, <= 28 steps; returns record or -1	FORMAT.md:4090
-func	1	2302	path_step		JT 17; advances a waypoint by the record's next step; frees the record at the end (returns 1)	FORMAT.md:4131
-func	1	2418	path_free		JT 18; frees one path record	FORMAT.md:4111
-func	1	2444	path_build_window		8x8 window around both cells (fails if 8+ apart); void / level change / pillar / closed door blocked; door test @2688	FORMAT.md:4092
-func	1	2766	path_count_crowding		adds 1 per active creature standing on an open window cell	FORMAT.md:4100
-func	1	2926	path_flood		breadth-first flood N W E S NW NE SW SE, marks entry direction; crowded cells wait	FORMAT.md:4102
-func	1	3776	path_trace		walks back from the target, splits diagonals into two steps, <= 28 steps, reverses into a free record	FORMAT.md:4110
+func	1	392	tick_delta		JT 8; tick delta: doubled under TURBO, 0 if under 2 (keeps accumulating), else full count and clears	FORMAT.md:3787
+func	1	434	read_fire_latch		JT 9; read-and-clear fire latch at device +$22	FORMAT.md:3796
+func	1	642	vbl_task		VBL path; player step applied @642 -> @902 -> @998; @940 is the -$1BCA branch	FORMAT.md:3023
+func	1	998	vbl_key_actions		VBL key handling (_GetKeys); action $80 writes fire latch device+$22 = 1	FORMAT.md:3798
+func	1	2108	path_table_alloc		JT 14; NewPtr $180: 12 path records x 32 bytes at A5 -$9B4	FORMAT.md:4231
+func	1	2128	path_table_clear		JT 15; marks all 12 path records free (length $FFFF)	FORMAT.md:4231
+func	1	2164	creature_find_path		JT 16; creature route to the player: 8x8 window, BFS, crowd cost, diagonals split, <= 28 steps; returns record or -1	FORMAT.md:4210
+func	1	2302	path_step		JT 17; advances a waypoint by the record's next step; frees the record at the end (returns 1)	FORMAT.md:4251
+func	1	2418	path_free		JT 18; frees one path record	FORMAT.md:4231
+func	1	2444	path_build_window		8x8 window around both cells (fails if 8+ apart); void / level change / pillar / closed door blocked; door test @2688	FORMAT.md:4212
+func	1	2766	path_count_crowding		adds 1 per active creature standing on an open window cell	FORMAT.md:4220
+func	1	2926	path_flood		breadth-first flood N W E S NW NE SW SE, marks entry direction; crowded cells wait	FORMAT.md:4222
+func	1	3776	path_trace		walks back from the target, splits diagonals into two steps, <= 28 steps, reverses into a free record	FORMAT.md:4230
 func	1	4212	scri_decode		JT 19; decodes a scri in place: from offset 2, byte i ^= i & $FF, for length - 2 bytes	FORMAT.md:815
 func	1	4260	skip_c_strings		JT 20; returns the pointer after n NUL-terminated strings	FORMAT.md:867
 func	1	4290	scri_run		JT 21; corpse-script interpreter: ops 0-5 until done	FORMAT.md:837
@@ -21,341 +21,358 @@ func	1	4582	scri_op_say		op 2: say string ii, or one of nn strings at random	FOR
 func	1	4636	scri_op_prompt		op 3: read input, 'bye' ends, last word scored against keywords, > 80 jumps	FORMAT.md:846
 func	1	4914	scri_op_set_state		op 4: state = (state & ~mask) | value	FORMAT.md:847
 func	1	4962	scri_op_event		op 5: event callback; 'STOP' ends the conversation	FORMAT.md:848
+func	1	5240	add_swarm_spans		JT 24; each swarm entry (A5 -$75A) becomes a screen-space sprite span, depth 0	FORMAT.md:2515
+func	1	5574	swarm_bite		JT 25; bite sound, class 64 hit, new swarm entry at a screen edge	FORMAT.md:2510
 func	1	6056	keyword_score		matched * 200 / (len(word) + len(keyword))	FORMAT.md:873
 func	1	6152	ratcliff_match		Ratcliff/Obershelp matched-character count, A-Z folded (JT 333)	FORMAT.md:874
 func	1	10444	p2cstr_in_place		JT 70; Pascal string to C string in place	FORMAT.md:866
-func	2	4	main_loop		JT 72; main loop: calls JT 248 tick; reads player +$52 level-exit flag and runs the ending @6106	FORMAT.md:1861
-func	2	1622	menu_dispatch		MenuSelect dispatcher (jump table @2094); Actions item 3 Rest -> JT 231	FORMAT.md:1794
-func	2	2174			Contains CODE 2 @2298, cited as the startup call that rebuilds shade tables (JT 184)	FORMAT.md:2214
+func	2	4	main_loop		JT 72; main loop: calls JT 248 tick; reads player +$52 level-exit flag and runs the ending @6106	FORMAT.md:1863
+func	2	1622	menu_dispatch		MenuSelect dispatcher (jump table @2094); Actions item 3 Rest -> JT 231	FORMAT.md:1796
+func	2	2174			Contains CODE 2 @2298, cited as the startup call that rebuilds shade tables (JT 184)	FORMAT.md:2216
 func	2	6106	run_ending		runs the ending; reached from JT 72 when player +$52 (level exit, trigger type_addl 24) is set	FORMAT.md:547
-func	2	7204	post_credits		JT 78; feeds six credits C-strings to the message ring (JT 112)	FORMAT.md:4316
-func	2	7868	level_change		JT 80; sets player +$54 (level), clears +$142	FORMAT.md:3040
-func	2	8546	load_level_and_position		load path: save +0x0748 -> A5 -$1AD8; X/Y = cell<<10 + $200 (@8762-8788), 8-byte copy to player+$56 (@8830); no collision check	FORMAT.md:1311
+func	2	7204	post_credits		JT 78; feeds six credits C-strings to the message ring (JT 112)	FORMAT.md:4436
+func	2	7868	level_change		JT 80; sets player +$54 (level), clears +$142	FORMAT.md:3160
+func	2	8546	load_level_and_position		load path: save +0x0748 -> A5 -$1AD8; X/Y = cell<<10 + $200 (@8762-8788), 8-byte copy to player+$56 (@8830); no collision check	FORMAT.md:1313
 func	2	9262	init_save_file		GetResource dpin 128, HLock, three FSWrite (28760; 2876 at pos 8; 227800 from dpin+2876), ReleaseResource	FORMAT.md:739
-func	2	9638	read_save_header		FSRead Saved Games bytes [0,1780) (names + block-index table) into A5 -$1ADC	FORMAT.md:1290
-func	2	9704	write_save_header		FSWrite Saved Games bytes [0,1780) from A5 -$1ADC	FORMAT.md:1290
-func	2	9788	read_player_record		SetFPos k*2876 + $06F4, FSRead 2876 bytes into player buffer A5 -$1A8A	FORMAT.md:1294
-func	2	9872	write_player_record		SetFPos k*2876 + $06F4, FSWrite 2876 bytes from player buffer A5 -$1A8A	FORMAT.md:1294
-func	2	10066	read_world_block		SetFPos index*9112 + 30540, FSRead 9112-byte world block into A5 -$1A86	FORMAT.md:1460
-func	2	10174	write_world_block		FSWrite of the 9112-byte world block (matches @10066)	FORMAT.md:1461
-func	2	10846	rest_dialog		JT 84; DLOG 2000 rest dialog; _ModalDialog with filter @15980 until Stop (item 2)	FORMAT.md:1849
-func	2	11054	arm_nuclear_device		JT 85; level 24 only (else STR# 1002[8]); DLOG 2003 code and delay 0..48 h; sets +$1A2 / +$1A4	FORMAT.md:3096
-func	2	11788	cmd_check_map		JT 88; Check Map: JT 224(0,0) for the Map, STR# 1002[7] alert if missing; Messages MAP button and Actions menu	FORMAT.md:4370
-func	2	12386	alert_str1002		JT 91; STR# 1002[n] via _ParamText, _Alert 2005 (2006 with flag); true on item 1	FORMAT.md:3021
-func	2	13162	map_dialog_filter		Check Map ModalDialog filter: update event draws the map (@14420); else JT 286	FORMAT.md:3271
-func	2	14420	draw_automap		rows -1..32 of resource-190 tiles into an 8-pixel strip, CopyBits each; then compass and legend	FORMAT.md:3326
-func	2	14786	automap_centre		shift that centres the seen cells' bounding box in 32 x 32	FORMAT.md:3328
-func	2	14962	automap_tile		resource-190 tile for one map cell: walls by joins, doors, ladders, bodies, save rune, player arrow	FORMAT.md:3338
-func	2	15504	automap_is_wall		cell is seen and void or a closed secret door (wall joins)	FORMAT.md:3344
-func	2	15638	draw_map_legend		compass (image $DF22) top-right; five legend rows from A5 -$1AD2 labelled from STR# 2003	FORMAT.md:3356
-func	2	15980	rest_dialog_filter		rest dialog filter; every 60 ticks calls JT 249	FORMAT.md:1850
+func	2	9638	read_save_header		FSRead Saved Games bytes [0,1780) (names + block-index table) into A5 -$1ADC	FORMAT.md:1292
+func	2	9704	write_save_header		FSWrite Saved Games bytes [0,1780) from A5 -$1ADC	FORMAT.md:1292
+func	2	9788	read_player_record		SetFPos k*2876 + $06F4, FSRead 2876 bytes into player buffer A5 -$1A8A	FORMAT.md:1296
+func	2	9872	write_player_record		SetFPos k*2876 + $06F4, FSWrite 2876 bytes from player buffer A5 -$1A8A	FORMAT.md:1296
+func	2	10066	read_world_block		SetFPos index*9112 + 30540, FSRead 9112-byte world block into A5 -$1A86	FORMAT.md:1462
+func	2	10174	write_world_block		FSWrite of the 9112-byte world block (matches @10066)	FORMAT.md:1463
+func	2	10846	rest_dialog		JT 84; DLOG 2000 rest dialog; _ModalDialog with filter @15980 until Stop (item 2)	FORMAT.md:1851
+func	2	11054	arm_nuclear_device		JT 85; level 24 only (else STR# 1002[8]); DLOG 2003 code and delay 0..48 h; sets +$1A2 / +$1A4	FORMAT.md:3216
+func	2	11788	cmd_check_map		JT 88; Check Map: JT 224(0,0) for the Map, STR# 1002[7] alert if missing; Messages MAP button and Actions menu	FORMAT.md:4490
+func	2	12386	alert_str1002		JT 91; STR# 1002[n] via _ParamText, _Alert 2005 (2006 with flag); true on item 1	FORMAT.md:3141
+func	2	13162	map_dialog_filter		Check Map ModalDialog filter: update event draws the map (@14420); else JT 286	FORMAT.md:3391
+func	2	14420	draw_automap		rows -1..32 of resource-190 tiles into an 8-pixel strip, CopyBits each; then compass and legend	FORMAT.md:3446
+func	2	14786	automap_centre		shift that centres the seen cells' bounding box in 32 x 32	FORMAT.md:3448
+func	2	14962	automap_tile		resource-190 tile for one map cell: walls by joins, doors, ladders, bodies, save rune, player arrow	FORMAT.md:3458
+func	2	15504	automap_is_wall		cell is seen and void or a closed secret door (wall joins)	FORMAT.md:3464
+func	2	15638	draw_map_legend		compass (image $DF22) top-right; five legend rows from A5 -$1AD2 labelled from STR# 2003	FORMAT.md:3476
+func	2	15980	rest_dialog_filter		rest dialog filter; every 60 ticks calls JT 249	FORMAT.md:1852
 func	2	17388	talk_to_corpse		JT 92; loads scri $80+n, decodes, builds the context, DLOG 2001, runs JT 21, saves the state word at player +$1B2 + n*2	FORMAT.md:822
 func	2	18060	talk_input		op 3 callback: Speak dialog text field (40 chars) or Bye	FORMAT.md:865
 func	2	18340	talk_say		op 2 callback: picks one of n strings with _Random and shows it	FORMAT.md:845
 func	2	18394	talk_event		op 5 callback: does nothing	FORMAT.md:860
 func	2	18406	talk_test		op 0 callback: 'dark' (no flashlight on), 'lock' (+$1AE running), anything else true	FORMAT.md:854
-func	2	18718	sound_hw_caps		reports multichannel and stereo capability	FORMAT.md:2826
-func	2	18830	sound_configure		applies the channel setting and stereo flag, reopening channels on change	FORMAT.md:2822
-func	2	18934	set_pitch_mode		JT 93; A5 -$1AB0 = 0 / 1 / 2 (half / normal / double rate on channels 1+)	FORMAT.md:2817
-func	2	18948	sound_open_channels		opens or disposes 1 or 3 sampled-sound channels, mono or stereo, with fallbacks	FORMAT.md:2826
-func	2	19326	sound_stop_all		JT 94; quiets and flushes every channel	FORMAT.md:2829
-func	2	19392	play_sound		JT 95; play_sound(id, channel, mode, distance, angle): random variant, mix, channel interrupt rule, pitch mode	FORMAT.md:2787
-func	2	19916	sound_channel_busy		JT 96; busy flag of channel n	FORMAT.md:2829
-func	2	19954	sound_done_callback		channel completion callback: clears the busy flag	FORMAT.md:2813
-func	2	19986	sound_evict_group		releases the least recently used sound group	FORMAT.md:2801
-func	2	20192	sound_load_group		loads snd id..id+4 (stops at the first missing) as one group	FORMAT.md:2793
-func	2	20388	sound_find_group		finds a loaded sound group by id	FORMAT.md:2793
-func	2	20440	sound_restore_rate		restores the sample rate patched into a channel's last sound	FORMAT.md:2811
-func	2	20496	sound_quiet_channel		quietCmd + flushCmd, clears busy	FORMAT.md:2810
-func	2	20580	sound_mix		loudness from distance (floor 32), left / right from the angle	FORMAT.md:2834
-func	3	1338	create_inventory_window		_NewCWindow, refCon $82; window ptr A5 -$1592	FORMAT.md:4219
-func	3	3032	cmd_examine		JT 99; Examine: modal popup with item picture, bold name, STR# 1001 text; MENU 131 item 6	FORMAT.md:1596
-func	3	3160	cmd_drop		JT 101; Drop command (inventory button, MENU 131 item 5)	FORMAT.md:4301
-func	3	3274	inventory_slot_selection		JT 102; inventory slot selection	FORMAT.md:4301
-func	3	6304	create_player_window		_NewCWindow, refCon $83; window ptr A5 -$1596	FORMAT.md:4220
-func	3	6988	draw_crystal_name		JT 105; Player window ready-crystal name (slot +$192), rect 130,52,232,64	FORMAT.md:4272
-func	3	7354	draw_health		JT 107; Player window Health bar/text from player +$60/+$62 via @7964	FORMAT.md:4270
-func	3	7530	draw_power		JT 108; Player window Power bar from +$194 vs crystal word 2 via @7964	FORMAT.md:4271
-func	3	7708	draw_proficiencies		JT 109; Player window proficiency rows via @9462 / @8762	FORMAT.md:4274
-func	3	7964	draw_stat_bar		Health/Power bar from raw pair plus '%d of %d' / '%d.%d of %d' text (/10)	FORMAT.md:4270
-func	3	8762	draw_player_panel_row		per-row Player window draw: headings, Progress sentence STR# 2013[4]/[5] (level +$84 height10 /10, score of 41, treasure), proficiency rows	FORMAT.md:1761
-func	3	9462	next_proficiency_row		walks player +$66 stride 6 skipping rank 0; returns STR# 2006 index and rank	FORMAT.md:1896
-func	3	9618	create_messages_window		_NewCWindow, refCon $81; window ptr A5 -$158E; loads STR# 2010 button labels @9946 (not a JT entry)	FORMAT.md:4218
-func	3	10176	messages_button_click		Messages REST/SEARCH/MAP click: _FindControl via @18778; part 1 -> JT 231, 2 -> JT 232, 3 -> JT 88	FORMAT.md:1789
-func	3	10240	post_message_beep		JT 111; plays 10040 on channel 2 and posts a message	FORMAT.md:2868
-func	3	10276	post_message		JT 112; append to the 20x80 message ring at A5 -$1680, index -$167C	FORMAT.md:4312
-func	3	10374	draw_clock		JT 113; Messages window clock: player +$06 + $113190 ticks, STR# 2009, format @10700	FORMAT.md:4277
-func	3	13312	create_view_window		_NewCWindow, refCon $80; window ptr A5 -$1586; view record -614/+409 stored @13656/@13664	FORMAT.md:4217
-func	3	14776	new_shake_offsets		JT 133; random facing (-7..8), x/y (-32..31) and eye-height offsets; arg 1 resets the eye height	FORMAT.md:2727
-func	3	14920	draw_3d_view		JT 134; player position/facing (plus shake offsets while +$13C) into the view, then JT 194-197	FORMAT.md:2731
-func	3	17836	load_string_list		GetResource 'STR#' (id, count, dest); used for STR# 2010 / 2011 button labels	FORMAT.md:1786
-func	3	18778	find_control		_FindControl wrapper used by the Messages button click	FORMAT.md:1790
-func	3	24278			JT 143; contains @24450 / @24922, cited as the level load/unload calls to JT 184	FORMAT.md:2215
-func	3	24968	white_fade_steps		winning sequence: rebuilds the palette, (65535 - c) / 5 per entry	FORMAT.md:2691
-func	3	25096	white_fade_step		adds one white-fade step; AnimatePalette with ctSize + 1 entries (one past the end)	FORMAT.md:2695
-func	4	4	wrap_angle_512		JT 144 per inventory (docs say JT 331); wraps an angle into 0..511 by adding/subtracting $200	FORMAT.md:1368
-func	4	38	step_along_heading		JT 145; delta = table[facing] * speed >> 10 added to X/Y (player, creature walk, projectiles)	FORMAT.md:1358
-func	4	116	rotate_to_view		JT 146; world point to view: depth = (cos*dx + sin*dy) >> 10, lateral = (cos*dy - sin*dx) >> 10	FORMAT.md:2008
-func	4	266	build_trig_tables		JT 147; heap-fills the 512-word tables at A5 -$1A8E / -$1A92	FORMAT.md:2929
-func	4	1028	arctan_512		JT 148; arctangent returning 0..511 against table A5 -$1A96	FORMAT.md:1367
-func	4	1276	seed_random		JT 149; seeds the JT 150 LFSR (A5 -$1A98) from low-memory Time ($20C)	FORMAT.md:3059
-func	4	1304	random		JT 150; global RNG, 16-bit Galois LFSR taps $B400, seed A5 -$1A98	FORMAT.md:3058
-func	4	1362	octile_distance		JT 151; octile metric min + (max >> 1); player-step revert < $154	FORMAT.md:2943
-func	4	1466	alloc_world_buffers		JT 152; NewPtr $2398 -> A5 -$1A86, $41C2 -> -$1A82, $0B3C -> -$1A8A	FORMAT.md:1457
+func	2	18718	sound_hw_caps		reports multichannel and stereo capability	FORMAT.md:2946
+func	2	18830	sound_configure		applies the channel setting and stereo flag, reopening channels on change	FORMAT.md:2942
+func	2	18934	set_pitch_mode		JT 93; A5 -$1AB0 = 0 / 1 / 2 (half / normal / double rate on channels 1+)	FORMAT.md:2937
+func	2	18948	sound_open_channels		opens or disposes 1 or 3 sampled-sound channels, mono or stereo, with fallbacks	FORMAT.md:2946
+func	2	19326	sound_stop_all		JT 94; quiets and flushes every channel	FORMAT.md:2949
+func	2	19392	play_sound		JT 95; play_sound(id, channel, mode, distance, angle): random variant, mix, channel interrupt rule, pitch mode	FORMAT.md:2907
+func	2	19916	sound_channel_busy		JT 96; busy flag of channel n	FORMAT.md:2949
+func	2	19954	sound_done_callback		channel completion callback: clears the busy flag	FORMAT.md:2933
+func	2	19986	sound_evict_group		releases the least recently used sound group	FORMAT.md:2921
+func	2	20192	sound_load_group		loads snd id..id+4 (stops at the first missing) as one group	FORMAT.md:2913
+func	2	20388	sound_find_group		finds a loaded sound group by id	FORMAT.md:2913
+func	2	20440	sound_restore_rate		restores the sample rate patched into a channel's last sound	FORMAT.md:2931
+func	2	20496	sound_quiet_channel		quietCmd + flushCmd, clears busy	FORMAT.md:2930
+func	2	20580	sound_mix		loudness from distance (floor 32), left / right from the angle	FORMAT.md:2954
+func	3	1338	create_inventory_window		_NewCWindow, refCon $82; window ptr A5 -$1592	FORMAT.md:4339
+func	3	3032	cmd_examine		JT 99; Examine: modal popup with item picture, bold name, STR# 1001 text; MENU 131 item 6	FORMAT.md:1598
+func	3	3160	cmd_drop		JT 101; Drop command (inventory button, MENU 131 item 5)	FORMAT.md:4421
+func	3	3274	inventory_slot_selection		JT 102; inventory slot selection	FORMAT.md:4421
+func	3	6304	create_player_window		_NewCWindow, refCon $83; window ptr A5 -$1596	FORMAT.md:4340
+func	3	6988	draw_crystal_name		JT 105; Player window ready-crystal name (slot +$192), rect 130,52,232,64	FORMAT.md:4392
+func	3	7354	draw_health		JT 107; Player window Health bar/text from player +$60/+$62 via @7964	FORMAT.md:4390
+func	3	7530	draw_power		JT 108; Player window Power bar from +$194 vs crystal word 2 via @7964	FORMAT.md:4391
+func	3	7708	draw_proficiencies		JT 109; Player window proficiency rows via @9462 / @8762	FORMAT.md:4394
+func	3	7964	draw_stat_bar		Health/Power bar from raw pair plus '%d of %d' / '%d.%d of %d' text (/10)	FORMAT.md:4390
+func	3	8762	draw_player_panel_row		per-row Player window draw: headings, Progress sentence STR# 2013[4]/[5] (level +$84 height10 /10, score of 41, treasure), proficiency rows	FORMAT.md:1763
+func	3	9462	next_proficiency_row		walks player +$66 stride 6 skipping rank 0; returns STR# 2006 index and rank	FORMAT.md:1898
+func	3	9618	create_messages_window		_NewCWindow, refCon $81; window ptr A5 -$158E; loads STR# 2010 button labels @9946 (not a JT entry)	FORMAT.md:4338
+func	3	10176	messages_button_click		Messages REST/SEARCH/MAP click: _FindControl via @18778; part 1 -> JT 231, 2 -> JT 232, 3 -> JT 88	FORMAT.md:1791
+func	3	10240	post_message_beep		JT 111; plays 10040 on channel 2 and posts a message	FORMAT.md:2988
+func	3	10276	post_message		JT 112; append to the 20x80 message ring at A5 -$1680, index -$167C	FORMAT.md:4432
+func	3	10374	draw_clock		JT 113; Messages window clock: player +$06 + $113190 ticks, STR# 2009, format @10700	FORMAT.md:4397
+func	3	13312	create_view_window		_NewCWindow, refCon $80; window ptr A5 -$1586; view record -614/+409 stored @13656/@13664	FORMAT.md:4337
+func	3	14776	new_shake_offsets		JT 133; random facing (-7..8), x/y (-32..31) and eye-height offsets; arg 1 resets the eye height	FORMAT.md:2847
+func	3	14920	draw_3d_view		JT 134; player position/facing (plus shake offsets while +$13C) into the view, then JT 194-197	FORMAT.md:2851
+func	3	17836	load_string_list		GetResource 'STR#' (id, count, dest); used for STR# 2010 / 2011 button labels	FORMAT.md:1788
+func	3	18778	find_control		_FindControl wrapper used by the Messages button click	FORMAT.md:1792
+func	3	24278			JT 143; contains @24450 / @24922, cited as the level load/unload calls to JT 184	FORMAT.md:2217
+func	3	24968	white_fade_steps		winning sequence: rebuilds the palette, (65535 - c) / 5 per entry	FORMAT.md:2811
+func	3	25096	white_fade_step		adds one white-fade step; AnimatePalette with ctSize + 1 entries (one past the end)	FORMAT.md:2815
+func	4	4	wrap_angle_512		JT 144 per inventory (docs say JT 331); wraps an angle into 0..511 by adding/subtracting $200	FORMAT.md:1370
+func	4	38	step_along_heading		JT 145; delta = table[facing] * speed >> 10 added to X/Y (player, creature walk, projectiles)	FORMAT.md:1360
+func	4	116	rotate_to_view		JT 146; world point to view: depth = (cos*dx + sin*dy) >> 10, lateral = (cos*dy - sin*dx) >> 10	FORMAT.md:2010
+func	4	266	build_trig_tables		JT 147; heap-fills the 512-word tables at A5 -$1A8E / -$1A92	FORMAT.md:3049
+func	4	1028	arctan_512		JT 148; arctangent returning 0..511 against table A5 -$1A96	FORMAT.md:1369
+func	4	1276	seed_random		JT 149; seeds the JT 150 LFSR (A5 -$1A98) from low-memory Time ($20C)	FORMAT.md:3179
+func	4	1304	random		JT 150; global RNG, 16-bit Galois LFSR taps $B400, seed A5 -$1A98	FORMAT.md:3178
+func	4	1362	octile_distance		JT 151; octile metric min + (max >> 1); player-step revert < $154	FORMAT.md:3063
+func	4	1466	alloc_world_buffers		JT 152; NewPtr $2398 -> A5 -$1A86, $41C2 -> -$1A82, $0B3C -> -$1A8A	FORMAT.md:1459
 func	4	1566	cell_wall_word		JT 155; maps dir 0..7 to a cell wall word (current/neighbour edges, corner slots)	FORMAT.md:328
-func	4	1798	labyrinth_walls		pass 1 wall words from void adjacency (callback @5026); pass 2 corner table at A5 -$1A7E	FORMAT.md:3226
-func	4	3204	object_insert		JT 157; object table (world +$3D8, 500x16) insert	FORMAT.md:1539
-func	4	3328	object_free		JT 158; object table free: writes $FFFE to +$0E	FORMAT.md:1540
-func	4	3430	object_update		JT 159; object table update (creature walk write path)	FORMAT.md:1540
+func	4	1798	labyrinth_walls		pass 1 wall words from void adjacency (callback @5026); pass 2 corner table at A5 -$1A7E	FORMAT.md:3346
+func	4	3204	object_insert		JT 157; object table (world +$3D8, 500x16) insert	FORMAT.md:1541
+func	4	3328	object_free		JT 158; object table free: writes $FFFE to +$0E	FORMAT.md:1542
+func	4	3430	object_update		JT 159; object table update (creature walk write path)	FORMAT.md:1542
 func	4	3634	door_blocks		JT 161; door collision: blocks iff position > $200 (cmpi/bgt @3690) or command == 2	FORMAT.md:509
-func	4	3730	play_sound_at_object		JT 162; wrapper for JT 163	FORMAT.md:2836
-func	4	3772	play_sound_at		JT 163; distance (JT 151) and angle (arctan(player - source) - facing), then JT 95	FORMAT.md:2836
-func	4	3884	build_labyrinth		JT 164; level 13 load: fill void, carve a new maze (@6864), walls (@1798), clear the world block, exits, Violet Crystal, 20 Shocking Spheres, scenery	FORMAT.md:3200
-func	4	4386	arena_set_wave_type		JT 165; level 24: monster_list[1] = wave type from A5 -$1862, frequency $100	FORMAT.md:3153
-func	4	4428	arena_spawn_wave		JT 166; level 24: places the wave count on x 12..16, y 14..19, skipping (14,16)	FORMAT.md:3156
-func	4	4582	arena_exit_cell		JT 167; level 24 cell (14,13): 0 floor, 1 level change to exit (+$1A8 == 12); clears +$140 / +$13A	FORMAT.md:3157
-func	4	4752	labyrinth_decorate		5 in 8 empty floor cells get scenery $CE80 + random % 14	FORMAT.md:3247
-func	4	4900	labyrinth_is_solid		true if the cell is not floor (nibble != 1)	FORMAT.md:3203
-func	4	4956	labyrinth_set_cell		nibble 0 (void) or 1 (floor); object chain cleared	FORMAT.md:3206
-func	4	5026	labyrinth_wall_word		tag << 13 | $100 | (random & 1)	FORMAT.md:3226
-func	4	5266	labyrinth_make_exit		nibble 3, type_addl k, exit object; sets the arrival if exit k leads back	FORMAT.md:3238
-func	4	5402	labyrinth_spawn		20 Shocking Spheres (type 7) on random empty floor cells	FORMAT.md:3245
-func	4	5570	create_world_item		JT 168; creates a world item (t2, world +$25C) of an id on a cell	FORMAT.md:3094
-func	4	6262	clear_seen_map		JT 169; zeroes the 128-byte seen bitmap at world +$2318	FORMAT.md:3318
-func	4	6614	step_relative		JT 173; move a cell forward / sideways in direction 0 W, 1 S, 2 E, 3 N	FORMAT.md:3214
-func	4	6742	on_area_border		true if the cell is on the area's outer edge	FORMAT.md:3216
-func	4	6864	labyrinth_carve		randomised depth-first carver, own LFSR, runs of 2-3, loops 7 in 16	FORMAT.md:3209
-func	4	7470	labyrinth_open_loop		carves the next cell if the one beyond is already floor	FORMAT.md:3223
-func	4	7618	labyrinth_can_carve		next cell inside; two-ahead, its sides and the next cell all solid	FORMAT.md:3216
-func	4	7854	labyrinth_fill		sets every cell of the area through the set-cell callback	FORMAT.md:3206
-func	4	7930	labyrinth_push		push a direction on the carve stack	FORMAT.md:3211
-func	4	7956	labyrinth_pop		pop a direction; -1 when empty	FORMAT.md:3211
-func	4	7990	labyrinth_rng		16-bit Galois LFSR, taps $B400, returns state & $7FFF	FORMAT.md:3210
-func	5	42	copy_rect_longs		JT 176; long-copy blit, width/4 longs per row plus dest skip; s1 overlay patch from @2030, no transparency	FORMAT.md:1147
-func	5	94	alloc_render_tables		JT 177; render allocations incl. shape cache $400 (@108) and floor/ceiling table $1000 (@168)	FORMAT.md:2321
-func	5	484	build_snapshot_remap		JT 178; copies band 9 of A5 -$17BA and blacks out $6A..$79 in a 256-byte remap for a 2D CopyBits snapshot	FORMAT.md:2240
-func	5	546	build_floor_ceiling_table		JT 179; fills the A5 -$17FA scanline table (fade / black band / fade) via @4742	FORMAT.md:2325
+func	4	3730	play_sound_at_object		JT 162; wrapper for JT 163	FORMAT.md:2956
+func	4	3772	play_sound_at		JT 163; distance (JT 151) and angle (arctan(player - source) - facing), then JT 95	FORMAT.md:2956
+func	4	3884	build_labyrinth		JT 164; level 13 load: fill void, carve a new maze (@6864), walls (@1798), clear the world block, exits, Violet Crystal, 20 Shocking Spheres, scenery	FORMAT.md:3320
+func	4	4386	arena_set_wave_type		JT 165; level 24: monster_list[1] = wave type from A5 -$1862, frequency $100	FORMAT.md:3273
+func	4	4428	arena_spawn_wave		JT 166; level 24: places the wave count on x 12..16, y 14..19, skipping (14,16)	FORMAT.md:3276
+func	4	4582	arena_exit_cell		JT 167; level 24 cell (14,13): 0 floor, 1 level change to exit (+$1A8 == 12); clears +$140 / +$13A	FORMAT.md:3277
+func	4	4752	labyrinth_decorate		5 in 8 empty floor cells get scenery $CE80 + random % 14	FORMAT.md:3367
+func	4	4900	labyrinth_is_solid		true if the cell is not floor (nibble != 1)	FORMAT.md:3323
+func	4	4956	labyrinth_set_cell		nibble 0 (void) or 1 (floor); object chain cleared	FORMAT.md:3326
+func	4	5026	labyrinth_wall_word		tag << 13 | $100 | (random & 1)	FORMAT.md:3346
+func	4	5266	labyrinth_make_exit		nibble 3, type_addl k, exit object; sets the arrival if exit k leads back	FORMAT.md:3358
+func	4	5402	labyrinth_spawn		20 Shocking Spheres (type 7) on random empty floor cells	FORMAT.md:3365
+func	4	5570	create_world_item		JT 168; creates a world item (t2, world +$25C) of an id on a cell	FORMAT.md:3214
+func	4	6262	clear_seen_map		JT 169; zeroes the 128-byte seen bitmap at world +$2318	FORMAT.md:3438
+func	4	6410	floor_texture_set		JT 170; per-level floor/ceiling resource (195-202) for the switched-off textured floor	FORMAT.md:1259
+func	4	6614	step_relative		JT 173; move a cell forward / sideways in direction 0 W, 1 S, 2 E, 3 N	FORMAT.md:3334
+func	4	6742	on_area_border		true if the cell is on the area's outer edge	FORMAT.md:3336
+func	4	6864	labyrinth_carve		randomised depth-first carver, own LFSR, runs of 2-3, loops 7 in 16	FORMAT.md:3329
+func	4	7470	labyrinth_open_loop		carves the next cell if the one beyond is already floor	FORMAT.md:3343
+func	4	7618	labyrinth_can_carve		next cell inside; two-ahead, its sides and the next cell all solid	FORMAT.md:3336
+func	4	7854	labyrinth_fill		sets every cell of the area through the set-cell callback	FORMAT.md:3326
+func	4	7930	labyrinth_push		push a direction on the carve stack	FORMAT.md:3331
+func	4	7956	labyrinth_pop		pop a direction; -1 when empty	FORMAT.md:3331
+func	4	7990	labyrinth_rng		16-bit Galois LFSR, taps $B400, returns state & $7FFF	FORMAT.md:3330
+func	5	4	remap_bytes		in place: p[i] = table[p[i]] over a count	FORMAT.md:1078
+func	5	42	copy_rect_longs		JT 176; long-copy blit, width/4 longs per row plus dest skip; s1 overlay patch from @2030, no transparency	FORMAT.md:1149
+func	5	94	alloc_render_tables		JT 177; render allocations incl. shape cache $400 (@108) and floor/ceiling table $1000 (@168)	FORMAT.md:2324
+func	5	484	build_snapshot_remap		JT 178; copies band 9 of A5 -$17BA and blacks out $6A..$79 in a 256-byte remap for a 2D CopyBits snapshot	FORMAT.md:2242
+func	5	546	build_floor_ceiling_table		JT 179; fills the A5 -$17FA scanline table (fade / black band / fade) via @4742	FORMAT.md:2328
 func	5	1138	shape_cache_sync		JT 184; releases/loads .256 cache slots (A5 -$17B6) via @4892; rebuilds shade tables	FORMAT.md:694
 func	5	1454	unpack_object_descriptor		unpacks an object/pillar shape descriptor; s1 +$8 width, +$A height, +$C lift	FORMAT.md:664
 func	5	1618	unpack_wall_descriptor		unpacks a 16-bit wall descriptor (s1 7 bits, selector 6, tag 3); overlay blit test @2030	FORMAT.md:663
-func	5	2170	shape_pixmap		JT 186; the scratch PixMap (A5 -$17D2) set up for one image id ($DF00 | n is tile n of resource 190)	FORMAT.md:3365
-func	5	2590	set_game_palette		JT 187; A5 -$17A4: 0 shows the true palette (dialogs), 1 the working one	FORMAT.md:2721
-func	5	2986	collect_color_runs		collects unique 6-byte RGB records of every loaded .256 into runs (shade generation)	FORMAT.md:2209
-func	5	3884	group_color_runs		groups collected RGB records into runs for the shade tables	FORMAT.md:2211
-func	5	4044	build_shade_table		shade table generation: out[band][i] = i + ((N-1-off)*band)/14, band 15 forced to $0F	FORMAT.md:2196
-func	5	4332	fill_shade_bank		fills the $1000 remap banks with a divide by 15 and a window origin	FORMAT.md:2222
-func	5	4742	fade_scanline_fill		floor/ceiling fade fill: dithered longs of $6A..$78 / $0F using A5 -$17F6	FORMAT.md:2339
+func	5	2170	shape_pixmap		JT 186; the scratch PixMap (A5 -$17D2) set up for one image id ($DF00 | n is tile n of resource 190)	FORMAT.md:3485
+func	5	2590	set_game_palette		JT 187; A5 -$17A4: 0 shows the true palette (dialogs), 1 the working one	FORMAT.md:2841
+func	5	2986	collect_color_runs		collects unique 6-byte RGB records of every loaded .256 into runs (shade generation)	FORMAT.md:2211
+func	5	3670	remap_shape_colours		load remap: colour-table entries to palette slots, header +$12 index to 0, pixels rewritten	FORMAT.md:1077
+func	5	3884	group_color_runs		groups collected RGB records into runs for the shade tables	FORMAT.md:2213
+func	5	4044	build_shade_table		shade table generation: out[band][i] = i + ((N-1-off)*band)/14, band 15 forced to $0F	FORMAT.md:2198
+func	5	4332	fill_shade_bank		fills the $1000 remap banks with a divide by 15 and a window origin	FORMAT.md:2224
+func	5	4742	fade_scanline_fill		floor/ceiling fade fill: dithered longs of $6A..$78 / $0F using A5 -$17F6	FORMAT.md:2342
 func	5	4892	load_256		.256 resource loader (GetResource), decompresses via CODE 8 @2206	FORMAT.md:697
-func	5	5038	draw_sprite		objects, directions 0-3: per-column scale table, linear v, one shade band, texel 0 skipped	FORMAT.md:2576
-func	5	5708	draw_wall_span		wall span drawer: shade band from octagonal depth, LFSR dither seeded from A5 -$17A0	FORMAT.md:2601
-func	5	6398	draw_decal_wall		wall span whose shape has a decal layer: decal texel 0 shows the base tile	FORMAT.md:2534
-func	5	7282	fill_floor_ceiling_span		floor and ceiling above and below one wall span	FORMAT.md:2505
-func	5	7536	fill_floor_ceiling_gap		floor and ceiling across x where no wall covers; reads A5 -$17FA	FORMAT.md:2504
-func	5	7806	edge_step_init		16.16 DDA from (x0, y0) to (x1, y1) for a span's top or bottom edge	FORMAT.md:2517
-func	5	7906	edge_step		advance the edge DDA one column (rounded y)	FORMAT.md:2517
-func	5	7998	wall_column_pixels_2x		low-detail twin of @8128 (2x2 blocks)	FORMAT.md:2590
-func	5	8128	wall_column_pixels		one wall column: texel by 16.16 v, band row or next by LFSR vs fraction	FORMAT.md:2532
-func	5	8230	wall_column_unshaded_2x		low-detail twin of @8298	FORMAT.md:2587
-func	5	8298	wall_column_unshaded		wall column with band row 0 only	FORMAT.md:2587
-func	5	8346	decal_column_pixels		decal wall column: decal texel 0 falls back to the base tile	FORMAT.md:2572
-func	5	8470	decal_column_pixels_2x		low-detail twin of @8346	FORMAT.md:2572
-func	5	8624	sprite_rows		sprite rows through the x table; texel 0 skipped; dithered band	FORMAT.md:2581
-func	5	8746	sprite_rows_2x		low-detail twin of @8624	FORMAT.md:2590
-func	5	8908	sprite_rows_translucent		texels 1-15 remap the pixel behind (table[texel*256 + pixel]); 16+ draw	FORMAT.md:2581
-func	5	9054	sprite_rows_translucent_2x		low-detail twin of @8908	FORMAT.md:2590
-func	5	10340	build_span_list		JT 195; walks cells (@12052) and fills the span list	FORMAT.md:2495
-func	5	11164	rasterise_spans		JT 197; sorts spans, fills floor/ceiling, draws each span	FORMAT.md:2501
-func	5	12052	cell_walk_bfs		per-cell walk: unbounded 4-way BFS, visited bitset A5 -$2EA; tag-0 emit gates @12188-@12336	FORMAT.md:2411
+func	5	5038	draw_sprite		objects, directions 0-3: per-column scale table, linear v, one shade band, texel 0 skipped	FORMAT.md:2695
+func	5	5708	draw_wall_span		wall span drawer: shade band from octagonal depth, LFSR dither seeded from A5 -$17A0	FORMAT.md:2721
+func	5	6398	draw_decal_wall		wall span whose shape has a decal layer: decal texel 0 shows the base tile	FORMAT.md:2653
+func	5	7282	fill_floor_ceiling_span		floor and ceiling above and below one wall span	FORMAT.md:2624
+func	5	7536	fill_floor_ceiling_gap		floor and ceiling across x where no wall covers; reads A5 -$17FA	FORMAT.md:2623
+func	5	7806	edge_step_init		16.16 DDA from (x0, y0) to (x1, y1) for a span's top or bottom edge	FORMAT.md:2636
+func	5	7906	edge_step		advance the edge DDA one column (rounded y)	FORMAT.md:2636
+func	5	7998	wall_column_pixels_2x		low-detail twin of @8128 (2x2 blocks)	FORMAT.md:2710
+func	5	8128	wall_column_pixels		one wall column: texel by 16.16 v, band row or next by LFSR vs fraction	FORMAT.md:2651
+func	5	8230	wall_column_unshaded_2x		low-detail twin of @8298	FORMAT.md:2707
+func	5	8298	wall_column_unshaded		wall column with band row 0 only	FORMAT.md:2707
+func	5	8346	decal_column_pixels		decal wall column: decal texel 0 falls back to the base tile	FORMAT.md:2691
+func	5	8470	decal_column_pixels_2x		low-detail twin of @8346	FORMAT.md:2691
+func	5	8624	sprite_rows		sprite rows through the x table; texel 0 skipped; dithered band	FORMAT.md:2701
+func	5	8746	sprite_rows_2x		low-detail twin of @8624	FORMAT.md:2710
+func	5	8908	sprite_rows_translucent		texels 1-15 remap the pixel behind (table[texel*256 + pixel]); 16+ draw	FORMAT.md:2701
+func	5	9054	sprite_rows_translucent_2x		low-detail twin of @8908	FORMAT.md:2710
+func	5	10206	build_view_triangle		JT 194; eye plus two points view+$2C along facing +/- view+$1E (JT 145)	FORMAT.md:2443
+func	5	10340	build_span_list		JT 195; view triangle -> per-row cell ranges, then the cell walk (@12052)	FORMAT.md:2450
+func	5	10836	trim_occluded_spans		JT 196; trims later spans to the columns outside each nearer wall; one side kept when straddling	FORMAT.md:2491
+func	5	11164	rasterise_spans		JT 197; sorts spans, fills floor/ceiling, draws each span	FORMAT.md:2620
+func	5	12052	cell_walk_bfs		4-way BFS inside the triangle rows, never stepping back; corner faces, wall faces, chamfer diagonals; sorts spans by depth	FORMAT.md:2465
 func	5	13440	draw_wall_face		places a wall face as a tag span on a cell edge (also @13722, chamfer @13550); secret doors drawn through it	FORMAT.md:567
-func	5	14006	project_face_span		projects a face to a screen span (screen X @14178); sets span+$18 = 0, +$1C = $10000	FORMAT.md:2291
-func	5	15578	span_compare		qsort comparator: type; walls by left x; objects far to near by mean depth	FORMAT.md:2501
-func	5	15682	clip_face		near plane 51 and side planes (view+$30); drops faces outside	FORMAT.md:2509
-func	5	16030	clip_to_side_plane		moves an endpoint onto a side plane; returns the fraction kept	FORMAT.md:2512
-func	5	16202	draw_door		nibble-2 door leaf: three quads (+256 face, +768 face, leading cap) via @14006	FORMAT.md:2291
-func	5	16912			Per-cell dispatch target for sector nibble 3; role not stated	FORMAT.md:2421
-func	5	17146	draw_secret_door		nibble-5 secret door, drawn as a normal wall via @13440	FORMAT.md:2422
-func	5	17190	draw_cell_dispatch		per-cell draw dispatcher by sector nibble, then the object chain from sector+$C; billboard extents @17522-@17650	FORMAT.md:1982
-func	5	17892	draw_weapon_overlay		first-person weapon overlay, descriptor $C000 | (w2 << 7) | frame, bottom-centre of the view	FORMAT.md:2450
-func	5	18076	init_palette_effects		allocates the 1,548-byte effect state (A5 -$171C) and the RestoreEntries index list (A5 -$1720)	FORMAT.md:2626
-func	5	18174	fade_palette		JT 199(in, duration): duration/4 steps, each held 4 ticks, to or from black (A5 -$656)	FORMAT.md:2674
-func	5	18592	set_tint_mode		JT 200; tint mode (1 = IR goggles), cancels any flash	FORMAT.md:2776
-func	5	18616	screen_effect_running		JT 201; flash on or view shake (+$13C) running	FORMAT.md:2718
-func	5	18650	apply_tint_mode		JT 202; sets the tint mode and shows it at once	FORMAT.md:2777
-func	5	18678	start_flash		JT 203(type, amount); type 7 is the view shake (JT 251); else sets the flash and shows it (JT 205)	FORMAT.md:2700
-func	5	18786	flash_tick		JT 204; every 8 ticks while A5 -$17A4: one step of the flash back; then the clean palette	FORMAT.md:2712
-func	5	18984	show_palette		JT 205; rebuilds (JT 206) and AnimatePalette entries 1..ctSize	FORMAT.md:2623
-func	5	19096	build_palette		JT 206; working palette from the true one: IR tint, flash by type, per-entry step back	FORMAT.md:2654
-func	6	4	is_container		JT 207; catalog w6 > 0	FORMAT.md:1571
-func	6	50	is_open_container		JT 208; JT 207 AND state bit 1 (open/expanded)	FORMAT.md:3392
-func	6	106	format_inventory_line		JT 209; inventory line: STR# 2000 name, magazine ' (x%d)' or STR# 2008[0], class suffix	FORMAT.md:3410
-func	6	418	item_treasure		returns catalog w5 (treasure)	FORMAT.md:1570
-func	6	448	item_points		returns catalog w2 (points)	FORMAT.md:1567
-func	6	478	item_weight		returns catalog w3 (weight, 1/28 kg)	FORMAT.md:1568
-func	6	508	item_bulk		returns catalog w4 (bulk); dead w1==1 branch adds record +$4	FORMAT.md:1569
-func	6	578	item_sprite_descriptor		JT 211; (w0 & $7F) | $C000 sprite descriptor	FORMAT.md:1565
-func	6	616	can_insert		container insert gate: @794 compatibility and w6 >= fill + bulk; Cedar Box admit list	FORMAT.md:1616
-func	6	794	item_accepts		catalog w7 compatibility: exact id, $FFFF any, $FFFA ids 53-55, $FFFB ids 58-60	FORMAT.md:1572
-func	6	898	inventory_move		JT 212; inventory move/insert (also loads/unloads magazines); calls @616 then @7314	FORMAT.md:1831
-func	6	1252	toggle_container_open		JT 213; eor.w #2 on record state (open/expanded)	FORMAT.md:3380
-func	6	1534	use_item		JT 214; Use by catalog w1 class: potions, Easter Egg, ready weapon/crystal, Map, Nuclear Device, Radio Beacon, Alien Pipes, worn toggles	FORMAT.md:2974
-func	6	3010	drop_item		JT 215; drop: @8206 with multiplier -1 (@3164)	FORMAT.md:1567
-func	6	3416	pickup_item		JT 216; pickup copies the t2 record; @8206 with multiplier +1 (@3686)	FORMAT.md:1567
-func	6	3870	format_weight		JT 217; weight display: sum w3 / 28 via _FP68K, STR# 2016 '%3.2f kg'	FORMAT.md:1600
-func	6	4240	total_inventory_weight		walks the tree from player +$33A with callback @5634 (add w3)	FORMAT.md:1601
-func	6	4284	container_fill		current fill: sum of @508 bulk over children	FORMAT.md:1616
-func	6	4354	item_treasure_total		accumulates w5 (children included when w6 > 0) via @5758	FORMAT.md:1570
-func	6	4492	count_visible_rows		JT 219; inventory visible-row count via callback @5788	FORMAT.md:3390
-func	6	4666	find_parent		JT 221; inventory find-parent (not delete)	FORMAT.md:3520
-func	6	4764	inventory_row_depth		JT 223; nesting depth for indent (depth+1)*18 via @5974	FORMAT.md:3397
-func	6	4800	find_item_by_id		JT 224(id, flag): walk inventory for an item id; flag 1 = do not descend	FORMAT.md:1867
-func	6	5098	cedar_box_clone		JT 227; Cedar Box clone from player +$146/+$148 into box 8 (sibling overwrite)	FORMAT.md:1802
-func	6	5590	walk_inventory_from		inventory walker entry starting at a record's +$4 child	FORMAT.md:1603
-func	6	5634	weight_sum_cb		walker callback: add catalog w3	FORMAT.md:1602
-func	6	5690	bulk_sum_cb		walker callback: add @508 bulk over children	FORMAT.md:1569
-func	6	5758	treasure_sum_cb		walker callback: accumulate catalog w5	FORMAT.md:1570
-func	6	5788	count_visible_row_cb		JT 219 callback: count a visible row, stop descent unless JT 208	FORMAT.md:3390
-func	6	5838	walk_inventory_tree		default tree walker: +$4 children then +$6 siblings; descends on JT 207	FORMAT.md:4434
-func	6	5974	count_depth_walk		counts depth, descending only into expanded containers (JT 223)	FORMAT.md:3397
-func	6	6098	inventory_unlink		inventory tree unlink	FORMAT.md:3516
-func	6	6354	inventory_add		JT 229; inventory tree add/link (first child via word 2, else last sibling word 3)	FORMAT.md:3516
-func	6	6874	lead_box_gemstone_cb		walker callback: target id 32 AND node id 10 AND state bit 1 clear	FORMAT.md:4450
-func	6	7314	cedar_box_remember		on insert into id 8: player +$146 = id, +$148 = word 2, +$144 = 3600	FORMAT.md:1832
-func	6	7620	cmd_rest		JT 231; Rest: refusal checks, then JT 108, JT 105, JT 84	FORMAT.md:1844
-func	6	7766	cmd_search		JT 232; Search (Messages button part 2, Actions menu)	FORMAT.md:1791
-func	6	7820	take_level_change		change level through the player's nibble-3 cell and its level_change_list entry	FORMAT.md:3000
+func	5	14006	project_face_span		projects a face to a screen span (screen X @14178); sets span+$18 = 0, +$1C = $10000	FORMAT.md:2293
+func	5	14858	edge_x_at_y		x of an edge chain at a y (16-bit products, 32-bit divide)	FORMAT.md:2458
+func	5	14962	split_triangle_edges		y-sorted triangle -> left and right edge chains	FORMAT.md:2454
+func	5	15526	compare_point_y		sort comparator: point y	FORMAT.md:2452
+func	5	15550	compare_span_depth		sort comparator: span mean depth (+$C), near first	FORMAT.md:2488
+func	5	15578	span_compare		qsort comparator: type; walls by left x; objects far to near by mean depth	FORMAT.md:2620
+func	5	15682	clip_face		near plane 51 and side planes (view+$30); drops faces outside	FORMAT.md:2628
+func	5	16030	clip_to_side_plane		moves an endpoint onto a side plane; returns the fraction kept	FORMAT.md:2631
+func	5	16202	draw_door		nibble-2 door leaf: three quads (+256 face, +768 face, leading cap) via @14006	FORMAT.md:2293
+func	5	16912			Per-cell dispatch target for sector nibble 3; role not stated	FORMAT.md:2535
+func	5	17146	draw_secret_door		nibble-5 secret door, drawn as a normal wall via @13440	FORMAT.md:2536
+func	5	17190	draw_cell_dispatch		per-cell draw dispatcher by sector nibble, then the object chain from sector+$C; billboard extents @17522-@17650	FORMAT.md:1984
+func	5	17892	draw_weapon_overlay		first-person weapon overlay, descriptor $C000 | (w2 << 7) | frame, bottom-centre of the view	FORMAT.md:2564
+func	5	18076	init_palette_effects		allocates the 1,548-byte effect state (A5 -$171C) and the RestoreEntries index list (A5 -$1720)	FORMAT.md:2746
+func	5	18174	fade_palette		JT 199(in, duration): duration/4 steps, each held 4 ticks, to or from black (A5 -$656)	FORMAT.md:2794
+func	5	18592	set_tint_mode		JT 200; tint mode (1 = IR goggles), cancels any flash	FORMAT.md:2896
+func	5	18616	screen_effect_running		JT 201; flash on or view shake (+$13C) running	FORMAT.md:2838
+func	5	18650	apply_tint_mode		JT 202; sets the tint mode and shows it at once	FORMAT.md:2897
+func	5	18678	start_flash		JT 203(type, amount); type 7 is the view shake (JT 251); else sets the flash and shows it (JT 205)	FORMAT.md:2820
+func	5	18786	flash_tick		JT 204; every 8 ticks while A5 -$17A4: one step of the flash back; then the clean palette	FORMAT.md:2832
+func	5	18984	show_palette		JT 205; rebuilds (JT 206) and AnimatePalette entries 1..ctSize	FORMAT.md:2743
+func	5	19096	build_palette		JT 206; working palette from the true one: IR tint, flash by type, per-entry step back	FORMAT.md:2774
+func	5	19976	draw_floor_texture		textured floor/ceiling rows (one 128x128 tile per cell, band per row); unreachable: JT 197 clears d7 first	FORMAT.md:2405
+func	6	4	is_container		JT 207; catalog w6 > 0	FORMAT.md:1573
+func	6	50	is_open_container		JT 208; JT 207 AND state bit 1 (open/expanded)	FORMAT.md:3512
+func	6	106	format_inventory_line		JT 209; inventory line: STR# 2000 name, magazine ' (x%d)' or STR# 2008[0], class suffix	FORMAT.md:3530
+func	6	418	item_treasure		returns catalog w5 (treasure)	FORMAT.md:1572
+func	6	448	item_points		returns catalog w2 (points)	FORMAT.md:1569
+func	6	478	item_weight		returns catalog w3 (weight, 1/28 kg)	FORMAT.md:1570
+func	6	508	item_bulk		returns catalog w4 (bulk); dead w1==1 branch adds record +$4	FORMAT.md:1571
+func	6	578	item_sprite_descriptor		JT 211; (w0 & $7F) | $C000 sprite descriptor	FORMAT.md:1567
+func	6	616	can_insert		container insert gate: @794 compatibility and w6 >= fill + bulk; Cedar Box admit list	FORMAT.md:1618
+func	6	794	item_accepts		catalog w7 compatibility: exact id, $FFFF any, $FFFA ids 53-55, $FFFB ids 58-60	FORMAT.md:1574
+func	6	898	inventory_move		JT 212; inventory move/insert (also loads/unloads magazines); calls @616 then @7314	FORMAT.md:1833
+func	6	1252	toggle_container_open		JT 213; eor.w #2 on record state (open/expanded)	FORMAT.md:3500
+func	6	1534	use_item		JT 214; Use by catalog w1 class: potions, Easter Egg, ready weapon/crystal, Map, Nuclear Device, Radio Beacon, Alien Pipes, worn toggles	FORMAT.md:3094
+func	6	3010	drop_item		JT 215; drop: @8206 with multiplier -1 (@3164)	FORMAT.md:1569
+func	6	3416	pickup_item		JT 216; pickup copies the t2 record; @8206 with multiplier +1 (@3686)	FORMAT.md:1569
+func	6	3870	format_weight		JT 217; weight display: sum w3 / 28 via _FP68K, STR# 2016 '%3.2f kg'	FORMAT.md:1602
+func	6	4240	total_inventory_weight		walks the tree from player +$33A with callback @5634 (add w3)	FORMAT.md:1603
+func	6	4284	container_fill		current fill: sum of @508 bulk over children	FORMAT.md:1618
+func	6	4354	item_treasure_total		accumulates w5 (children included when w6 > 0) via @5758	FORMAT.md:1572
+func	6	4492	count_visible_rows		JT 219; inventory visible-row count via callback @5788	FORMAT.md:3510
+func	6	4666	find_parent		JT 221; inventory find-parent (not delete)	FORMAT.md:3640
+func	6	4764	inventory_row_depth		JT 223; nesting depth for indent (depth+1)*18 via @5974	FORMAT.md:3517
+func	6	4800	find_item_by_id		JT 224(id, flag): walk inventory for an item id; flag 1 = do not descend	FORMAT.md:1869
+func	6	5098	cedar_box_clone		JT 227; Cedar Box clone from player +$146/+$148 into box 8 (sibling overwrite)	FORMAT.md:1804
+func	6	5590	walk_inventory_from		inventory walker entry starting at a record's +$4 child	FORMAT.md:1605
+func	6	5634	weight_sum_cb		walker callback: add catalog w3	FORMAT.md:1604
+func	6	5690	bulk_sum_cb		walker callback: add @508 bulk over children	FORMAT.md:1571
+func	6	5758	treasure_sum_cb		walker callback: accumulate catalog w5	FORMAT.md:1572
+func	6	5788	count_visible_row_cb		JT 219 callback: count a visible row, stop descent unless JT 208	FORMAT.md:3510
+func	6	5838	walk_inventory_tree		default tree walker: +$4 children then +$6 siblings; descends on JT 207	FORMAT.md:4554
+func	6	5974	count_depth_walk		counts depth, descending only into expanded containers (JT 223)	FORMAT.md:3517
+func	6	6098	inventory_unlink		inventory tree unlink	FORMAT.md:3636
+func	6	6354	inventory_add		JT 229; inventory tree add/link (first child via word 2, else last sibling word 3)	FORMAT.md:3636
+func	6	6874	lead_box_gemstone_cb		walker callback: target id 32 AND node id 10 AND state bit 1 clear	FORMAT.md:4570
+func	6	7314	cedar_box_remember		on insert into id 8: player +$146 = id, +$148 = word 2, +$144 = 3600	FORMAT.md:1834
+func	6	7620	cmd_rest		JT 231; Rest: refusal checks, then JT 108, JT 105, JT 84	FORMAT.md:1846
+func	6	7766	cmd_search		JT 232; Search (Messages button part 2, Actions menu)	FORMAT.md:1793
+func	6	7820	take_level_change		change level through the player's nibble-3 cell and its level_change_list entry	FORMAT.md:3120
 func	6	8056	speak_with_crystal		JT 234; on a corpse sector (nibble 6, addl < $80) runs JT 92 for that corpse	FORMAT.md:821
-func	6	8206	apply_item_score		pickup/drop: player +$0A += w2, +$0C += w5 * multiplier	FORMAT.md:1308
-func	6	8402	add_proficiency_xp		JT 235; adds hit damage to +$66 XP and promotes rank against A5 -$A2C	FORMAT.md:1902
-func	6	8682	apply_damage		JT 237; damage to the PLAYER (class, amount, sound, cause); +$140 shield absorbs any class but -1; class 4 poisons	FORMAT.md:3794
-func	6	9046	shade_divisor		JT 239; view+$14: 7 IR goggles, 5 flashlight, else 3	FORMAT.md:2184
-func	7	4	creature_def		JT 240; reads the creature catalog A5 -$104A, stride $5C	FORMAT.md:1630
-func	7	190	draw_wake		JT 242; renderer calls it per drawn creature; wakes within $A00; gated on A5 -$1BCA	FORMAT.md:4048
-func	7	354	step_creature_projectiles		steps the creature projectile list (player +$2DA, cap 6); frame periods vs catalog +$58/+$5A	FORMAT.md:3839
-func	7	1188	creature_tick		creature tick; state dispatch (states 0-4) at @1434, jmp table @1462; clears pain bit @1226	FORMAT.md:3996
-func	7	1938	creature_mark_repath_all		JT 244; sets path-dirty and $3 = $FF on every active creature (level load)	FORMAT.md:4082
-func	7	2002	hitscan		player hitscan; hit applied by @2536 the same tick	FORMAT.md:3709
-func	7	2536	creature_apply_hit		applies a hitscan hit; with catalog +$0C and pain bit enters state 3	FORMAT.md:3709
-func	7	3242	creature_proximity_revert		reverts a player step that moves within $154 of a creature (gated by A5 -$1BCA)	FORMAT.md:2939
-func	7	3578	wake_creatures		JT 245; creature wake by Manhattan distance (JT 331); radius $2000 / $0A00	FORMAT.md:4038
-func	7	3922	stalker_catalog_poke		JT 246; type 14 immunity +$08: $FFFF on every level load, $FF3F (guns hurt) when last of level 24's twelfth wave	FORMAT.md:3158
-func	7	4288	creature_attack		creature attack when runtime +$08 > catalog +$36: melee if +$38 != 0, else projectile @8964	FORMAT.md:4167
-func	7	4878			Docs: hit half-extents 113 vs creature, 256 vs player; catalog +$52 is its argument	FORMAT.md:3841
-func	7	5450	los_ray		attack line of sight; stops only on nibble 0 (void) and 7 (pillar), not doors	FORMAT.md:4051
-func	7	5886			Contains @5998, which writes state $80 at creature activation (spawn)	FORMAT.md:4022
-func	7	6134	creature_deactivate		marks object +$A with $8000 and compacts player +$218	FORMAT.md:4067
-func	7	6460	creature_walk_anim		walk / anim body for creature states 0 and 1	FORMAT.md:3997
+func	6	8206	apply_item_score		pickup/drop: player +$0A += w2, +$0C += w5 * multiplier	FORMAT.md:1310
+func	6	8402	add_proficiency_xp		JT 235; adds hit damage to +$66 XP and promotes rank against A5 -$A2C	FORMAT.md:1904
+func	6	8682	apply_damage		JT 237; damage to the PLAYER (class, amount, sound, cause); +$140 shield absorbs any class but -1; class 4 poisons	FORMAT.md:3914
+func	6	9046	shade_divisor		JT 239; view+$14: 7 IR goggles, 5 flashlight, else 3	FORMAT.md:2186
+func	7	4	creature_def		JT 240; reads the creature catalog A5 -$104A, stride $5C	FORMAT.md:1632
+func	7	190	draw_wake		JT 242; renderer calls it per drawn creature; wakes within $A00; gated on A5 -$1BCA	FORMAT.md:4168
+func	7	354	step_creature_projectiles		steps the creature projectile list (player +$2DA, cap 6); frame periods vs catalog +$58/+$5A	FORMAT.md:3959
+func	7	1188	creature_tick		creature tick; state dispatch (states 0-4) at @1434, jmp table @1462; clears pain bit @1226	FORMAT.md:4116
+func	7	1938	creature_mark_repath_all		JT 244; sets path-dirty and $3 = $FF on every active creature (level load)	FORMAT.md:4202
+func	7	2002	hitscan		player hitscan; hit applied by @2536 the same tick	FORMAT.md:3829
+func	7	2536	creature_apply_hit		applies a hitscan hit; with catalog +$0C and pain bit enters state 3	FORMAT.md:3829
+func	7	3242	creature_proximity_revert		reverts a player step that moves within $154 of a creature (gated by A5 -$1BCA)	FORMAT.md:3059
+func	7	3578	wake_creatures		JT 245; creature wake by Manhattan distance (JT 331); radius $2000 / $0A00	FORMAT.md:4158
+func	7	3922	stalker_catalog_poke		JT 246; type 14 immunity +$08: $FFFF on every level load, $FF3F (guns hurt) when last of level 24's twelfth wave	FORMAT.md:3278
+func	7	4288	creature_attack		creature attack when runtime +$08 > catalog +$36: melee if +$38 != 0, else projectile @8964	FORMAT.md:4287
+func	7	4878			Docs: hit half-extents 113 vs creature, 256 vs player; catalog +$52 is its argument	FORMAT.md:3961
+func	7	5450	los_ray		attack line of sight; stops only on nibble 0 (void) and 7 (pillar), not doors	FORMAT.md:4171
+func	7	5886			Contains @5998, which writes state $80 at creature activation (spawn)	FORMAT.md:4142
+func	7	6134	creature_deactivate		marks object +$A with $8000 and compacts player +$218	FORMAT.md:4187
+func	7	6460	creature_walk_anim		walk / anim body for creature states 0 and 1	FORMAT.md:4117
 func	7	6976	creature_walk_write		creature walk write path -> JT 159; no door test; sector = raw >> 10	FORMAT.md:521
-func	7	7284	creature_set_heading		JT 17 to the next waypoint, then heading +$A = JT 148 toward its centre; route end sets $3 = $FF	FORMAT.md:4131
-func	7	7392	creature_move_allowed		refuses a creature step only for another creature within octile 340, the player within 425, or a Green Ooze while poisoned; no wall test	FORMAT.md:4123
-func	7	8076	creature_set_state		writes state, preserving bit 7: ($2 & $80) | new_state	FORMAT.md:4022
-func	7	8280	creature_remove		removes a dead creature's slot (state 4)	FORMAT.md:4015
-func	7	8964	spawn_creature_projectile		spawns a creature projectile (player +$2DA, stride 16, cap 6)	FORMAT.md:3836
-func	7	9242	world_tick		JT 248; main-loop tick: fire @16404, timed-effects pulse, door/creature/projectile dt	FORMAT.md:1860
-func	7	9428	rest_tick		JT 249; rest step every 60 ticks: player +$12E += $6270, heal, @12696 flag 1, respawn @14300	FORMAT.md:1853
-func	7	9670	enter_cell		JT 250; player entered a new cell: wake/path flags (@11344), seen-map flood (@10116), pickup (@13632), respawn (@14254), then the cell type: trigger, level change, save	FORMAT.md:3284
-func	7	10116	mark_seen_flood		automap: cone flood from the player's cell, light-1 steps deep, marks the world +$2318 bitmap	FORMAT.md:3284
+func	7	7284	creature_set_heading		JT 17 to the next waypoint, then heading +$A = JT 148 toward its centre; route end sets $3 = $FF	FORMAT.md:4251
+func	7	7392	creature_move_allowed		refuses a creature step only for another creature within octile 340, the player within 425, or a Green Ooze while poisoned; no wall test	FORMAT.md:4243
+func	7	8076	creature_set_state		writes state, preserving bit 7: ($2 & $80) | new_state	FORMAT.md:4142
+func	7	8280	creature_remove		removes a dead creature's slot (state 4)	FORMAT.md:4135
+func	7	8964	spawn_creature_projectile		spawns a creature projectile (player +$2DA, stride 16, cap 6)	FORMAT.md:3956
+func	7	9242	world_tick		JT 248; main-loop tick: fire @16404, timed-effects pulse, door/creature/projectile dt	FORMAT.md:1862
+func	7	9428	rest_tick		JT 249; rest step every 60 ticks: player +$12E += $6270, heal, @12696 flag 1, respawn @14300	FORMAT.md:1855
+func	7	9670	enter_cell		JT 250; player entered a new cell: wake/path flags (@11344), seen-map flood (@10116), pickup (@13632), respawn (@14254), then the cell type: trigger, level change, save	FORMAT.md:3404
+func	7	10116	mark_seen_flood		automap: cone flood from the player's cell, light-1 steps deep, marks the world +$2318 bitmap	FORMAT.md:3404
 func	7	10634	trigger_dispatch		nibble-4 trigger by type_addl from JT 250; values < 128 fire once (player +$14A bitset)	FORMAT.md:584
-func	7	11344			Contains the player-step creature range test: cell Manhattan <= 2 activates, >= 8 drops	FORMAT.md:4049
-func	7	12696	timed_effects_pulse		timed effects (gemstone drain, potions, poison, crystal charge, trigger-23 timer); Cedar Box: JT 227 on +$144 expiry or rest	FORMAT.md:1856
-func	7	13138	clock_tick		clock +$06 += adjusted delta; bomb (+$1A4) and 132-hour deaths; +$1AE door timer; +$142 swarm bites	FORMAT.md:3030
-func	7	13574	start_view_shake		JT 251; sound 10030, player +$13C = amount x 8 ticks of shake, first offsets (JT 133)	FORMAT.md:2700
+func	7	11344			Contains the player-step creature range test: cell Manhattan <= 2 activates, >= 8 drops	FORMAT.md:4169
+func	7	12696	timed_effects_pulse		timed effects (gemstone drain, potions, poison, crystal charge, trigger-23 timer); Cedar Box: JT 227 on +$144 expiry or rest	FORMAT.md:1858
+func	7	13138	clock_tick		clock +$06 += adjusted delta; bomb (+$1A4) and 132-hour deaths; +$1AE door timer; +$142 swarm bites	FORMAT.md:3150
+func	7	13574	start_view_shake		JT 251; sound 10030, player +$13C = amount x 8 ticks of shake, first offsets (JT 133)	FORMAT.md:2820
 func	7	14142	door_proximity_trigger		JT 252; steps four neighbours, calls @15020 with the neighbour's type_addl as door index	FORMAT.md:533
-func	7	14254	step_respawn_roll		per player step (JT 250): random byte into respawn @14300 with flag 0	FORMAT.md:4188
-func	7	14300	respawn_creature		monster_list roll (slot spawns if roll < frequency) on empty nibble-1 floor near the player, cap 12; from rest and every step	FORMAT.md:4187
+func	7	14254	step_respawn_roll		per player step (JT 250): random byte into respawn @14300 with flag 0	FORMAT.md:4308
+func	7	14300	respawn_creature		monster_list roll (slot spawns if roll < frequency) on empty nibble-1 floor near the player, cap 12; from rest and every step	FORMAT.md:4307
 func	7	14860	violet_pod		violet pod ($D302) in the cell: 20 damage, clears +$142, sprite becomes $D303	FORMAT.md:606
 func	7	15020	door_command		JT 253; door-command writer for a door_list index	FORMAT.md:534
 func	7	15230	door_tick		door ticker: cmd 1 toward 0, cmd 2 toward $400 (clamped), rate from A5 -$8E0	FORMAT.md:480
 func	7	15380	build_door_descriptors		JT 254; builds face (tag 1) and cap (tag 4) descriptors from the A5 -$8E0 row	FORMAT.md:485
-func	7	16404	player_fire		player fire: RoF timer +$19A, ammo, animation, hitscan, XP (to @17100)	FORMAT.md:3664
-func	7	17270	ready_weapon		JT 257; readies weapon: +$198 slot, +$19A = 1, clears +$19C	FORMAT.md:1808
-func	7	17570	weapon_damage		damage = base + (rank - cells) * base / 5; base by weapon/magazine id; knife flat 20	FORMAT.md:3740
-func	7	18024	format_accuracy_panel		JT 260; formats +$C2 shots / +$D6 hits for the DITL 2019 Accuracy panel	FORMAT.md:1944
-func	7	18620	lookup_weapon_record		finds a weapon id in the 5-record table A5 -$810; no fallback (Colt .45 crash)	FORMAT.md:3880
-func	7	18678	autoload_magazine		autoload: find a magazine, replace, timer = w8, state 2; Cedar Box timer	FORMAT.md:3859
-func	7	19054	crystal_screen_effect		Violet Crystal (68): sound 10100, flash type 5 amount 3; Green Crystal (69): shake 48 ticks	FORMAT.md:2770
+func	7	16404	player_fire		player fire: RoF timer +$19A, ammo, animation, hitscan, XP (to @17100)	FORMAT.md:3784
+func	7	17270	ready_weapon		JT 257; readies weapon: +$198 slot, +$19A = 1, clears +$19C	FORMAT.md:1810
+func	7	17570	weapon_damage		damage = base + (rank - cells) * base / 5; base by weapon/magazine id; knife flat 20	FORMAT.md:3860
+func	7	18024	format_accuracy_panel		JT 260; formats +$C2 shots / +$D6 hits for the DITL 2019 Accuracy panel	FORMAT.md:1946
+func	7	18620	lookup_weapon_record		finds a weapon id in the 5-record table A5 -$810; no fallback (Colt .45 crash)	FORMAT.md:4000
+func	7	18678	autoload_magazine		autoload: find a magazine, replace, timer = w8, state 2; Cedar Box timer	FORMAT.md:3979
+func	7	19054	crystal_screen_effect		Violet Crystal (68): sound 10100, flash type 5 amount 3; Green Crystal (69): shake 48 ticks	FORMAT.md:2890
 func	8	970	fetch_indexed_string		JT 272; fetches STR# (dest, resource id, index) with no format arguments	FORMAT.md:288
 func	8	2206	decode_256_rle		JT 279; .256 decompressor: b < $80 run b+3, else literal b-$7F; stop at declared size	FORMAT.md:957
 func	11	4	datainit_expand		JT 305; Think C DATAINIT expander, 7592-byte A5 image from CODE 11 +454	FORMAT.md:153
-func	14	4	abs_long		JT 331; abs of one long (checked from bytes); callers sum two calls for the Manhattan wake metric	FORMAT.md:4038
+func	14	4	abs_long		JT 331; abs of one long (checked from bytes); callers sum two calls for the Manhattan wake metric	FORMAT.md:4158
 func	14	86	tolower		JT 333; adds 32 to $41-$5A (checked from bytes)	FORMAT.md:876
 func	14	1178	strcmp		JT 341; C strcmp, case-sensitive	FORMAT.md:868
-func	14	1246	strlen		JT 343; strlen of a C string (checked from bytes)	FORMAT.md:4497
+func	14	1246	strlen		JT 343; strlen of a C string (checked from bytes)	FORMAT.md:4619
 func	14	1368	strtok		JT 344; C strtok with saved pointer at A5 -$1C0	FORMAT.md:870
-func	15	4402	sprintf		JT 348; C runtime sprintf: output record (dest, limit $7FFFFFFF), formatter CODE 15 @4638, NUL-terminates (checked from bytes)	FORMAT.md:4497
-global		-7118	run_flag		run toggle: DATAINIT 0, written by CODE 3 @14402; caps VBL accumulator at 7, doubles JT 8 delta (TURBO)	FORMAT.md:2914
-global		-7116	dead_light_flag	byte	DATAINIT 0, no writer; its JT 239 branch (view+$14 = 5) is unreachable	FORMAT.md:3073
-global		-7114	proximity_revert_enable	byte	DATAINIT 1, no writer; gates proximity revert @3242, VBL @940, JT 164 @4348	FORMAT.md:3072
-global		-7064	key_table	26x6	VBL key table	FORMAT.md:2904
-global		-6876	save_name_table	1780	Saved Games [0,1780): 10 x 128 names + 10 x 25 u16 block-index table	FORMAT.md:1291
-global		-6872	current_level		dungeon / level index; load path stores save +0x0748 here (CODE 2 @8546); CODE 2 @8436 copies it to file 0x06C2	FORMAT.md:1311
-global		-6866	map_legend	5x(u16,u16)	Check Map legend rows: first tile, tile count	FORMAT.md:3359
-global		-6836	sound_channels	3x16	channel records: +0 busy, +2 handle, +6 loudness, +8 saved rate, +$C SndChannel	FORMAT.md:2803
-global		-6832	sound_pitch_mode	u16	0 / 1 / 2: half / normal / double rate on channels 1+ (JT 93)	FORMAT.md:2817
-global		-6830	sound_channel_count	u16	open channels (0 = sound off)	FORMAT.md:2791
-global		-6828	sound_setting	u16	preferences: 0 off, 1 one channel, 2 three channels	FORMAT.md:2824
-global		-6826	sound_stereo	byte	stereo output in use	FORMAT.md:2825
-global		-6822	sound_groups	64x32	loaded sound groups: +2 last use, +6 id, +8 count, +10 handles	FORMAT.md:2798
-global		-6818	sound_bytes_loaded	long	bytes of loaded sound; evict past $3E800	FORMAT.md:2800
-global		-6808	rng_seed	u16	JT 150 LFSR state, seeded by JT 149	FORMAT.md:3059
-global		-6806	atan_table		table used by the CODE 4 @1028 arctangent	FORMAT.md:1367
-global		-6802	sin_table	512xu16	sine words per facing, heap-filled by JT 147	FORMAT.md:2927
-global		-6798	cos_table	512xu16	cosine words per facing, heap-filled by JT 147	FORMAT.md:2927
-global		-6794	player_ptr	ptr->2876	live player record (NewPtr $0B3C, JT 152); save blob is a raw dump	FORMAT.md:3612
-global		-6790	world_block_ptr	ptr->9112	9112-byte world block (NewPtr $2398, JT 152); object table at +$3D8, doors at +$39C	FORMAT.md:1457
-global		-6786	level_record_ptr	ptr->16834	live Maps level record (NewPtr $41C2, JT 152); +$84 height10	FORMAT.md:1458
-global		-6782	labyrinth_corner_table	18x10	Labyrinth pass-2 corner patterns (3x3 void pattern -> edge words)	FORMAT.md:3230
-global		-6242	arena_waves	12x4	level 24 waves {u16 creature type, u16 count}, indexed by player +$1A8	FORMAT.md:3161
-global		-6172	labyrinth_rng_state	u16	Labyrinth carver LFSR state, seeded by one JT 150 call	FORMAT.md:3211
-global		-6170	labyrinth_stack	ptr->8192	Labyrinth carve direction stack (NewPtr $2000)	FORMAT.md:3212
-global		-6166	labyrinth_stack_depth	u16	Labyrinth carve stack depth	FORMAT.md:3212
-global		-6138	floor_ceiling_scanlines	4096	u32 per screen row, blitted as floor/ceiling pixels; filled by JT 179	FORMAT.md:2320
-global		-6134	fade_dither_pattern	16xu16	DATAINIT dither words for @4742; no writer	FORMAT.md:2341
-global		-6094	shade_bank_5	256	shade remap selector 5, $100 table via @4544	FORMAT.md:2231
-global		-6090	shade_bank_4	256	shade remap selector 4, $100 table via @4544	FORMAT.md:2230
-global		-6086	shade_bank_3	256x16	shade remap selector 3, window 15 entries from index 0	FORMAT.md:2229
-global		-6082	shade_bank_1	256x16	shade remap selector 1, window 15 entries from index 16	FORMAT.md:2227
-global		-6078	shade_bank_2	256x16	shade remap selector 2, window 15 entries from index 31	FORMAT.md:2228
-global		-6074	shade_bank_0	256x16	shade remap selector 0, @4044 identity-lerp; 2D/PICT remap, floor/ceiling pass 1	FORMAT.md:2226
+func	15	4402	sprintf		JT 348; C runtime sprintf: output record (dest, limit $7FFFFFFF), formatter CODE 15 @4638, NUL-terminates (checked from bytes)	FORMAT.md:4619
+global		-7118	run_flag		run toggle: DATAINIT 0, written by CODE 3 @14402; caps VBL accumulator at 7, doubles JT 8 delta (TURBO)	FORMAT.md:3034
+global		-7116	dead_light_flag	byte	DATAINIT 0, no writer; its JT 239 branch (view+$14 = 5) is unreachable	FORMAT.md:3193
+global		-7114	proximity_revert_enable	byte	DATAINIT 1, no writer; gates proximity revert @3242, VBL @940, JT 164 @4348	FORMAT.md:3192
+global		-7064	key_table	26x6	VBL key table	FORMAT.md:3024
+global		-6876	save_name_table	1780	Saved Games [0,1780): 10 x 128 names + 10 x 25 u16 block-index table	FORMAT.md:1293
+global		-6872	current_level		dungeon / level index; load path stores save +0x0748 here (CODE 2 @8546); CODE 2 @8436 copies it to file 0x06C2	FORMAT.md:1313
+global		-6866	map_legend	5x(u16,u16)	Check Map legend rows: first tile, tile count	FORMAT.md:3479
+global		-6836	sound_channels	3x16	channel records: +0 busy, +2 handle, +6 loudness, +8 saved rate, +$C SndChannel	FORMAT.md:2923
+global		-6832	sound_pitch_mode	u16	0 / 1 / 2: half / normal / double rate on channels 1+ (JT 93)	FORMAT.md:2937
+global		-6830	sound_channel_count	u16	open channels (0 = sound off)	FORMAT.md:2911
+global		-6828	sound_setting	u16	preferences: 0 off, 1 one channel, 2 three channels	FORMAT.md:2944
+global		-6826	sound_stereo	byte	stereo output in use	FORMAT.md:2945
+global		-6822	sound_groups	64x32	loaded sound groups: +2 last use, +6 id, +8 count, +10 handles	FORMAT.md:2918
+global		-6818	sound_bytes_loaded	long	bytes of loaded sound; evict past $3E800	FORMAT.md:2920
+global		-6808	rng_seed	u16	JT 150 LFSR state, seeded by JT 149	FORMAT.md:3179
+global		-6806	atan_table		table used by the CODE 4 @1028 arctangent	FORMAT.md:1369
+global		-6802	sin_table	512xu16	sine words per facing, heap-filled by JT 147	FORMAT.md:3047
+global		-6798	cos_table	512xu16	cosine words per facing, heap-filled by JT 147	FORMAT.md:3047
+global		-6794	player_ptr	ptr->2876	live player record (NewPtr $0B3C, JT 152); save blob is a raw dump	FORMAT.md:3732
+global		-6790	world_block_ptr	ptr->9112	9112-byte world block (NewPtr $2398, JT 152); object table at +$3D8, doors at +$39C	FORMAT.md:1459
+global		-6786	level_record_ptr	ptr->16834	live Maps level record (NewPtr $41C2, JT 152); +$84 height10	FORMAT.md:1460
+global		-6782	labyrinth_corner_table	18x10	Labyrinth pass-2 corner patterns (3x3 void pattern -> edge words)	FORMAT.md:3350
+global		-6242	arena_waves	12x4	level 24 waves {u16 creature type, u16 count}, indexed by player +$1A8	FORMAT.md:3281
+global		-6172	labyrinth_rng_state	u16	Labyrinth carver LFSR state, seeded by one JT 150 call	FORMAT.md:3331
+global		-6170	labyrinth_stack	ptr->8192	Labyrinth carve direction stack (NewPtr $2000)	FORMAT.md:3332
+global		-6166	labyrinth_stack_depth	u16	Labyrinth carve stack depth	FORMAT.md:3332
+global		-6138	floor_ceiling_scanlines	4096	u32 per screen row, blitted as floor/ceiling pixels; filled by JT 179	FORMAT.md:2323
+global		-6134	fade_dither_pattern	16xu16	DATAINIT dither words for @4742; no writer	FORMAT.md:2344
+global		-6094	shade_bank_5	256	shade remap selector 5, $100 table via @4544	FORMAT.md:2233
+global		-6090	shade_bank_4	256	shade remap selector 4, $100 table via @4544	FORMAT.md:2232
+global		-6086	shade_bank_3	256x16	shade remap selector 3, window 15 entries from index 0	FORMAT.md:2231
+global		-6082	shade_bank_1	256x16	shade remap selector 1, window 15 entries from index 16	FORMAT.md:2229
+global		-6078	shade_bank_2	256x16	shade remap selector 2, window 15 entries from index 31	FORMAT.md:2230
+global		-6074	shade_bank_0	256x16	shade remap selector 0, @4044 identity-lerp; 2D/PICT remap, floor/ceiling pass 1	FORMAT.md:2228
 global		-6070	shape_cache	128x8	.256 cache {u32 handle, u16 flags}; slot N = resource N+128; allocated $400 at CODE 5 @108	FORMAT.md:669
-global		-6066	work_palette	CTabHandle	the palette on screen: the true palette plus effects (JT 206)	FORMAT.md:2621
-global		-6062	true_palette	CTabHandle	the game palette without effects	FORMAT.md:2621
-global		-6052	game_palette_on	byte	JT 187: 1 while the working palette is shown; gates the flash step (JT 204)	FORMAT.md:2721
-global		-6048	dither_seed	u16	scene-wide dither LFSR seed, DATAINIT 1; written @6382, @11586	FORMAT.md:2600
+global		-6066	work_palette	CTabHandle	the palette on screen: the true palette plus effects (JT 206)	FORMAT.md:2741
+global		-6062	true_palette	CTabHandle	the game palette without effects	FORMAT.md:2741
+global		-6052	game_palette_on	byte	JT 187: 1 while the working palette is shown; gates the flash step (JT 204)	FORMAT.md:2841
+global		-6048	dither_seed	u16	scene-wide dither LFSR seed, DATAINIT 1; written @6382, @11586	FORMAT.md:2720
 global		-6046	neighbour_slot_table	4 entries	{3, 2, 0, 1} indexed by void-neighbour direction (@12740 path)	FORMAT.md:327
-global		-5978	span_list	ptr	render span list: 60-byte entries, header +0 type, +$C mean depth, span at +$10	FORMAT.md:2495
-global		-5974	span_count	u16	render span count	FORMAT.md:2496
-global		-5972	flash_last_tick	u32	TickCount of the last flash step (JT 204)	FORMAT.md:2713
-global		-5968	effect_colours	8x(3xu16)	palette effect colours: type 5 ends, IR tint, flash types 0-4	FORMAT.md:2637
-global		-5916	palette_fx	ptr	palette effect state: +0 tint mode, +4 flash on, +6 type, +8 amount, +$C per-entry steps	FORMAT.md:2626
-global		-5760	message_ring	20x80	Messages window ring, appended by JT 112	FORMAT.md:4312
-global		-5756	message_ring_index		message ring index	FORMAT.md:4313
-global		-5754	message_button_titles		destination of STR# 2010 REST / SEARCH / MAP (count 3) loaded at CODE 3 @9946	FORMAT.md:1786
-global		-5530	screen_port		screen port used for window layout (+$22)	FORMAT.md:4227
-global		-5526	player_window		Player window (refCon $83), created by CODE 3 @6304	FORMAT.md:4220
-global		-5522	inventory_window		Inventory window (refCon $82), created by CODE 3 @1338	FORMAT.md:4219
-global		-5518	messages_window		Messages window (refCon $81), created by CODE 3 @9618	FORMAT.md:4218
-global		-5510	view_window		view window (refCon $80), created by CODE 3 @13312	FORMAT.md:4217
-global		-5448	shake_facing	i16	view shake: facing offset, -7..8 (JT 133)	FORMAT.md:2727
-global		-5446	shake_y	i16	view shake: y offset, -32..31 (JT 133)	FORMAT.md:2727
-global		-5444	shake_x	i16	view shake: x offset, -32..31 (JT 133)	FORMAT.md:2727
-global		-5442	view_record		view record: +$0C -614 floor, +$10 +409 ceiling, projection fields	FORMAT.md:1966
-global		-5432	view_dimension		view dimension used as the JT 179 scanline fill length	FORMAT.md:2325
-global		-5334	item_catalog	71x16	item catalog, DATAINIT image +2258; indexed by item id (STR# 2000 / 1001)	FORMAT.md:1549
-global		-4198	cedar_admit_list	14xu16	Cedar Box admit list (ids 2, 45, 46, 51-61), directly after the catalog	FORMAT.md:1621
-global		-4170	creature_catalog	17x92	creature catalog indexed by type (STR# 2001); read by JT 240	FORMAT.md:3902
-global		-2604	proficiency_thresholds	7x8	two rank thresholds per STR# 2006 index 0-6	FORMAT.md:1904
-global		-2548	path_vert	8xu16	vertical part of each diagonal direction code (11 = none)	FORMAT.md:4114
-global		-2532	path_horz	8xu16	horizontal part of each diagonal direction code (11 = none)	FORMAT.md:4114
-global		-2516	path_dy	8xu16	dy per path direction code; also the automap flood's step order	FORMAT.md:4120
-global		-2500	path_dx	8xu16	dx per path direction code; also the automap flood's step order	FORMAT.md:4119
-global		-2484	path_table	ptr->12x32	path records: +0 next step, +2 length ($FFFF free), +4 steps	FORMAT.md:4110
-global		-2480	map_away_bits	8xu16	automap flood: direction bits (1 y-1, 2 x+1, 4 y+1, 8 x-1) per step	FORMAT.md:3299
-global		-2282	gemstone_drain_countdown	u16	counts down from 10 while player +$139; JT 237 deals 1 at 0	FORMAT.md:3036
-global		-2280	swarm_countdown	u16	30-tick period of the +$142 swarm bite roll	FORMAT.md:3040
-global		-2278	shake_retarget	i16	ticks until JT 133 picks new shake offsets; reset to 6	FORMAT.md:2727
+global		-6014	walk_diagonals	4x4 i16	cell walk: per direction, corner bits and the two diagonal directions past a chamfered void	FORMAT.md:2484
+global		-5982	span_ptrs	ptr	array of span pointers, sorted by depth then by JT 197	FORMAT.md:2612
+global		-5978	span_list	ptr	render span list: 60-byte entries, header +0 type, +$C mean depth, span at +$10	FORMAT.md:2611
+global		-5974	span_count	u16	render span count	FORMAT.md:2612
+global		-5972	flash_last_tick	u32	TickCount of the last flash step (JT 204)	FORMAT.md:2833
+global		-5968	effect_colours	8x(3xu16)	palette effect colours: type 5 ends, IR tint, flash types 0-4	FORMAT.md:2757
+global		-5916	palette_fx	ptr	palette effect state: +0 tint mode, +4 flash on, +6 type, +8 amount, +$C per-entry steps	FORMAT.md:2746
+global		-5760	message_ring	20x80	Messages window ring, appended by JT 112	FORMAT.md:4432
+global		-5756	message_ring_index		message ring index	FORMAT.md:4433
+global		-5754	message_button_titles		destination of STR# 2010 REST / SEARCH / MAP (count 3) loaded at CODE 3 @9946	FORMAT.md:1788
+global		-5530	screen_port		screen port used for window layout (+$22)	FORMAT.md:4347
+global		-5526	player_window		Player window (refCon $83), created by CODE 3 @6304	FORMAT.md:4340
+global		-5522	inventory_window		Inventory window (refCon $82), created by CODE 3 @1338	FORMAT.md:4339
+global		-5518	messages_window		Messages window (refCon $81), created by CODE 3 @9618	FORMAT.md:4338
+global		-5510	view_window		view window (refCon $80), created by CODE 3 @13312	FORMAT.md:4337
+global		-5448	shake_facing	i16	view shake: facing offset, -7..8 (JT 133)	FORMAT.md:2847
+global		-5446	shake_y	i16	view shake: y offset, -32..31 (JT 133)	FORMAT.md:2847
+global		-5444	shake_x	i16	view shake: x offset, -32..31 (JT 133)	FORMAT.md:2847
+global		-5442	view_record		view record: +$0C -614 floor, +$10 +409 ceiling, projection fields	FORMAT.md:1968
+global		-5432	view_dimension		view dimension used as the JT 179 scanline fill length	FORMAT.md:2328
+global		-5334	item_catalog	71x16	item catalog, DATAINIT image +2258; indexed by item id (STR# 2000 / 1001)	FORMAT.md:1551
+global		-4198	cedar_admit_list	14xu16	Cedar Box admit list (ids 2, 45, 46, 51-61), directly after the catalog	FORMAT.md:1623
+global		-4170	creature_catalog	17x92	creature catalog indexed by type (STR# 2001); read by JT 240	FORMAT.md:4022
+global		-2604	proficiency_thresholds	7x8	two rank thresholds per STR# 2006 index 0-6	FORMAT.md:1906
+global		-2548	path_vert	8xu16	vertical part of each diagonal direction code (11 = none)	FORMAT.md:4234
+global		-2532	path_horz	8xu16	horizontal part of each diagonal direction code (11 = none)	FORMAT.md:4234
+global		-2516	path_dy	8xu16	dy per path direction code; also the automap flood's step order	FORMAT.md:4240
+global		-2500	path_dx	8xu16	dx per path direction code; also the automap flood's step order	FORMAT.md:4239
+global		-2484	path_table	ptr->12x32	path records: +0 next step, +2 length ($FFFF free), +4 steps	FORMAT.md:4230
+global		-2480	map_away_bits	8xu16	automap flood: direction bits (1 y-1, 2 x+1, 4 y+1, 8 x-1) per step	FORMAT.md:3419
+global		-2282	gemstone_drain_countdown	u16	counts down from 10 while player +$139; JT 237 deals 1 at 0	FORMAT.md:3156
+global		-2280	swarm_countdown	u16	30-tick period of the +$142 swarm bite roll	FORMAT.md:3160
+global		-2278	shake_retarget	i16	ticks until JT 133 picks new shake offsets; reset to 6	FORMAT.md:2847
 global		-2272	door_table	16-byte rows	door rows by door_list.texture: +2 face s1, +4 cap s1, +$A rate (dup +$C); +0 unknown	FORMAT.md:484
 global		-2160	crystal_wear_table		crystal wear model table	PID_HANDOFF.md:44
-global		-2064	weapon_table	5x30	weapon table, 15 u16 per record (knife, Walther, MP-41, AK-47, M-79); DATAINIT image +5528	FORMAT.md:3617
-global		-1906	swarm_table	2x16	swarm bite: +0 sound, +4 damage, per kind (level 9 / elsewhere); not in inventory (absolute address)	FORMAT.md:2879
-global		-1622	fade_colour	3xu16	black: the fades and the death fade	FORMAT.md:2676
-global		-746	visited_cells	32x32 bits	per-cell walk visited bitset (@12052); not in inventory	FORMAT.md:2412
+global		-2064	weapon_table	5x30	weapon table, 15 u16 per record (knife, Walther, MP-41, AK-47, M-79); DATAINIT image +5528	FORMAT.md:3737
+global		-1914	swarm_kinds	16-byte records	swarm creature kinds: image, sound, damage	FORMAT.md:2512
+global		-1906	swarm_table	2x16	swarm bite: +0 sound, +4 damage, per kind (level 9 / elsewhere); not in inventory (absolute address)	FORMAT.md:2999
+global		-1882	swarm_list	6x16	active swarm entries: kind, side, x/y (16.16 of the view), frame	FORMAT.md:2511
+global		-1786	swarm_count	u16	number of swarm entries	FORMAT.md:2512
+global		-1622	fade_colour	3xu16	black: the fades and the death fade	FORMAT.md:2796
+global		-746	visited_cells	32x32 bits	per-cell walk visited bitset (@12052); not in inventory	FORMAT.md:4576

@@ -67,7 +67,8 @@ counts, which are unique per colour and therefore unambiguous.
 | Nibble-5 secret doors are openable | Passage requires `type_addl >= 4`. No site writes that. All six authored instances are permanently impassable. Cut feature. |
 | The Cedar Box is rest-gated | It is an arm/disarm countdown on player `+$144` (324). Also: clone orphaning via sibling overwrite (H2). |
 | Game time runs 60× real time | 1 tick = 1/60 s, 1:1 with real time. |
-| A far plane exists in the renderer | No depth cutoff anywhere. Distant geometry is fully emitted and shaded to black by band 15. |
+| A far plane exists in the renderer | No depth test in projection; the cell walk stops at the view triangle, `light × 1024` deep, where shading is already black. |
+| The cell walk is unbounded | It stays inside the view triangle's cell rows (JT 194/195) and never steps back. Visited bitset is a stack local, not A5 `-$2EA`. `check_claims.py renderer`. |
 | The player has a collision radius against the door leaf | The mover contains no radius and no `(1024 − position)` term anywhere. |
 | A5 `-$1BCA` (7114) is runtime state | It is not. DATAINIT 1, no writer. **Hardcode 1.** A port **must run** the SET branches: creature proximity revert @3242, VBL path CODE 1 @940, JT 164 path CODE 4 @4348. Opposite of `-$1BCC`. |
 | A5 `-$1BCC` (7116) is runtime state | It is not. DATAINIT 0, no writer. **Hardcode 0.** A port **must omit** the CLEAR branch (JT 239 returning `view+$14` (20) = 5). Opposite of `-$1BCA`. |
@@ -156,7 +157,8 @@ Full historical table, including earlier harvest dead ends:
 | 11,372 trailing packed bytes | Resource 192 leftover after declared count, starts `13 14 15 16`. UNKNOWN. Not missing tile data. Resource 191’s tail is 11,359 bytes; unexamined. |
 | Pickup, drop, looting | Done in the port by Sep 19; the code facts behind it are in FORMAT **Pickup, drop and Search** where checked. |
 | Renderer: span pipeline and texture mapping | **CLOSED.** JT 195 builds the span list, JT 197 sorts it (@15578) and draws; walls perspective-correct per column, shading screen-linear in 16 dithered bands, sprite translucency for texels 1–15. `check_claims.py wall_texture`. FORMAT **Frame pipeline**. Needed an emulator fix: Ghidra's 64-bit `divs.l` is wrong when the low dividend word has bit 31 set. |
-| Sprite skip test vs. index 2 | The sprite loop (@8624) skips in-memory texel **0**; the docs call file index 2 the see-through colour. The load step that maps one to the other is not read. |
+| Sprite skip test vs. index 2 | **CLOSED.** The load remap (CODE 5 @3670, via @4) maps the header `+$12` index (2 in all 50) to texel 0 and every other entry to its palette slot. |
+| Renderer: visibility and floors | **CLOSED.** View triangle (JT 194/195), the cell walk's rules, depth sort, occlusion trimming (JT 196), the swarm overlays (JT 24). Textured floors/ceilings (@19976, resources 195–202 by level via JT 170) are switched off in JT 197. `check_claims.py renderer`, `floor_texture`. |
 | Automap (Check Map) | **CLOSED.** Needs the Map. Seen-bitmap at world `+$2318`, set only on entering a cell by a forward-cone flood (CODE 7 @10116) 2 / 4 / 6 deep by light; drawn from resource 190 tiles by type with joined walls, centred on the seen area; compass and STR# 2003 legend. `check_claims.py automap`. FORMAT **The automap (Check Map)**. |
 | Level-change type 4 | **CLOSED.** Inert: every reader skips types outside 0–3. Four cells on L22. |
 | Palette effects | **CLOSED.** JT 199 fades (4-tick steps, 16 ticks per level change each way), JT 203–206 flashes by damage class with an 8-tick step back, the IR goggles' orange tint, a fade to white in the winning sequence. Class 1 hits (and the Green Crystal) shake the view (JT 251) instead of flashing. `check_claims.py palette`. FORMAT **Palette effects**. |

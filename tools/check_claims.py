@@ -1125,6 +1125,327 @@ def check_palette(emu: PidEmulator) -> bool:
     return ok
 
 
+# ---------------------------------------------------------------- view triangle, cell walk, occlusion
+WALK_DX, WALK_DY = [0, 1, -1, 0], [-1, 0, 0, 1]          # A5 -$1786 / -$178E: N, E, W, S
+WALK_BIT = [1, 2, 4, 8]                                   # A5 -$1796
+WALK_FACE = [3, 2, 0, 1]                                  # A5 -$179E: face drawn toward a void neighbour
+WALK_DIAG = [(2, 1, 2, 1), (8, 2, 0, 3), (4, 1, 0, 3), (8, 4, 2, 1)]  # A5 -$177E: bit1, bit2, dir1, dir2
+WALK_CORNERS = [(6, 4, 8), (0xA, 6, 2), (4, 5, 4), (8, 7, 1)]       # wall word, face code, corner bit
+
+
+def _w16(v: int) -> int:
+    v &= 0xFFFF
+    return v - 0x10000 if v & 0x8000 else v
+
+
+def view_rows_model(tri: list) -> tuple[int, int, list]:
+    """JT 195 (CODE 5 @10340, @14962, @14858): the cell rows and x ranges the walk may visit."""
+    p = sorted(tri, key=lambda q: q[1])
+    if p[0][1] == p[1][1]:
+        a, b = (p[0], p[1]) if p[0][0] < p[1][0] else (p[1], p[0])
+        left, right = [a, p[2]], [b, p[2]]
+    elif p[1][1] == p[2][1]:
+        a, b = (p[1], p[2]) if p[1][0] < p[2][0] else (p[2], p[1])
+        left, right = [p[0], a], [p[0], b]
+    elif p[1][0] < p[0][0]:
+        left, right = [p[0], p[1], p[2]], [p[0], p[2]]
+    else:
+        left, right = [p[0], p[2]], [p[0], p[1], p[2]]
+
+    def edge_x(chain, y):                                 # @14858: 16-bit products, 32-bit divide
+        for k in range(1, len(chain)):
+            if y <= chain[k][1]:
+                (x0, y0), (x1, y1) = chain[k - 1], chain[k]
+                return x0 + _tdiv(_w16(y - y0) * _w16(x1 - x0), y1 - y0)
+        raise ValueError("row below the triangle")
+    y_lo = max(0, ((p[0][1] - 1) >> 10) + 1)
+    y_hi = min(32, p[2][1] >> 10)
+    lines = [(min(max(edge_x(left, r << 10) >> 10, 0), 32),
+              min(max(((edge_x(right, r << 10) - 1) >> 10) + 1, 0), 32)) for r in range(y_lo, y_hi + 1)]
+    rows = [lines[0]] if y_lo > 0 else []
+    rows += [(min(a[0], b[0]), max(a[1], b[1])) for a, b in zip(lines, lines[1:])]
+    if y_hi < 32:
+        rows.append(lines[-1])
+        y_hi += 1
+    if y_lo > 0:
+        y_lo -= 1
+    rows = [list(r) for r in rows]
+    for x, y in p:                                        # the triangle's own corner cells
+        cx, cy = x >> 10, y >> 10
+        if y_lo <= cy < y_hi:
+            r = rows[cy - y_lo]
+            if cx < r[0]:
+                r[0] = cx
+            if cx >= r[1]:
+                r[1] = cx + 1
+    return y_lo, y_hi, [tuple(r) for r in rows]
+
+
+def cell_walk_model(level: bytes, eye: tuple[int, int], y_lo: int, y_hi: int, rows: list) -> list:
+    """CODE 5 @12052: the cells and faces handed to the drawers, in order."""
+    def inside(x, y):
+        return y_lo <= y < y_hi and rows[y - y_lo][0] <= x < rows[y - y_lo][1]
+
+    def word(x, y, off):
+        return int.from_bytes(level[450 + (y * 32 + x) * 16 + off:][:2], "big")
+    out, seen, queue, i = [], {eye}, [(eye, 0)], 0
+    while i < len(queue):
+        (x, y), barred = queue[i]
+        i += 1
+        for off, code, _ in WALK_CORNERS:
+            if word(x, y, off) >> 13 & 7:
+                out.append(("face", (x, y), code))
+        if _sector(level, x, y)[0] == 0:
+            continue
+        out.append(("cell", (x, y)))
+        for d in range(4):
+            if WALK_BIT[d] & barred:
+                continue
+            n, nb = (x + WALK_DX[d], y + WALK_DY[d]), WALK_BIT[d ^ 3] | barred
+            if inside(*n) and n not in seen:
+                seen.add(n)
+                queue.append((n, nb))
+            if not inside(*n) or _sector(level, *n)[0] != 0:
+                continue
+            out.append(("face", (x, y), WALK_FACE[d]))
+            corners = sum(bit for off, _, bit in WALK_CORNERS if word(*n, off) >> 13 & 7)
+            b1, b2, d1, d2 = WALK_DIAG[d]
+            for bit, dr in ((b1, d1), (b2, d2)):
+                if bit & corners and not WALK_BIT[dr] & nb:
+                    c = (n[0] + WALK_DX[dr], n[1] + WALK_DY[dr])
+                    if inside(*c) and c not in seen:
+                        seen.add(c)
+                        queue.append((c, WALK_BIT[dr ^ 3] | nb))
+    return out
+
+
+def occlusion_model(spans: list, width: int) -> list:
+    """JT 196 (CODE 5 @10836): later (farther) spans trimmed to the columns outside each nearer wall."""
+    s = [dict(t) for t in spans]
+    for i, a in enumerate(s):
+        if a["type"] != 0:
+            continue
+        for b in s[i + 1:]:
+            if b["type"] == 3:
+                continue
+            far = b["depth"] - a["depth"] > 1024
+            if a["lo"] <= b["lo"] < a["hi"]:
+                b["lo"] = a["hi"] + far
+            if a["lo"] < b["hi"] <= a["hi"]:
+                b["hi"] = a["lo"] - far
+            if b["lo"] < a["lo"] and b["hi"] > a["hi"]:
+                keep_left = (b["hi"] - a["hi"] < a["lo"] - b["lo"] and b["lo"] > 0) or b["hi"] > width
+                if keep_left:
+                    b["hi"] = a["lo"] - far
+                else:
+                    b["lo"] = a["hi"] + far
+            if b["hi"] - b["lo"] <= 1:
+                b["type"] = 3
+    return s
+
+
+def check_renderer(emu: PidEmulator) -> bool:
+    """CODE 5 JT 194-196 and @12052: the view triangle, the cells it lets the walk visit, and occlusion trimming."""
+    from mac_containers import resources_of_type  # noqa: F401  (Maps is a plain data fork)
+    import math
+    maps = (ROOT / "data/hfs/Pathways_1995/Maps").read_bytes()
+    level_addr = emu.alloc(16834)
+    emu.write(LEVEL_PTR, level_addr.to_bytes(4, "big"))
+    player = new_player(emu)
+    reset_player(emu, player)
+    emu.write(player + 0x198, w16(-1))                   # no weapon overlay span
+    cos_t = emu.alloc(b"".join(w16(round(1024 * math.cos(2 * math.pi * i / 512))) for i in range(512)))
+    sin_t = emu.alloc(b"".join(w16(round(1024 * math.sin(2 * math.pi * i / 512))) for i in range(512)))
+    old_trig = emu.read(A5 - 0x1A92, 8)
+    emu.write(A5 - 0x1A8E, cos_t.to_bytes(4, "big"))
+    emu.write(A5 - 0x1A92, sin_t.to_bytes(4, "big"))
+    view, tri, pos = emu.alloc(0x60), emu.alloc(24), emu.alloc(8)
+    spans, ptrs = emu.alloc(60 * 64), emu.alloc(4 * 64)
+    old_spans = emu.read(A5 - 0x175E, 8)
+    emu.write(A5 - 0x175E, ptrs.to_bytes(4, "big") + spans.to_bytes(4, "big"))
+    emu.write(view + 8, w16(384) + w16(288))
+    sites = {"walk": (5, 12052), "face": (5, 13440), "cell": (5, 17190)}
+    saved = {k: emu.read(code_addr(*s), 6) for k, s in sites.items()}
+    got_rows, calls = [], []
+
+    def jump_to(site, fn):
+        emu.write(code_addr(*sites[site]), b"\x4E\xF9" + emu.hook(fn).to_bytes(4, "big"))
+
+    def on_walk(e):
+        y_lo, y_hi, table = s32(e.arg(0)), s32(e.arg(1)), e.arg(2)
+        raw = e.read(table, 4 * max(0, y_hi - y_lo))
+        got_rows.append((y_lo, y_hi, [(s16(raw[i:i + 2]), s16(raw[i + 2:i + 4])) for i in range(0, len(raw), 4)]))
+
+    def at(entry):
+        return s16(emu.read(entry, 2)), s16(emu.read(entry + 2, 2))
+
+    def on_face(e):
+        calls.append(("face", at(e.arg(1)), s32(e.arg(2))))
+
+    def on_cell(e):
+        calls.append(("cell", at(e.arg(1))))
+
+    ok = True
+    try:
+        # Half-angle view+$1E and depth reach view+$2C, as the view setup (SANE) computes them.
+        half = int(512 * math.atan(0.8) / (2 * math.pi) + 1)
+        reach = {light: int(light * 1024 / math.cos(math.atan(0.8)) + 0.5) for light in (3, 5, 7)}
+        print(f"  view+$1E = {half}; view+$2C = {reach[3]} / {reach[5]} / {reach[7]} (light 3 / 5 / 7)")
+        rng = random.Random(194)
+        cases = rmis = wmis = cells = 0
+        for L in range(25):
+            level = maps[L * 16834:(L + 1) * 16834]
+            emu.write(level_addr, level)
+            opn = [(x, y) for y in range(32) for x in range(32) if _sector(level, x, y)[0] not in (0,)]
+            for _ in range(8):
+                cx, cy = rng.choice(opn)
+                eye = (cx * 1024 + rng.randrange(1024), cy * 1024 + rng.randrange(1024))
+                facing = rng.choice([0, 128, 256, 384, rng.randrange(512)])
+                light = rng.choice([3, 5, 7])
+                emu.write(pos, eye[0].to_bytes(4, "big") + eye[1].to_bytes(4, "big"))
+                emu.write(view + 0x40, eye[0].to_bytes(4, "big") + eye[1].to_bytes(4, "big"))
+                emu.call("JT 194", tri, pos, reach[light], half, facing)
+                corners = [(s32(emu.u32(tri + 8 * k)), s32(emu.u32(tri + 8 * k + 4))) for k in range(3)]
+                got_rows.clear()
+                jump_to("walk", on_walk)
+                emu.call("JT 195", tri, view)
+                emu.write(code_addr(*sites["walk"]), saved["walk"])
+                want_rows = view_rows_model(corners)
+                cases += 1
+                if got_rows != [want_rows]:
+                    rmis += 1
+                    if rmis <= 3:
+                        print(f"  BAD rows L{L} eye {eye} facing {facing}: code {got_rows}, model {want_rows}")
+                    continue
+                y_lo, y_hi, rows = want_rows
+                table = emu.alloc(b"".join(w16(a) + w16(b) for a, b in rows) or b"\0\0\0\0")
+                calls.clear()
+                jump_to("face", on_face)
+                jump_to("cell", on_cell)
+                emu.write(A5 - 0x1756, w16(0))
+                emu.call("CODE 5 @12052", y_lo, y_hi, table, view)
+                emu.write(code_addr(*sites["face"]), saved["face"])
+                emu.write(code_addr(*sites["cell"]), saved["cell"])
+                want = cell_walk_model(level, (eye[0] >> 10, eye[1] >> 10), y_lo, y_hi, rows)
+                cells += sum(c[0] == "cell" for c in want)
+                if calls != want:
+                    wmis += 1
+                    if wmis <= 3:
+                        print(f"  BAD walk L{L} eye {eye} facing {facing}: {len(calls)} calls, model {len(want)}")
+        print(f"  triangle rows: {cases} eyes on 25 levels (random facings and lights); {rmis} differ from the model")
+        print(f"  cell walk: {cells} cells drawn in those views; {wmis} walks differ from the model")
+        ok &= rmis == 0 and wmis == 0
+
+        # JT 196 on random span lists.
+        omis = 0
+        for t in range(300):
+            n = rng.randrange(2, 24)
+            lst = []
+            for k in range(n):
+                lo = rng.randrange(-30, 384)
+                lst.append({"type": rng.choice([0, 0, 0, 1, 2]), "lo": lo, "hi": lo + rng.randrange(0, 200),
+                            "depth": rng.randrange(0, 8000)})
+            lst.sort(key=lambda d: d["depth"])
+            for k, d in enumerate(lst):
+                e = spans + 60 * k
+                emu.write(e, w16(d["type"]) + b"\0" * 10 + d["depth"].to_bytes(4, "big") + b"\0" * 4
+                          + w16(d["lo"]) + w16(d["hi"]) + b"\0" * 36)
+                emu.write(ptrs + 4 * k, e.to_bytes(4, "big"))
+            emu.write(A5 - 0x1756, w16(n))
+            emu.call("JT 196", view)
+            got = [{"type": s16(emu.read(spans + 60 * k, 2)), "lo": s16(emu.read(spans + 60 * k + 0x14, 2)),
+                    "hi": s16(emu.read(spans + 60 * k + 0x16, 2)), "depth": d["depth"]} for k, d in enumerate(lst)]
+            if got != occlusion_model(lst, 384):
+                omis += 1
+        print(f"  occlusion: 300 random span lists; {omis} differ from the model")
+        ok &= omis == 0
+    finally:
+        for k, s in sites.items():
+            emu.write(code_addr(*s), saved[k])
+        emu.write(A5 - 0x1A92, old_trig)
+        emu.write(A5 - 0x175E, old_spans)
+        emu.write(A5 - 0x1756, w16(0))
+    return ok
+
+
+def l32(v: int) -> bytes:
+    return (v & 0xFFFFFFFF).to_bytes(4, "big")
+
+
+FLOOR_TEXTURE = {**{L: 195 for L in range(6)}, 6: 196, **{L: 197 for L in range(7, 13)}, 13: 198,
+                 14: 202, 15: 202, **{L: 199 for L in range(16, 20)}, **{L: 201 for L in range(20, 24)}, 24: 200}
+
+
+def _l32(v: int) -> int:
+    return s32(v & 0xFFFFFFFF)
+
+
+def floor_rows_model(v: dict, cos_t: list, sin_t: list, height: int, first: int, last: int,
+                     tex: bytes, shade: bytes) -> dict:
+    """CODE 5 @19976 (switched off in JT 197): perspective-correct floor or ceiling rows."""
+    W, H, half_w, half_h, f = v["W"], v["H"], v["W"] // 2, v["H"] // 2, v["1C"]
+    c, s = _l32(cos_t[v["facing"]] * height), _l32(sin_t[v["facing"]] * height)
+    cf, sf, hf = _l32(f * c), _l32(f * s), _l32(f * height)
+    rows = {}
+    r = half_h - first
+    while r > half_h - last:
+        u = _l32((v["x"] << 10) + _tdiv(_l32(cf - _l32(s * -half_w)), r))   # world x << 10
+        du = _tdiv(-s, r)
+        w = _l32((v["y"] << 10) + _tdiv(_l32(sf + _l32(c * -half_w)), r))
+        dw = _tdiv(c, r)
+        u, du, w, dw = (_l32(q << 12) for q in (u, du, w, dw))
+        dist = min(_tdiv(hf, r), 0x7FFF)
+        band = _l32(_tdiv(dist * 15, v["light"]) << 6) >> 16
+        row = shade[(band if band < 16 else 15) * 256:][:256]
+        out = bytearray()
+        for _ in range(W):
+            out.append(row[tex[((w & 0xFFFFFFFF) >> 25 << 7) + ((u & 0xFFFFFFFF) >> 25)]])
+            u, w = _l32(u + du), _l32(w + dw)
+        rows[half_h - r] = bytes(out)
+        r -= 1
+    return rows
+
+
+def check_floor_texture(emu: PidEmulator) -> bool:
+    """CODE 5 @19976: the switched-off textured floor and ceiling, against a per-row perspective model."""
+    import math
+    W, H = 384, 288
+    cos_l = [round(1024 * math.cos(2 * math.pi * i / 512)) for i in range(512)]
+    sin_l = [round(1024 * math.sin(2 * math.pi * i / 512)) for i in range(512)]
+    old_trig = emu.read(A5 - 0x1A92, 8)
+    emu.write(A5 - 0x1A8E, emu.alloc(b"".join(w16(c) for c in cos_l)).to_bytes(4, "big"))
+    emu.write(A5 - 0x1A92, emu.alloc(b"".join(w16(c) for c in sin_l)).to_bytes(4, "big"))
+    rng = random.Random(170)
+    tex = bytes(rng.randrange(16) for _ in range(128 * 128))
+    shade = bytes((t + 16 * b) & 0xFF for b in range(16) for t in range(256))   # output encodes (band, texel)
+    tex_a, shade_a = emu.alloc(tex), emu.alloc(shade)
+    desc = emu.alloc(b"\0" * 4 + tex_a.to_bytes(4, "big") + b"\0\0" + shade_a.to_bytes(4, "big") + b"\0" * 6)
+    fb = emu.alloc(W * H)
+    screen = emu.alloc(w16(W) + w16(H) + w16(W) + fb.to_bytes(4, "big") + b"\0" * 8)
+    view = emu.alloc(0x60)
+    ok = True
+    try:
+        for x, y, facing, light in [(16 * 1024 + 512, 24 * 1024 + 512, 384, 3), (5000, 9000, 0, 7),
+                                    (20000, 3000, 137, 5), (777, 31000, 300, 7)]:
+            v = {"W": W, "H": H, "1C": 5 * H // 6, "x": x, "y": y, "facing": facing, "light": light}
+            emu.write(view, b"\0" * 8 + w16(W) + w16(H) + l32(-614) + l32(409) + w16(light) + b"\0" * 6
+                      + w16(5 * H // 6) + b"\0\0" + w16(W // 2) + w16(H // 2) + b"\0" * 0x1C
+                      + l32(x) + l32(y) + w16(facing))
+            for label, height, first, last in [("floor", -614, H // 2 + 1, H), ("ceiling", 409, 0, H // 2)]:
+                emu.write(fb, bytes([255]) * (W * H))
+                emu.call("CODE 5 @19976", view, desc, screen, height, first, last)
+                want = floor_rows_model(v, cos_l, sin_l, height, first, last, tex, shade)
+                got = {r: emu.read(fb + r * W, W) for r in want}
+                good = got == want
+                ok &= good
+                bands = sorted({b >> 4 for row in got.values() for b in row})
+                print(f"  {'ok ' if good else 'BAD'} {label:7s} facing {facing:3d}, light {light}: rows "
+                      f"{min(want)}..{max(want)}, bands {bands[0]}..{bands[-1]}")
+    finally:
+        emu.write(A5 - 0x1A92, old_trig)
+    return ok
+
+
 CHECKS = {
     "cedar_timer": check_cedar_timer,
     "weapon_damage": check_weapon_damage,
@@ -1136,6 +1457,8 @@ CHECKS = {
     "wall_texture": check_wall_texture,
     "automap": check_automap,
     "palette": check_palette,
+    "renderer": check_renderer,
+    "floor_texture": check_floor_texture,
 }
 
 

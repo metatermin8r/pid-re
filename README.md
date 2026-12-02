@@ -48,7 +48,9 @@ Solved to implementation depth. Numbers and sites live in `docs/FORMAT.md`.
   `((15*(depth+|lateral|/2))/view+$14)>>10` clamp 15; `view+$14` is 3 /
   5 / 7. Floor/ceiling is the A5 `-$17FA` (6138) scanline table (fade
   `$6A..$78` (106..120); `$79` (121) never emitted). Near clip 51; no
-  far plane; unbounded BFS. `height10` is HUD metres of fall, not
+  far plane, but the cell walk stays inside a view triangle `light × 1024`
+  deep, where shading is already black; textured floors and ceilings
+  are in the code but switched off. `height10` is HUD metres of fall, not
   world scale. Walls are drawn column by column with
   **perspective-correct** texture (`u = num/den` per column, like
   Doom), linear `v`; the shade band is what is interpolated linearly
@@ -241,8 +243,10 @@ cell for cell, plus a search showing the stored L13 is seed
 distance and angle), wall texture mapping (the game's projection
 and wall drawer against true perspective), the automap (what
 entering a cell marks as seen, the tile each cell gets, and the
-centring), and palette effects (fades, flashes, the IR tint, and
-which damage class flashes what). `PidEmulator.hook()` turns a
+centring), palette effects (fades, flashes, the IR tint, and
+which damage class flashes what), the view triangle and cell walk
+(every cell and face drawn, on all levels), occlusion trimming, and the
+switched-off textured floor. `PidEmulator.hook()` turns a
 Python function into a callable address, for routines the game
 reaches through a pointer such as the Speak dialog callbacks.
 Each sets up the smallest state the routine reads and prints PASS

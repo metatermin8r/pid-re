@@ -1072,10 +1072,12 @@ substitutes for the other:
   tile pixel. It must be **discarded, not looked up**. Palette
   entry 0 is **white**; drawing it paints a white box around
   everything. The shader’s `_ClipPadding` discard is this rule.
-- **Index 2 is the artwork’s own see-through colour.** It comes
-  out of the shade table’s alpha rather than being decided in
-  code. It is 2 on all 50 resources, but nothing should assume
-  that. The shader’s `_Cutout` clip is this rule. With index 2
+- **Index 2 is the artwork’s own see-through colour.** Header byte
+  `+$12` names it: 2 on all 50 resources, but nothing should assume
+  that. On load, CODE 5 @3670 maps each colour-table entry to its
+  game-palette slot, maps the `+$12` index to 0, and rewrites every
+  pixel through that table (CODE 5 @4). The sprite drawers skip
+  texel 0, so the see-through index is what they skip. The shader’s `_Cutout` clip is this rule. With index 2
   treated as alpha, **0/50** resources have unmapped pixels.
   Across the earlier 35 resources that showed “unmapped” bytes,
   every such byte was index 2.
@@ -1254,7 +1256,7 @@ Identified from rendered content:
 | 187 | Title landscape, jungle and stepped pyramid |
 | 190 | Automap and compass: 35 tiles — 8×8 glyphs (corridors, junctions, stairs, direction arrows) plus a 64×100 parchment compass |
 | 191 | “PATHWAYS INTO DARKNESS” chrome logo, 401×101 |
-| 195–202 | Two 128×128 tiles each, floor / ceiling shaped, not referenced by `texture_list`; no shade table; selection mechanism unknown |
+| 195–202 | Two 128×128 tiles each: floor (tile 0) and ceiling (tile 1) for the switched-off textured floor, chosen per level by JT 170 (see **Floors and ceilings**); not referenced by `texture_list`; no shade table |
 
 190, 128, 187 and 191 are art that published fan sprite rips do
 not contain, consistent with those rips having been captured
@@ -2314,8 +2316,9 @@ visible leading cap.
 
 ### Floors and ceilings
 
-PID does **not** render floors or ceilings as geometry. There is no
-floor texture and no ceiling texture.
+PID does **not** render floors or ceilings as geometry. In the shipped
+game there is no floor texture and no ceiling texture; a textured
+version is in the code but switched off (end of this section).
 
 A precomputed u32 scanline table at A5 `-$17FA` (6138) (allocated
 `$1000` (4096) in JT 177 @168) is blitted directly as pixel data by
@@ -2399,19 +2402,130 @@ narrowing it is the flashlight’s second effect (the first being
 blackouts `$6A..$79` (106..121), one index past the fade — see
 Distance shading.
 
+**Textured floors and ceilings exist, but are switched off.** CODE 5
+@19976 maps a 128 × 128 texture onto the floor or ceiling row by row:
+
+- Each row's distance is `view+$1C × height / rows from the horizon`
+  (height −614 for the floor, 409 for the ceiling).
+- Its world start and step come from the facing's cos and sin, one
+  tile per cell (8 world units per texel).
+- Each row takes one shade band from its distance, without dither.
+
+JT 197 sets up both calls (tile 0 floor, tile 1 ceiling) but clears
+`d7` at @11222 and branches on it at once, so they never run; the flat
+fill always does. The textures are resources **195–202**, chosen per
+level by JT 170 (CODE 4 @6410):
+
+| levels | resource |
+|---|---|
+| 0–5 | 195 |
+| 6 | 196 |
+| 7–12 | 197 |
+| 13 | 198 |
+| 14, 15 | 202 |
+| 16–19 | 199 |
+| 20–23 | 201 |
+| 24 | 200 |
+
+These resources have no shade table of their own, which fits a
+feature left unfinished. `tools/check_claims.py floor_texture` runs
+@19976 for floor and ceiling at four views and matches the model in
+every pixel.
+
+### View triangle and cell walk
+
+Checked by running the code: `tools/check_claims.py renderer` runs
+JT 194, JT 195 and the walk for 200 random eyes, facings and lights
+on all 25 levels and compares the cell ranges and every cell and face
+handed to the drawers with the model below; then JT 196 on 300 random
+span lists. No differences.
+
+**The triangle (JT 194, CODE 5 @10206).** Three points: the eye, and
+the eye moved `view+$2C` along `facing ± view+$1E` (JT 145).
+`view+$1E` is 55 (half of the 77.3° field of view in 512ths, plus 1).
+`view+$2C = round(light × 1024 / cos(atan 0.8))`, computed with SANE
+by the view setup (CODE 5 @9282): 3934, 6557 or 9180 for light 3, 5
+or 7. The far corners therefore sit at depth `light × 1024`.
+
+**Cell rows (JT 195, CODE 5 @10340).**
+
+1. Sort the three points by y (JT 337 with comparator @15526).
+2. Split them into a left and a right edge chain (@14962). If two
+   points share the top or bottom y, each chain is one segment.
+   Otherwise the middle point goes on whichever side it lies.
+3. For each grid line `r` from `ceil(top y / 1024)` to
+   `floor(bottom y / 1024)`, take the chains' x at `y = r × 1024`
+   (@14858: 16-bit differences, 32-bit divide), giving cells
+   `floor(x_left / 1024)` to `ceil(x_right / 1024)`, clamped to 0–32.
+4. Each cell row takes the union of the ranges on its two bounding
+   lines. The rows just above the first line and below the last line
+   copy their neighbour's range. Then the cell of each of the three
+   points is added to its row.
+
+**The walk (CODE 5 @12052).** It is a breadth-first search from the
+eye's cell. Queue entries are 6 bytes (x, y, barred directions). The
+32 × 32 visited bitset is a stack local (`-$2EA(A6)`), not an A5
+global. For each cell taken off the queue:
+
+- For each corner word (`+6`, `+$A`, `+4`, `+8`) whose tag
+  (bits 13–15) is set, draw that corner face (@13440, codes 4, 6, 5,
+  7).
+- Void (nibble 0) cells stop there. Otherwise draw the cell's contents
+  (@17190) and try N, E, W, S (A5 `-$178E` / `-$1786`), skipping a
+  direction whose bit (1, 2, 4, 8 at A5 `-$1796`) is barred. The
+  neighbour inherits the barred set plus the reverse of the step, so
+  no path doubles back (the automap flood's rule, on four
+  directions).
+- Queue the neighbour if it lies in the triangle's rows and has not
+  been seen.
+- If the neighbour is void and inside the rows, draw the face between
+  the two cells (@13440, code from A5 `-$179E`: N 3, E 2, W 0, S 1).
+  If that void cell has a chamfer on a corner beside the step (table
+  A5 `-$177E`), also queue the cell diagonally past it. This is how
+  the walk sees round 45° corners.
+
+At the end it adds the weapon overlay (@17892) and the swarm (JT 24)
+and sorts the span pointers by mean depth (comparator @15550), near
+first.
+
+### Occlusion (JT 196)
+
+JT 196 (CODE 5 @10836) trims, for every wall span (type 0) in depth
+order, every later span (any type except 3) against the wall's
+screen columns (span `+4` / `+6`):
+
+- A span whose left end falls inside the wall starts just right of
+  it; one whose right end falls inside ends just left of it. When the
+  later span is more than 1024 deeper, the cut moves one more column.
+- A span that sticks out on both sides keeps only one side: the left
+  if its left overhang is the larger and starts on screen, else the
+  right unless its right end is off screen. A sprite seen past both
+  edges of a nearer pillar is drawn on one side only. A GPU depth
+  buffer would show both; this is a quirk of the original.
+- Any span left at most one column wide becomes type 3 and is not
+  drawn.
+
+### Screen overlays (the swarm)
+
+JT 25 (CODE 1 @5574), called from the timed swarm hazard (see **Timed
+hazards**), adds an entry to a list at A5 `-$75A` (16 bytes each, up
+to 6, count `-$6FA`). Each entry is one of the creature kinds at A5
+`-$77A`, starting at the left or right edge at a random height. JT 25
+also plays that kind's bite sound and does a class 64 hit. CODE 1
+@5022 moves the entries. After the walk, JT 24 (CODE 1 @5240) turns
+each entry into a sprite span (type 2, depth 0, so it is drawn last)
+in screen space, with image `$C000 | kind << 7 | frame`.
+
 ### Clipping and traversal
 
 Near clip is 51 world units (@15746 `moveq #$33` (51), compared
 against rotated depth; repeated at @15776 and @15978). Objects:
 @17454 skips rotated X `<= 51`.
 
-There is **no far plane**. No depth cutoff exists anywhere. Distant
-geometry is fully emitted and shaded to black by band 15.
-
-The per-cell walk (@12052) is an unbounded 4-way BFS with a 32×32
-visited bitset at A5 `-$2EA` (746) and a 6-byte queue. No radius, no
-ring limit. A walkable path can traverse the whole grid (32 cells =
-32768 world units).
+There is no depth test in projection, but the cell walk stops at the
+view triangle (see **View triangle and cell walk**), whose far edge is
+at depth `light × 1024`: 3, 5 or 7 cells. That is exactly where
+shading reaches band 15 on the centre line, so nothing visible is lost.
 
 Per-cell draw dispatch is CODE 5 @17190:
 
@@ -2492,13 +2606,18 @@ billboards in the world.
 
 CODE 3 @14920 renders a frame through JT 194–197 (CODE 5):
 
-1. **JT 195 (@10340)** builds a list of spans (A5 `-$175A`, 60
-   bytes each, count `-$1756`). The cell walk (@12052) visits cells
-   breadth-first; @17190 dispatches each cell’s faces and objects;
+1. **JT 194 (@10206)** builds the view triangle and **JT 195
+   (@10340)** turns it into per-row cell ranges, then runs the cell
+   walk (@12052), which builds a list of spans (A5 `-$175A`, 60
+   bytes each, count `-$1756`) and sorts their pointers (A5 `-$175E`)
+   by mean depth, near first. See **View triangle and cell walk**.
+   @17190 dispatches each cell’s contents;
    @13440 and the door / chamfer routines call **@14006**, which
    rotates both endpoints into view space (JT 146), clips them
    (@15682, @16030), projects them and fills one span.
-2. **JT 197 (@11164)** sorts the spans (JT 334 `qsort`, comparator
+2. **JT 196 (@10836)** trims spans hidden behind nearer walls (see
+   **Occlusion**).
+3. **JT 197 (@11164)** sorts the spans (JT 334 `qsort`, comparator
    @15578): by type; walls (type 0) by left screen x; objects (types
    1, 2) far to near by the mean depth at span `+$C`. It then fills
    the floor and ceiling where no wall covers them (@7536 for gaps,
@@ -2578,7 +2697,8 @@ row: a per-column table of texture x (`width << 16 / on-screen
 width`, filled backwards for mirrored shapes) and a linear `v`
 (`height << 16 / on-screen height`). Billboards face the camera, so
 linear is exact. One shade band (and fraction) covers the whole
-sprite. Texel 0 is not drawn. Pixel loops: @8624 normally; @8908
+sprite. Texel 0 (the see-through index after the load remap; see
+**Reserved indices**) is not drawn. Pixel loops: @8624 normally; @8908
 when the shape’s byte `+8` is set, where **texels 1–15 are
 translucency**: the pixel becomes `table[texel × 256 + pixel already
 on screen]` (from the shade bank), darkening or tinting what is
@@ -3335,7 +3455,7 @@ gets a blank map).
    with JT 176, then `_CopyBits` to the dialog. The shift puts every
    seen cell in columns 1–33, so columns 34–42 are always blank
    parchment; the compass and legend are drawn over them.
-3. **Tile per cell (@14962)**, from resource 190 (8 × 8 tiles):
+3. **Tile per cell (CODE 2 @14962)**, from resource 190 (8 × 8 tiles):
 
 | cell | tile |
 |---|---|
@@ -4452,7 +4572,9 @@ table.
 | Nibble-5 secret doors are openable | Passage requires `type_addl >= 4`. No site writes that. All six authored instances have `type_addl < 4` and are permanently impassable. Drawn as normal walls. Cut feature. |
 | The Cedar Box is rest-gated | It is an arm/disarm countdown on player `+$144` (324). Clone orphaning is via sibling overwrite. |
 | Game time runs 60× real time | 1 tick = 1/60 s, 1:1 with real time. |
-| A far plane exists in the renderer | No depth cutoff. Distant geometry is emitted and shaded to black by band 15. |
+| A far plane exists in the renderer | No depth test in projection. The cell walk stops at the view triangle (depth `light × 1024`), where shading has already reached black. |
+| The cell walk (@12052) is an unbounded BFS, visited bitset at A5 `-$2EA` | It only queues cells inside the view triangle's rows (JT 195), bars stepping back, and keeps the bitset on its own stack frame (`-$2EA(A6)`). `check_claims.py renderer`. |
+| Index 2 transparency comes from the shade table's alpha | The load remap (CODE 5 @3670) turns the header `+$12` index (2) into texel 0, which the drawers skip. |
 | The player has a collision radius against the door leaf | The mover contains no radius and no `(1024 − position)` term. JT 161 is `position > $200` (512) (`bgt`, so 513+) or `command == 2`. |
 | A5 `-$1BCA` (7114) is runtime state | It is not. DATAINIT 1, no writer. **Hardcode 1.** A port **must run** the SET branches (they always run in the original): creature proximity revert @3242, VBL path CODE 1 @940, JT 164 path CODE 4 @4348. Opposite of `-$1BCC`. |
 | A5 `-$1BCC` (7116) is runtime state | It is not. DATAINIT 0, no writer. **Hardcode 0.** A port **must omit** the CLEAR branch (JT 239 returning `view+$14` (20) = 5) — it is unreachable. Opposite of `-$1BCA`. |

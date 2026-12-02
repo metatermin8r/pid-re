@@ -972,3 +972,20 @@ were run. Reports live under `reference/docs/`.
   winning sequence plays its two sounds in the opposite order to what
   the sound table said, and its fade to white animates one palette
   entry past the end of the table.
+- **2026-12-01 (renderer, part 2)** — Read the rest of CODE 5's
+  frame. The cell walk is not unbounded, as the docs said. JT 194
+  builds a view triangle reaching `light × 1024` deep, JT 195
+  rasterises it into per-row cell ranges, and the walk queues only
+  cells inside them, never stepping back. It draws corner faces,
+  wall faces toward void neighbours, and cells diagonally past
+  chamfers. It ends by sorting spans near to far, and JT 196 trims
+  each span against every nearer wall, keeping one side when a sprite
+  straddles. CODE 5 @19976 is a complete textured floor and ceiling
+  mapper, with the textures picked per level from resources 195–202
+  (JT 170). JT 197 switches it off by clearing `d7` just before
+  testing it. Last, the sprite "texel 0 vs index 2" question: the
+  `.256` load pass (CODE 5 @3670) remaps every pixel to its palette
+  slot and the header's see-through index to 0. Two emulator checks
+  cover all of it, with hooks standing in for the cell and face
+  drawers. The floor model was wrong once (the two view+$1C products
+  swapped) and was fixed against the code.
