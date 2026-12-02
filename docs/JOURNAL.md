@@ -906,3 +906,16 @@ were run. Reports live under `reference/docs/`.
   emulator gained Python hooks for routines the game calls through
   pointers, and every script ran through the game’s own decoder and
   interpreter against a model of it.
+- **2026-12-01 (Labyrinth)** — Reversed a closed item. The docs said
+  L13 had no generator and JT 164 only rewrote wall words. Reading
+  JT 164’s callees showed a randomised depth-first carver (CODE 4
+  @6864) that fills the level with void and carves a new maze on
+  every load, with its own LFSR seeded from the global RNG. Running
+  JT 164 in the emulator on the real L13 record gave a different
+  maze for each seed, each matching a Python model cell for cell.
+  One seed reproduced the stored map exactly: the shipped L13 is
+  the generator’s output for maze seed `$B400` (global seed 1), the
+  only one of 65,536 that matches. That is why the stored map looked
+  authored and fully connected. Earlier readings took it for the
+  playfield; the lesson is to follow what the load path does to a
+  level before trusting the bytes on disk.

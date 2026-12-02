@@ -155,7 +155,9 @@ and eye height.
 2. **Object vertical extents at CODE 5 @17190.**
 3. **The four smaller tables** inside the 9,112-byte block
    (`+0x0002`, `+0x01E4`, `+0x025C`, `+0x039C`).
-4. **L13 maze generator.**
+4. **L13 maze generator.** Solved 2026-12-01: JT 164 carves a new
+   maze on every load; see `docs/FORMAT.md` **The Labyrinth
+   generator**.
 
 The behavioural layer — combat, monster AI, item effects, the
 crystals, door triggers — is entirely undecoded. The inventory

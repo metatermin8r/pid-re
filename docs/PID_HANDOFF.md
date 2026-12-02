@@ -61,8 +61,7 @@ counts, which are unique per colour and therefore unambiguous.
 | Claim | How it died |
 |---|---|
 | Tag 0 is drawn / remapped to tag 1 | @13488’s remap is a placement fallback after the emit gate at @12202 / @12206 has already rejected it. |
-| The Labyrinth is visually randomised | Only s1index bit 0 varies, selector is fixed at 66, and most affected faces are tag 0 and not drawn. |
-| There is an L13 maze generator | The grid is authored (499 void, 521 normal, 4 change-level, 525 connected walkable). JT 164 writes only wall words. |
+| The Labyrinth is authored; JT 164 only rewrites wall words | JT 164 carves a new maze from a random seed on every load. The stored map is the maze for seed `$B400`. (Replaces two rows that said the opposite.) |
 | Containers hide their contents from id lookups as a general rule | The walker at CODE 6 @5838 descends into every container by default. The Lead Box / Alien Gemstone case is hard-coded in callback @6874 (target id 32 AND node id 10 AND state bit 1 clear). A gemstone in a Cedar Box still drains. |
 | JT 224’s second argument is a descend flag no caller sets | Refuted twice: polarity is inverted (1 = do **not** descend) and two callers pass 1 (CODE 2 @18434 flashlight/dark, CODE 7 @17936 JT 259). |
 | Nibble-5 secret doors are openable | Passage requires `type_addl >= 4`. No site writes that. All six authored instances are permanently impassable. Cut feature. |
@@ -120,7 +119,7 @@ Full historical table, including earlier harvest dead ends:
 | Was | Now |
 |---|---|
 | Object vertical extents at CODE 5 @17190 | The routine is the **per-cell draw dispatcher**. Billboard extents are @17522–@17650 within it. |
-| L13 maze generator | **CLOSED.** No generator exists. Grid authored; JT 164 writes only wall words. |
+| L13 maze generator | **REVERSED, then CLOSED.** There is a generator: JT 164 fills L13 with void and carves a new maze (randomised depth-first, 2–3 cell runs, loops 7 in 16) on every load, with four exits, 20 Shocking Spheres, scenery and the Violet Crystal until taken. The stored map is its output for seed `$B400`. `check_claims.py labyrinth`. FORMAT **The Labyrinth generator**. |
 | Door triggers 130 / 141 / 24 on Ground Floor are not `door_list` indices | **CLOSED.** They are trigger sectors, not door sectors. 130 = Alien Pipes, 141 = gemstone-gated door, 24 = the level exit (sets player `+$52` (82), read by JT 72 to run the ending at @6106). |
 | `$217F` | **CLOSED** as an out-of-range s1index (tag 1, selector 66, s1index 127, 4101 faces, 4064 bytes into the blob). Harmless; skip. |
 | Cedar Box clone gate | **CLOSED.** Arm/disarm on `+$144` (324); not rest-gated. Sibling overwrite orphans clones (H2). |

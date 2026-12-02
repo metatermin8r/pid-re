@@ -399,22 +399,26 @@ shattered type-33 walls. L9 is 415 / 415, L10 is 574 / 574, stored
 L13 is 525 / 525. Report: `reference/docs/phase0_table.txt`. Final
 renders: `reference/levels/L00.png` … `L24.png`.
 
-**The Labyrinth (L13) is authored.** The earlier “L13 = 202, corners
-boxed” target treated type 33 as solid. Under the real `{32}`-only
-rule the stored floor is **525 / 525** connected walkable (499 void,
-521 normal, 4 authored change-level). There is **no** maze generator.
+**The Labyrinth (L13) is generated every time it loads.** The
+stored floor (525 / 525 connected walkable: 499 void, 521 normal, 4
+change-level) is never walked: the load path (CODE 2 @8546) calls
+JT 164 (CODE 4 @3884) for level 13, which throws the stored cell
+types away and carves a new maze from a random seed. The stored
+floor is itself one output of that generator: maze seed `$B400`,
+which is what JT 150 returns for global seed 1, reproduces it cell
+for cell, and no other of the 65,536 seeds does. The earlier “no
+generator” reading took the stored map for the playfield. The
+algorithm is under **The Labyrinth generator**.
 
-JT 164 rewrites all six wall words of all 1024 cells at load as
-`(voidNeighbourFlag & 7) << 13 | $100 (256) | (rng & 1)`: tag from
-void adjacency, selector fixed at 66, s1index a coin flip between 0
-and 1. Only slots 0 and 1 receive the flag; slots 2–5 are written 0.
-Cells on x=0 keep their stored slot-1 word and cells on y=0 keep
-their stored slot-0 word (64 words total, all `$0000` (0)). There is
-**no visible randomisation**: one bit of shape index on faces that
-are mostly not drawn (tag 0). L13’s type-1
-`SwitchableWallCorner` on all 4096 corner slots (plus 411 edge hits)
-is unique in the file. Semmler: “used on The Labyrinth to change the
-direction of walls.” That is not a runtime generator.
+Checked by running the code: `tools/check_claims.py labyrinth` runs
+JT 164 on the real L13 record and world block for six seeds and
+compares every cell with a Python model of the carver, plus the
+exits, the arrival cell, the creatures and the Violet Crystal. Six
+seeds give six different mazes; seed 1 gives the stored one.
+
+L13’s type-1 `SwitchableWallCorner` on all 4096 corner slots (plus
+411 edge hits) is unique in the file, and also overwritten at load.
+Semmler: “used on The Labyrinth to change the direction of walls.”
 
 ### Transition semantics
 
@@ -425,12 +429,16 @@ own Type 3 sectors are departures. Type 3 `type_addl` indexes that
 list. Southmost-non-Void is not an entrance. Flood seeds = every live
 entry with dest Level == N, plus the dest’s Type 9 saves.
 
-L13 ends up with **eight** change-level cells: the four authored
-corners (1,1), (30,1), (1,30), (30,30) with `type_addl` 0..3, plus
-four promoted by @5266 at (2,1), (29,1), (2,30), (29,30) with the
-same `type_addl`. Arrival is on the **promoted** cell, and the source
-level’s change-list `.xy` is ignored: from L14 → (2,1), L12 → (29,1),
-L15 → (2,30), L16 → (29,30).
+L13’s exits are made at load, not read from the map. JT 164 scans
+row 1 from the west and from the east, and row 30 from the west and
+from the east, for the first floor cell, and @5266 turns each into
+a level change with `type_addl` 0, 1, 2, 3. Arrival is the exit
+whose `level_change_list` entry leads back to the level you came
+from; the source level’s change-list `.xy` is ignored. In every
+seed checked the scans stop at the corners: from L14 → (1,1), L12
+→ (30,1), L15 → (1,30), L16 → (30,30). (An earlier static reading
+of the stored map listed eight change-level cells; the stored map
+is not what loads.)
 
 `level_change_list`: 20 slots. Empty unused is `Type=-1, Level=0,
 x=0, y=0` (368 slots). A few Type=-1 slots hold leftover dest
@@ -2814,6 +2822,63 @@ when any slot holds a type other than 11 or empty (CODE 2 @8710
 and the write is not, so slot 0 is written whichever slot matched:
 probably an original bug.
 
+## The Labyrinth generator
+
+JT 164 (CODE 4 @3884) runs on every load of level 13 (CODE 2 @8546,
+`param == 13`), with the level you came from. It builds a parameter
+block — area (0,0)–(32,32), start (16,16), seed (one JT 150 call),
+loop chance 7, run length 2..4, callbacks @4956 (set cell) and @4900
+(is solid) — and then:
+
+1. **Fill.** @7854 sets every cell to void through @4956, which
+   writes nibble 0 (void) or 1 (floor) and clears the object chain
+   (`+$C = $FFFF`).
+2. **Carve (@6864).** A randomised depth-first carver with its own
+   16-bit LFSR (@7990: shift right, XOR `$B400` when bit 0 was set,
+   return `& $7FFF`; state at A5 `-$181C`) and an 8 KB direction
+   stack (`NewPtr $2000` at A5 `-$181A`, depth `-$1816`). From
+   (16,16), floor:
+   - Pick `d = rnd & 3` (0 W, 1 S, 2 E, 3 N; JT 173 steps forward
+     and sideways in that frame) and try `d`, `d+1`, `d+2`, `d+3`.
+   - A direction is open (@7618) if the next cell is not on the
+     border (@6742) and the cell two ahead, the two cells beside it
+     and the next cell are all still solid — a new corridor never
+     touches an old one.
+   - Open: carve a straight run of `2 + rnd % 2` cells, pushing the
+     direction for each, stopping early if the way ahead closes. A
+     run cut short opens a loop 7 times in 16 (`rnd & $F < 7`):
+     @7470 carves the next cell if the one beyond is already floor.
+   - Closed in all four: pop a direction and step back; an empty
+     stack ends the carve.
+3. **Walls (@1798, callback @5026).** Pass 1 sets each cell’s north
+   and west wall words to `tag << 13 | $100 | (random & 1)`, tag 1
+   when either side is void, and slots 2–5 to the tag-0 value. Pass 2
+   matches each inner cell’s 3 × 3 void pattern (@7204) against an
+   18-entry table at A5 `-$1A7E` and rewrites the edge words around
+   it (@5738): the corners and chamfers. Pass 2 is not modelled.
+4. **Clear the world block.** No creatures, objects or items survive:
+   t0 count 0, t1 count 0, 500 object links `$FFFE`, 40 t2 slots
+   free, the 128-byte tail zeroed. Anything dropped in the Labyrinth
+   is gone after leaving it.
+5. **Exits.** The first floor cell scanning row 1 from the west, row
+   1 from the east, row 30 from the west and row 30 from the east
+   becomes exit 0, 1, 2, 3 (@5266: nibble 3, `type_addl` k, an exit
+   object `$CF80`/`$CF81`). The player arrives on the exit whose
+   `level_change_list[k]` leads to the level they came from.
+6. **The Violet Crystal.** Unless player `+$172` bit 4 is set — bit
+   68 of the once-per-item points bitfield at `+$16A`, set the first
+   time item 68 is picked up — JT 168 puts the Violet Crystal (68)
+   at (16,16).
+7. **Creatures** (@5402): 20 Shocking Spheres (type 7) on random
+   empty floor cells, through CODE 7 @28.
+8. **Decoration** (@4752): every empty floor cell gets, 5 times in
+   8, a random scenery object `$CE80 + (random % 14)`.
+
+Steps 3, 7 and 8 use the global RNG (JT 150), seeded from the clock,
+so a port cannot reproduce a particular player’s maze, only the
+algorithm. The model in `tools/check_claims.py` (`labyrinth_model`)
+reproduces the floor plan exactly for a given maze seed.
+
 ---
 
 ## Inventory tree
@@ -3895,8 +3960,7 @@ table.
 | A5 `-$A2C` is eight proficiency-threshold pairs | Seven real entries (indices 0–6). Index 7 is `$000B0000` / `$000B0007` against empty STR# 2006[7], not a threshold. |
 | STR# 2008[0] is a nine-character string | Pascal length 8 (` (empty)`); nine bytes on disk including the length byte. |
 | Tag 0 is drawn / remapped to tag 1 | @13488’s remap is a placement fallback after the emit gate at @12202 / @12206 has already rejected it. |
-| The Labyrinth is visually randomised | Only s1index bit 0 varies, selector is fixed at 66, and most affected faces are tag 0 and not drawn. |
-| There is an L13 maze generator | The grid is authored. JT 164 writes only wall words: `(voidNeighbourFlag & 7) << 13 \| $100 (256) \| (rng & 1)`. |
+| The Labyrinth (L13) is authored and has no generator; JT 164 only rewrites wall words | JT 164 fills L13 with void and carves a new maze from a random seed on every load (CODE 4 @6864), then makes exits, creatures, decoration and the Violet Crystal. The stored map is the maze for seed `$B400`. `tools/check_claims.py labyrinth`. (The two rows this replaces said the opposite.) |
 | Containers hide their contents from id lookups as a general rule | The walker at CODE 6 @5838 descends into every container by default. The Lead Box / Alien Gemstone case is hard-coded in callback @6874 (target id 32 AND node id 10 AND state bit 1 clear). A gemstone in a Cedar Box still drains. |
 | JT 224’s second argument is a descend flag no caller sets | Polarity is inverted (1 = do **not** descend) and two callers pass 1 (CODE 2 @18434 flashlight/dark, CODE 7 @17936 JT 259). |
 | Nibble-5 secret doors are openable | Passage requires `type_addl >= 4`. No site writes that. All six authored instances have `type_addl < 4` and are permanently impassable. Drawn as normal walls. Cut feature. |
@@ -3998,8 +4062,8 @@ not class−3); Cedar Box clone (JT 227,
 remembered id at player `+$146`; arm/disarm on `+$144`, not
 rest-gated); live Progress panel (STR# 2013) and weapon
 proficiencies at `+$66` (seven threshold pairs at `-$A2C`); `$217F` (out-of-range s1index; skip);
-L13 maze generator (none; grid authored, JT 164 writes wall words
-only); door triggers 130 / 141 / 24 (trigger sectors: Pipes,
+the L13 maze (generated on every load by JT 164; the stored map is
+seed `$B400`’s output); door triggers 130 / 141 / 24 (trigger sectors: Pipes,
 gemstone-gated door, level exit via player `+$52` / JT 72 @6106);
 CODE 5 @17190 label (per-cell draw dispatcher; billboard extents
 @17522–@17650 within it); creature AI (five states @1434; walk

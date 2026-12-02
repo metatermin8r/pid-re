@@ -101,8 +101,12 @@ Solved to implementation depth. Numbers and sites live in `docs/FORMAT.md`.
   poison, damage shield), worn-gear toggles, the Alien Pipes. The
   Cedar Box clones its remembered item a minute after it is armed,
   or at once on rest.
-- **L13.** Authored (499 void, 521 normal, 4 change-level, 525
-  walkable). JT 164 rewrites the six wall words only — no generator.
+- **L13.** Generated on every load: JT 164 fills the level with void
+  and carves a new maze from a random seed (a randomised depth-first
+  carver with 2–3 cell runs and occasional loops), then adds four
+  exits, 20 Shocking Spheres, scenery and, until you have taken it,
+  the Violet Crystal at the centre. The stored map is the maze for
+  seed `$B400` (global seed 1); nothing dropped there survives.
 - **Billboards.** `bottom = view+$0C` (12) (−614) + s1 lift (`+$C`);
   `top = bottom + s1 height` (`+$A`); width at `+$8`. No vertical clip.
   Yaw-only. Of 654 shapes: 337 lift 0, 177 negative, 140 positive
@@ -202,9 +206,11 @@ FORMAT.md, "Reading the 68k / 68020 binary").
 `tools/check_claims.py` holds claims from FORMAT.md as runnable
 checks: the Cedar Box timer, the weapon damage formula, how a hit
 changes a creature's HP, the creature pathfinder (run on the
-shipped levels against the documented model, route for route), and
-the corpse-conversation interpreter (every script, through the
-game's own decoder and interpreter). `PidEmulator.hook()` turns a
+shipped levels against the documented model, route for route), the
+corpse-conversation interpreter (every script, through the game's
+own decoder and interpreter), and the Labyrinth generator (six
+seeds cell for cell, plus a search showing the stored L13 is seed
+`$B400`'s maze). `PidEmulator.hook()` turns a
 Python function into a callable address, for routines the game
 reaches through a pointer such as the Speak dialog callbacks.
 Each sets up the smallest state the routine reads and prints PASS

@@ -506,12 +506,119 @@ def check_scri_interpreter(emu: PidEmulator) -> bool:
     return ok
 
 
+# ---------------------------------------------------------------- the Labyrinth (L13)
+def _lab_step(p: tuple[int, int], d: int, fwd: int, side: int) -> tuple[int, int]:
+    """JT 173 (CODE 4 @6614): move along direction d (0 W, 1 S, 2 E, 3 N) and sideways."""
+    x, y = p
+    return [(x - fwd, y - side), (x - side, y + fwd), (x + fwd, y + side), (x + side, y - fwd)][d]
+
+
+def labyrinth_model(seed: int) -> list[list[int]]:
+    """docs/FORMAT.md's reading of the carver (CODE 4 @6864): 1 = floor, 0 = void."""
+    g = [[0] * 32 for _ in range(32)]
+    st = [seed & 0xFFFF]
+
+    def rnd() -> int:                                   # CODE 4 @7990
+        st[0] = (st[0] >> 1) ^ 0xB400 if st[0] & 1 else st[0] >> 1
+        return st[0] & 0x7FFF
+
+    solid = lambda p: g[p[1]][p[0]] != 1                          # noqa: E731
+    border = lambda p: p[0] in (0, 31) or p[1] in (0, 31)         # noqa: E731
+
+    def can(p, d):                                      # CODE 4 @7618
+        if border(_lab_step(p, d, 1, 0)):
+            return False
+        q = _lab_step(p, d, 2, 0)
+        return all(solid(_lab_step(q, d, a, b)) for a, b in [(0, 0), (0, 1), (0, -1), (-1, 0)])
+
+    pos, stack = (16, 16), []
+    g[16][16] = 1
+    while True:
+        d = rnd() & 3
+        for _ in range(4):
+            if can(pos, d):
+                break
+            d = (d + 1) & 3
+        else:
+            if not stack:
+                return g
+            pos = _lab_step(pos, stack.pop(), -1, 0)
+            continue
+        n = 2 + rnd() % 2
+        while True:
+            stack.append(d)
+            pos = _lab_step(pos, d, 1, 0)
+            g[pos[1]][pos[0]] = 1
+            n -= 1
+            if n == 0 or not can(pos, d):
+                break
+        if n and (rnd() & 0xF) < 7:                     # CODE 4 @7470
+            p1 = _lab_step(pos, d, 1, 0)
+            if not border(p1) and not solid(_lab_step(p1, d, 1, 0)):
+                g[p1[1]][p1[0]] = 1
+
+
+def check_labyrinth(emu: PidEmulator) -> bool:
+    """JT 164 (CODE 4 @3884): level 13 is carved afresh from a random seed on every load."""
+    from mac_containers import resources_of_type
+    maps = (ROOT / "data/hfs/Pathways_1995/Maps").read_bytes()
+    dpin = resources_of_type(ROOT / "data/hfs/Pathways_1995/Pathways Into Darkness.rsrc", b"dpin")[128]
+    stored = maps[13 * 16834:14 * 16834]
+    rng = A5 - 0x1A98
+    player = new_player(emu)
+    world, level, arrival = emu.alloc(9112), emu.alloc(16834), emu.alloc(8)
+    emu.write(WORLD_PTR, world.to_bytes(4, "big"))
+    emu.write(LEVEL_PTR, level.to_bytes(4, "big"))
+    nib = lambda lv, x, y: lv[450 + (y * 32 + x) * 16 + 14] & 15      # noqa: E731
+    stored_floor = [[int(nib(stored, x, y) in (1, 3)) for x in range(32)] for y in range(32)]
+    ok, layouts = True, []
+    for i, seed in enumerate((0x1234, 0xBEEF, 0x0001, 0x7FFF, 0x5A5A, 0xC0DE)):
+        from_level = (12, 14, 15, 16)[i % 4]
+        emu.write(rng, w16(seed))
+        maze_seed = emu.call("JT 150")["d0"] & 0xFFFF                   # JT 164's first random()
+        emu.write(rng, w16(seed))
+        emu.write(level, stored)
+        emu.write(world, dpin[2876 + 13 * 9112: 2876 + 14 * 9112])
+        emu.write(player, b"\x00" * 0x400)
+        if i % 2:
+            emu.write(player + 0x172, b"\x10")                         # Violet Crystal already scored
+        emu.call("JT 164", from_level, arrival)
+        lv, wb = emu.read(level, 16834), emu.read(world, 9112)
+        floor = [[int(nib(lv, x, y) in (1, 3)) for x in range(32)] for y in range(32)]
+        exits = sorted((x, y) for y in range(32) for x in range(32) if nib(lv, x, y) == 3)
+        want_exits = sorted([next((x, 1) for x in range(32) if floor[1][x]),
+                             next((x, 1) for x in range(31, -1, -1) if floor[1][x]),
+                             next((x, 30) for x in range(32) if floor[30][x]),
+                             next((x, 30) for x in range(31, -1, -1) if floor[30][x])])
+        arr = (int.from_bytes(emu.read(arrival, 2), "big"), int.from_bytes(emu.read(arrival + 2, 2), "big"))
+        k = next(k for k in range(4) if int.from_bytes(stored[0x118 + k * 8:0x11A + k * 8], "big") == from_level)
+        want_arr = next(e for e in exits if lv[450 + (e[1] * 32 + e[0]) * 16 + 15] == k)
+        creatures = [_s16(wb, 2 + r * 8) for r in range(_s16(wb, 0))]
+        t2_ids = [_s16(wb, 0x25C + s * 8) for s in range(40)]
+        crystal = 68 in t2_ids
+        is_stored = floor == stored_floor
+        good = (floor == labyrinth_model(maze_seed) and exits == want_exits and arr == want_arr
+                and creatures == [7] * 20 and crystal == (i % 2 == 0) and is_stored == (seed == 1))
+        ok &= good
+        layouts.append(floor)
+        print(f"  {'ok ' if good else 'BAD'} seed {seed:#06x} (maze {maze_seed:#06x}) from L{from_level}:"
+              f" {sum(map(sum, floor))} floor cells, exits {exits}, arrive {arr},"
+              f" {len(creatures)} creatures of type {set(creatures)}, Violet Crystal {'yes' if crystal else 'no'}"
+              + (", identical to the stored L13" if is_stored else ""))
+    distinct = len({str(f) for f in layouts})
+    print(f"  {distinct} different layouts from {len(layouts)} seeds")
+    seeds = [s for s in range(65536) if labyrinth_model(s) == stored_floor]
+    print(f"  maze seeds that reproduce the stored L13 floor: {[hex(s) for s in seeds]}")
+    return ok and distinct == len(layouts) and seeds == [0xB400]
+
+
 CHECKS = {
     "cedar_timer": check_cedar_timer,
     "weapon_damage": check_weapon_damage,
     "creature_hit": check_creature_hit,
     "creature_path": check_creature_path,
     "scri_interpreter": check_scri_interpreter,
+    "labyrinth": check_labyrinth,
 }
 
 
