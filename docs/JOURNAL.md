@@ -944,3 +944,31 @@ were run. Reports live under `reference/docs/`.
   emulator now performs the game’s two such divides itself, and the
   game’s own projection and drawer then match the model exactly and
   true perspective to within a texel.
+- **2026-12-01 (automap)** — Read Check Map end to end: JT 88 needs
+  the Map, opens DLOG 2005, and redraws from an update-event filter.
+  The seen bitmap (world `+$2318`, the last 128 bytes of the level
+  block) is set only by a flood run on entering a cell, 2 / 4 / 6
+  steps deep by light. Each step bars its own reverse, starting with
+  the half behind the player, so the flood is a forward cone that
+  never doubles back. It marks walls and closed doors without
+  entering them. The tile per cell comes from resource 190 (shape
+  collection 62): walls joined to marked neighbouring walls, doors by
+  slide axis, ladders, bodies, the save rune, an arrow per octant.
+  Floor is blank. The emulator matched the model on 300 floods and
+  28,900 tile choices first time. Two leftovers fell out of it.
+  Level-change type 4 is skipped by every reader. Carlos's corpse
+  (`type_addl` 200) can't be talked to and has its own map tile.
+- **2026-12-01 (palette effects)** — Read CODE 5 JT 199–206, JT 251
+  and their callers. Every screen effect rewrites the colour table.
+  Fades run in 4-tick steps, 16 ticks each way on a level change. A
+  hit's damage class picks a flash colour, blended in by 5/8 and
+  stepped back every 8 ticks. The IR goggles turn the palette into
+  orange by brightness, and death eases to black. The "damage flash
+  type 7" in the sound table turned out to be a view shake: class 1
+  hits jolt the camera's facing and position for 40 ticks and change
+  no colour. The emulator check needed three trap handlers. One was
+  a TickCount that advances on every call, because the fade
+  busy-waits on it. Everything matched first time. Side findings: the
+  winning sequence plays its two sounds in the opposite order to what
+  the sound table said, and its fade to white animates one palette
+  entry past the end of the table.

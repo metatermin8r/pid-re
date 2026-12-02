@@ -157,6 +157,9 @@ Full historical table, including earlier harvest dead ends:
 | Pickup, drop, looting | Done in the port by Sep 19; the code facts behind it are in FORMAT **Pickup, drop and Search** where checked. |
 | Renderer: span pipeline and texture mapping | **CLOSED.** JT 195 builds the span list, JT 197 sorts it (@15578) and draws; walls perspective-correct per column, shading screen-linear in 16 dithered bands, sprite translucency for texels 1–15. `check_claims.py wall_texture`. FORMAT **Frame pipeline**. Needed an emulator fix: Ghidra's 64-bit `divs.l` is wrong when the low dividend word has bit 31 set. |
 | Sprite skip test vs. index 2 | The sprite loop (@8624) skips in-memory texel **0**; the docs call file index 2 the see-through colour. The load step that maps one to the other is not read. |
+| Automap (Check Map) | **CLOSED.** Needs the Map. Seen-bitmap at world `+$2318`, set only on entering a cell by a forward-cone flood (CODE 7 @10116) 2 / 4 / 6 deep by light; drawn from resource 190 tiles by type with joined walls, centred on the seen area; compass and STR# 2003 legend. `check_claims.py automap`. FORMAT **The automap (Check Map)**. |
+| Level-change type 4 | **CLOSED.** Inert: every reader skips types outside 0–3. Four cells on L22. |
+| Palette effects | **CLOSED.** JT 199 fades (4-tick steps, 16 ticks per level change each way), JT 203–206 flashes by damage class with an 8-tick step back, the IR goggles' orange tint, a fade to white in the winning sequence. Class 1 hits (and the Green Crystal) shake the view (JT 251) instead of flashing. `check_claims.py palette`. FORMAT **Palette effects**. |
 | Sound engine | **CLOSED.** JT 95: variants (up to 5 consecutive ids), three channels (player / creatures / world) with a loudness-based interrupt rule, linear distance falloff with a floor of 32, left / right pan from the angle, pitch from the speed mode. Event-to-sound table in FORMAT **Sound**. `check_claims.py sound_mix`. |
 | Corpse conversations (`scri`) | **CLOSED.** Bytecode for a six-instruction interpreter (JT 21); keyword match by Ratcliff/Obershelp score above 80 on the last typed word; per-corpse state word at player `+$1B2`; `dark` / `lock` tests. `check_claims.py scri_interpreter`. FORMAT `scri` 128–157. |
 | State word bits 2–15 | No isolated reader. Fourteen unused bits is a lot of room. |
@@ -171,7 +174,7 @@ Full historical table, including earlier harvest dead ends:
 
 Lower-impact leftovers that remain in `docs/FORMAT.md` (do not treat
 as closed): player-island flag bits (`0x0840` / `0x0864`);
-`unknown1`; level-change type 4; Carlos `TypeAddl=200`; STR# 2006[4] M-16 (thresholds at `-$A2C`, catalog only
+`unknown1`; Carlos `TypeAddl=200` (no conversation, own map tile 25); STR# 2006[4] M-16 (thresholds at `-$A2C`, catalog only
 Broken M-16 id 25 and Magazine id 56, no `-$810` row — absent,
 not a Colt-style crash).
 

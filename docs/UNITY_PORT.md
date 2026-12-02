@@ -90,6 +90,12 @@ with byte `+8` set treat texels 1–15 as translucency: the pixel becomes
 `table[texel × 256 + pixel behind]` (CODE 5 @8908). The port does not
 do this yet.
 
+Palette effects (FORMAT **Palette effects**) all act on colours after
+the index lookup: the IR tint is `max(R, G, B) × orange`, flashes blend
+toward a colour by `amount / 8` and step back every 8 ticks, and fades
+run in 4-tick steps. A post-process on the final colour reproduces
+them; entry 0 (white) is never changed.
+
 Index 2 remains the billboard alpha key. Wall overlays paste
 unconditionally over index-2 placeholders (CODE 5 @2030); the R8
 export already composites those.
@@ -126,5 +132,7 @@ Honest list. These do **not** match the original’s rule.
 
 ## TODO (gaps in the source prompt, not invented)
 
-- Creature movers, projectiles-through-doors, and automap opacity
-  are not mapped here.
+- Creature movers and projectiles-through-doors are not mapped
+  here. The automap is in FORMAT **The automap (Check Map)**: mark
+  cells only on entering a cell, with the cone flood, not by
+  distance or line of sight.

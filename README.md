@@ -55,6 +55,22 @@ Solved to implementation depth. Numbers and sites live in `docs/FORMAT.md`.
   across the screen, quantised to 16 bands and LFSR-dithered. Sprites
   are row-major with a per-column scale table; texels 1–15 on some
   shapes are translucency (they remap the pixel behind).
+- **Automap.** Needs the Map (id 0). A 32 × 32 seen-bitmap per level
+  (world `+$2318`), marked only when you enter a cell: a flood 2 / 4 / 6
+  cells deep (no light / flashlight / IR goggles) in a forward cone
+  that never doubles back, stopping at void, closed doors and secret
+  doors. Drawn as 8 × 8 tiles from resource 190: walls joined to their
+  marked neighbours, doors, ladders, bodies, save runes, a red arrow
+  for the player; floor is blank. Centred on what you have seen.
+- **Palette effects.** Everything is done in the colour table. Level
+  changes fade to black and back over 16 ticks each way. A hit flashes
+  the palette toward a colour by its damage class (red, green, yellow,
+  purple, a blue ramp, a negative) and eases back one step per 8
+  ticks, except class 1, which shakes the view for 40 ticks instead.
+  Most creature hits flash red; Nightmares give a negative, Phantasms
+  and Shocking Spheres a blue ramp, the Venomous Skitter green (with
+  poison), and the Ghast shakes the view. The IR goggles tint
+  everything orange by brightness. Death fades to black.
 - **Doors.** World t3 at `+$39C` (924): command + position 0..`$400`
   (1024). Rate at A5 `-$8E0` (2272) `+$A` (10) — `$0C` (12) / `$11`
   (17) / `$19` (25). JT 161: position `> $200` (512) blocks (513+).
@@ -222,8 +238,11 @@ corpse-conversation interpreter (every script, through the game's
 own decoder and interpreter), the Labyrinth generator (six seeds
 cell for cell, plus a search showing the stored L13 is seed
 `$B400`'s maze), sound mixing (loudness and stereo levels over
-distance and angle), and wall texture mapping (the game's projection
-and wall drawer against true perspective). `PidEmulator.hook()` turns a
+distance and angle), wall texture mapping (the game's projection
+and wall drawer against true perspective), the automap (what
+entering a cell marks as seen, the tile each cell gets, and the
+centring), and palette effects (fades, flashes, the IR tint, and
+which damage class flashes what). `PidEmulator.hook()` turns a
 Python function into a callable address, for routines the game
 reaches through a pointer such as the Speak dialog callbacks.
 Each sets up the smallest state the routine reads and prints PASS

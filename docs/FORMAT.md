@@ -646,7 +646,10 @@ trigger, `5` secret door, `6` corpse, `7` pillar, `8` other trigger,
 Door direction: `0` −X, `1` −Y, `2` +X, `3` +Y.
 
 Level-change type: `0` up, `1` down, `2` secret down, `3` secret up,
-plus undocumented `4`.
+plus `4`, which every reader ignores (four cells on L22, records
+`{4, 0, 0, 0}`): JT 250 (@9846), `take_level_change` (CODE 6 @7930)
+and the map (@15220) all skip types outside 0–3, and CODE 5 @16912
+handles only 2 and 3.
 
 Monster type (header list): `−1` none, `0` nightmare … `16` venomous
 skitter (see `formats/pid_level.ksy`). Frequency pairing not verified.
@@ -2606,6 +2609,175 @@ is a separate LFSR at `-$1A98` (6808), same tap, not used here.
 
 ---
 
+## Palette effects
+
+Checked by running the code: `tools/check_claims.py palette` builds
+the palette for 27 effect settings over 256 colours, runs six fades
+frame by frame, hits the player with every damage class, and steps
+four flashes back to normal. All match the model below.
+
+The screen is 8-bit indexed, so every effect rewrites colours, never
+pixels. There are two colour tables (CTab handles): the true palette
+at A5 `-$17AE` and the working one at A5 `-$17B2`, which is what the
+screen shows. JT 206 (CODE 5 @19096) rebuilds the working table from
+the true one with the current effects. JT 205 (@18984) rebuilds it
+and shows it with `_AnimatePalette` on the front window, entries 1 to
+`ctSize`; entry 0 is never animated. The effect state is a 1,548-byte
+block at A5 `-$171C`, allocated by @18076:
+
+| offset | meaning |
+|---|---|
+| `+0` | tint mode (0 off, 1 IR goggles) |
+| `+2` | byte, cleared at setup and never set; when set, JT 205 would use `_RestoreEntries` instead |
+| `+4` | flash on |
+| `+6` | flash type |
+| `+8` | flash amount; counts down as the flash fades |
+| `+$C` | per-entry step, 3 words (R, G, B) × 256, shared with fades |
+
+Effect colours (A5 `-$1750`, 16-bit RGB):
+
+| A5 | colour | use |
+|---|---|---|
+| `-$1750` | (0, 0, `$7530`) dark blue | flash type 5, dark end |
+| `-$174A` | (`$D6D8`, `$EA60`, `$FFFF`) pale blue | flash type 5, light end |
+| `-$1744` | (`$FFFF`, `$3A98`, 0) orange | IR goggles tint |
+| `-$173E` | (`$FFFF`, 0, 0) red | flash type 0 |
+| `-$1738` | (`$6D60`, `$CF08`, 0) green | flash type 1 |
+| `-$1732` | (`$FFFF`, `$CF08`, 0) yellow | flash type 2 |
+| `-$172C` | (`$9470`, 0, `$CF08`) purple | flash type 3 |
+| `-$1726` | (`$FFFF`, `$EE48`, `$BB80`) pale yellow | flash type 4 |
+| `-$656` | (0, 0, 0) black | fades and death |
+
+The table is indexed as tint `-$174A + 6 × mode` and flash colour
+`-$173E + 6 × type`; only mode 1 and types 0–4 are ever read.
+
+### Building the working palette (JT 206)
+
+For each entry `c = (R, G, B)` of the true palette, with
+`v = max(R, G, B)`:
+
+1. **Tint.** With the IR goggles (mode 1) the entry becomes
+   `v × orange >> 16` per channel: a monochrome orange image by
+   brightness. Otherwise it stays `c`. Call the result `base`.
+2. **Flash** (only while `+4` is set), by type:
+   - types 0–4: `base + ((colour − base) × amount >> 3)` per channel,
+     so amount 8 is the full flash colour and 5 is five-eighths of the
+     way;
+   - type 5: a two-colour ramp on `v` (not on the tint): dark blue
+     below `$4000`, pale blue above `$C000`, linear between;
+   - type 6: `base XOR $FFFF` (a negative);
+   - type −1: `base` (no colour; used for the death fade).
+3. **Way back.** With a flash on, the per-entry step is
+   `(target − flashed) / (amount + 1)` (truncated), where `target` is
+   `base`, or black once player HP is 0.
+
+### Fades (JT 199)
+
+`JT 199(in, duration)`: `in` 0 fades to black (A5 `-$656`), 1 fades
+back. It cancels any flash, rebuilds the working palette, and takes
+`steps = duration / 4`. Each entry steps by `±c / steps` (truncated).
+It shows `steps` palettes, holding each until `TickCount` has moved on
+4, then the exact end: all black, or the rebuilt palette. Duration 0
+jumps to the end. The fade is a busy-wait: nothing else runs during it.
+
+| caller | sequence |
+|---|---|
+| level change (JT 80) | out over 16 ticks; load the level; instant black; sound 10245 if asked; in over 16 |
+| rest (JT 84) | out over 16; JT 135; back at once; then the rest dialog |
+| the ending (CODE 2 @6106) | out over 16; JT 135; back at once |
+
+16 ticks is four steps: a quarter of a second each way.
+
+**Fade to white (the winning sequence, JT 143).** CODE 3 @24968
+rebuilds the palette and takes `(65535 − c) / 5` per entry. After
+sound 10720 has finished (JT 96) and 120 more ticks, sound 10710
+starts six 5-tick steps. The first five draw explosion images `$DD81`
+to `$DD85`; steps 2–6 each add one fade step (@25096).
+That call asks `_AnimatePalette` for `ctSize + 1` entries from index
+1, one more than every other caller, so it names one entry past the
+end of the table (ANOMALY). A port should animate entries 1–255.
+
+### Flashes (JT 203) and the view shake (JT 251)
+
+`JT 203(type, amount)`:
+
+- **Type 7 is not a colour.** It calls JT 251 (CODE 7 @13574): sound
+  10030 and a **view shake** for `amount × 8` ticks (player `+$13C`).
+  If that hit left the player at HP 0, the type becomes −1 and the
+  death fade below runs as well; otherwise nothing more happens.
+- Otherwise, if JT 3 says the game is active (a byte JT 2 sets from
+  the pause and resume paths), it sets `+4`, `+6` = type,
+  `+8` = amount, and shows the flashed palette at once (JT 205).
+
+JT 204 (@18786), from the main loop (JT 72), steps it back: once 8
+ticks have passed since the last step (A5 `-$1754`), and only while
+A5 `-$17A4` is set, it adds the per-entry step and animates.
+`amount + 1` steps bring it exactly to `base`. On the next turn it
+clears `+4` and, if the player is alive, rebuilds and shows the clean
+palette. If the player is dead it stays black: the death screen
+follows once the main loop sees no effect running (JT 201: `+4` set
+or `+$13C` nonzero).
+
+A5 `-$17A4` is the game-palette flag. JT 187 (CODE 5 @2590) sets it
+to 0 for modal dialogs (rest, the arming code, Check Map through JT
+137) and back to 1 after, switching the screen between the true and
+the working palette. So flashes pause while a dialog is open.
+
+**The shake.** CODE 7 @13138 (the per-tick clock) counts `+$13C` down
+by the tick delta. Every 6 ticks (A5 `-$8E6`), JT 133 (CODE 3 @14776)
+picks new random offsets: facing `(r & 15) − 7` (−7 to 8, out of 512),
+x and y `(r & 63) − 32` (−32 to 31, out of 1024 per cell), and the eye
+height. When `+$13C` reaches 0, JT 133(1) puts the eye height back.
+JT 134 (CODE 3 @14920), which draws the 3D view, adds the facing and
+position offsets while `+$13C` is nonzero.
+
+**Who flashes what.** JT 237 (player damage) maps its damage class
+to a type and calls `JT 203(type, 5)`:
+
+| class | type | effect |
+|---|---|---|
+| −1 | — | none (unless the hit kills: then the death fade) |
+| 1 | 7 | shake, 40 ticks |
+| 2 | 3 | purple |
+| 4 | 1 | green; also poison (`+$13E = 300`) |
+| 8 | 2 | yellow |
+| 16 | 5 | blue two-colour ramp |
+| 32 | 6 | negative |
+| 64, 128 | 0 | red |
+
+Creature attacks pass catalog `+$34`, for melee (@4654) and for
+projectile hits (@354) alike:
+
+| class | creatures |
+|---|---|
+| 64 (red) | Headless, Ghoul, Zombie, Ooze, Invisible Wraith, Skitter, types 8 and 13 |
+| 32 (negative) | Nightmare, Greater Nightmare |
+| 16 (blue ramp) | Phantasm, Shocking Sphere |
+| 8 (yellow) | type 9 |
+| 4 (green, poison) | Venomous Skitter |
+| 1 (shake) | Ghast |
+| −1 (none) | Sentinel, Stalker |
+
+Other hits: the swarm hazard (JT 25) and the death-proximity splash
+(CODE 7 @2536) are class 64; the violet pod is class 2 (purple); the
+timed pulses and deadline deaths are −1.
+
+Other classes leave the type register as it was (no case). With the
+Pale Violet Potion's shield up (`+$140`), a hit of any class but 1 or
+−1 is absorbed and flashes type 4 (pale yellow) with amount 2. A class
+1 hit still shakes.
+
+Crystals (CODE 7 @19054, from the crystal use @16002): the Violet
+Crystal (id 68) plays 10100 and flashes type 5 with amount 3; the Green
+Crystal (id 69) shakes for 48 ticks (`JT 203(7, 6)`).
+
+**Tint.** JT 130 (after the goggles or flashlight are switched, from
+JT 214) and CODE 3 @13312 set mode 1 exactly when the IR goggles are
+on (`+$132`) and apply it; CODE 3 @14622 sets mode 0. JT 200 sets the
+mode; JT 202 sets it and applies it at once.
+
+---
+
 ## Sound
 
 Read from the code (2026-12-01). The mixing maths is checked by
@@ -2692,9 +2864,9 @@ cannot tell front from back.
 | 10650 (3), 10325, 10008 | 0 | AK-47: fire, reload, empty |
 | 10430, 10325 | 0 | M-79: fire, reload (no empty click) |
 | — | — | Survival Knife: no sounds (all −1) |
-| 10030 | 1 | damage flash type 7 (damage class 1): JT 237 → JT 203 → JT 251 |
+| 10030 | 1 | view shake (JT 251): a class 1 hit (JT 237 → JT 203), or the Green Crystal |
 | 10040 | 2 | message beep (JT 111); also hard left, centre, right at CODE 3 @14266 |
-| 10100 | 0 | Violet Crystal discharged (CODE 7 @19054) |
+| 10100 | 0 | Violet Crystal discharged (CODE 7 @19054), with a type 5 flash |
 | 10120, 10130, 10590 | 2 | creature hit by class 8, class 4, class `$20` (CODE 7 @2536) |
 | 10180 | 2 | proficiency rank gained (CODE 6 @8402) |
 | 10210 | 2 | iron chain pulled (trigger 7 / 8) |
@@ -2712,7 +2884,7 @@ cannot tell front from back.
 | 10610 | 0 | damage absorbed by the Pale Violet shield (JT 237) |
 | 10660 | 2 | the god wakes: the 132-hour deadline |
 | 10680 | 1 | level 24 arena exit opens (JT 167, at the exit) |
-| 10710, 10720 | 2; 0 | bomb detonates with the player inside (clock); the winning end sequence (JT 143) plays 10710 then 10720 |
+| 10710, 10720 | 2; 0 | bomb detonates with the player inside (clock); the winning end sequence (JT 143) plays 10720, waits for it and 120 more ticks, then 10710 with the explosion and the fade to white |
 | catalog `+$14` / `+$16` | 1 / 2 | creature pain / death cry (CODE 7 @2536) |
 | catalog `+$18` | 2 | creature death animation finished (CODE 7 @1188) |
 | catalog `+$40` / `+$42` | 1 | creature attack / projectile launch (CODE 7 @4288 / @4654) |
@@ -3079,6 +3251,118 @@ Steps 3, 7 and 8 use the global RNG (JT 150), seeded from the clock,
 so a port cannot reproduce a particular player’s maze, only the
 algorithm. The model in `tools/check_claims.py` (`labyrinth_model`)
 reproduces the floor plan exactly for a given maze seed.
+
+## The automap (Check Map)
+
+Checked by running the code: `tools/check_claims.py automap` runs
+the flood, the tile choice and the centring on all 25 levels against
+the model below (300 random floods with random cells, facings,
+lights and door positions; 28,900 tile choices; 100 centrings; no
+differences).
+
+### Opening it
+
+The Messages window's MAP button and Actions → Check Map both reach
+JT 88 (CODE 2 @11788). It looks for catalog id 0 (the Map) anywhere in
+the inventory with JT 224(0, 0); without one it shows the alert with
+STR# 1002[7] and stops. With one, it loads shape collection 62
+(resource 190) with JT 182, opens DLOG 2005 (444 × 317, DITL 2007:
+item 1 OK, item 2 a 344 × 272 user item), and runs `_ModalDialog`
+with the filter @13162 until OK. JT 183 releases the shapes. The
+filter draws the map on each update event (@14420) and passes
+everything else to the standard filter (JT 286). It never calls the
+game tick, so time should not pass while the map is open (read from
+the code, not checked in game).
+
+### What gets marked as seen
+
+The map is a 32 × 32 bitmap at world `+$2318` (8984): row `y` is the
+four bytes at `+$2318 + 4y`, cell `x` is bit `x & 7` of byte `x >> 3`.
+It is the last 128 bytes of the 9,112-byte world block, so each level
+keeps its own map, and the map is saved with the game.
+
+Only CODE 7 @10116 sets bits. It runs from JT 250 (CODE 7 @9670)
+whenever the player enters a new cell (@9982, from JT 248 every
+tick) and on level arrival. Turning on the spot marks nothing. The
+facing that counts is the one held when entering the cell.
+
+@10116 is a breadth-first flood from the player's cell:
+
+- **Depth.** Up to `light − 1` steps, where `light` is JT 239's
+  `view+$14`: 3 with no light, 5 with the flashlight, 7 with the
+  Infra-Red Goggles. So 2, 4 or 6 cells, 8-connected.
+- **Blocking.** Every cell taken off the queue is marked. Void (nibble
+  0), a closed door (nibble 2, position `> $200` (512), the same test
+  as the mover) and a closed secret door (nibble 5, `type_addl < 4`)
+  are marked but not expanded. Pillars (nibble 7) do not block.
+- **Direction rule.** Each queued cell carries a set of barred
+  directions (A5 `-$9B0`: bit 0 `y − 1`, bit 1 `x + 1`, bit 2 `y + 1`,
+  bit 3 `x − 1`). A step is skipped if it moves in a barred direction.
+  Each step adds the reverse of its own direction to the set, so a
+  path never doubles back on either axis.
+- **Starting set.** From the facing octant `(facing − 32) >> 6`
+  (JT 144 wrap first): the half behind the player. Facing within
+  32 units of east bars `x − 1`; within 32 units of south-east bars
+  `x − 1` and `y − 1`; and so on round the circle (table @10202).
+- **Order.** Neighbours are tried in the order of A5 `-$9C4` / `-$9D4`:
+  `(0, −1)`, `(1, −1)`, `(1, 0)`, `(1, 1)`, `(−1, −1)`, `(−1, 0)`,
+  `(−1, 1)`, `(0, 1)`. A cell is queued once, the first time it is
+  reached, so the order decides which barred set it carries.
+
+The result is a cone ahead of the player that follows open floor
+round corners but never wraps back. The walls on the map are the
+void cells bounding that floor, which the flood marks without
+entering. There is no range check on `x` or `y`; the flood relies
+on the void border round every level.
+
+The bitmap is cleared by JT 169 (CODE 4 @6262), which JT 80 (CODE 2
+@7868) calls when a level change targets the level the player is
+already on (level 24's wave exit back into itself; the Easter Egg
+used on level 24), and by JT 164 on every Labyrinth load (a new maze
+gets a blank map).
+
+### Drawing
+
+@14420 draws into DITL item 2:
+
+1. **Centring (@14786).** Take the bounding box of the marked cells;
+   the shift on each axis is `(32 − (max − min)) / 2 − min`
+   (`min` starts at 32 and `max` at 0, so an empty map shifts by 0).
+2. **Grid.** Rows −1 to 32 (34 rows, 272 pixels) and columns 0 to 42
+   (344 / 8). Screen column `c`, row `r` shows cell
+   `(c − shift_x − 1, r − shift_y)`. Each row is built in an 8-pixel
+   offscreen strip (the JT 186 scratch PixMap), one tile at a time
+   with JT 176, then `_CopyBits` to the dialog. The shift puts every
+   seen cell in columns 1–33, so columns 34–42 are always blank
+   parchment; the compass and legend are drawn over them.
+3. **Tile per cell (@14962)**, from resource 190 (8 × 8 tiles):
+
+| cell | tile |
+|---|---|
+| not marked, or outside 0–31 | 19 (blank parchment) |
+| the player's cell (player `+$56`) | `26 + octant`: 26 SE, 27 S, 28 SW, 29 W, 30 NW, 31 N, 32 NE, 33 E. North is up. |
+| void (0), or closed secret door (5, `type_addl < 4`) | 0–15 by which neighbours are marked walls of either kind (@15504): +1 above (`y − 1`), +2 left, +4 below, +8 right |
+| door (2) | open (position ≤ 512): 19. Closed: `door_list` direction bit 0 set (slides along Y) 21, a vertical bar; clear 22, a horizontal bar |
+| level change (3) | `level_change_list` type 0 (up) 17, 1 (down) 16, 2 or 3 (secret) 20, anything else 19 |
+| corpse (6) | `type_addl < 128`: 23 (Body). `≥ 128`: 25, a different body glyph. Only Carlos (L23 (1, 28), `type_addl` 200) has one. |
+| pillar (7) | 18 |
+| save (9) | 24 (Save Rune) |
+| normal (1), door trigger (4), other trigger (8) | 19 |
+
+Floor and open doors are blank, so the map shows walls and features
+only. All six authored secret doors have `type_addl < 4` (see
+**Disproven**), so secret doors always draw as wall.
+
+4. **Compass and legend (@15638).** Image `$DF22` (tile 34 of
+   resource 190, the 64 × 100 compass) goes in the item's top-right
+   corner, 9 pixels in from the top and right. Below it, five legend
+   rows from A5 `-$1AD2` (first tile, count): (23, 1) Body, (24, 1)
+   Save Rune, (21, 2) Doors, (16, 2) Ladders, (26, 1) You Are Here,
+   labelled from STR# 2003[0–4]. The Body row is 34 pixels above the
+   item's bottom, the rows are 25 pixels apart going up, the tiles in
+   a row 12 pixels apart, and each label's baseline 18 pixels below
+   its row, in font 1 at size 10, left-aligned with the compass.
+   JT 186 builds the PixMap for an image id `$DF00 | n`.
 
 ---
 
@@ -3645,7 +3929,7 @@ is state), not the world object.
 | `+$2A` (42) / `+$2C` (44) | idle-anim count / period; also seed runtime `$4` / `$6` at activate |
 | `+$2E` (46) | death-anim triple (index, count, period) |
 | `+$30` (48) | death-anim count |
-| `+$34` (52) | JT 237 **cause** for creature damage. **Not** an aggro radius |
+| `+$34` (52) | attack **damage class**: JT 237's first argument, which picks the flash (see **Palette effects**). Start of the attack record @4654 reads: `+$34` class, `+$38` melee flag, `+$3C` / `+$3E` damage, `+$42` sound. **Not** an aggro radius, and not the death-message cause |
 | `+$36` (54) | **attack period**: the creature attacks when runtime `+$08 >` catalog `+$36`. **Not** `+$58` / `+$5A` |
 | `+$38` (56) | attack gate: `!= 0` selects melee (Phantasm, Shocking Sphere, Ghast); else @8964 projectile |
 | `+$39` (57) | attack gate (skip @4654 from state 2 when set) |
@@ -3655,7 +3939,7 @@ is state), not the world object.
 | `+$3E` (62) | damage RNG divisor. `damage = +$3C + (JT 150 remainder / +$3E)` |
 | `+$40` (64) / `+$42` (66) | `'snd '` ids (attack) |
 | `+$44` (68) | `'snd '` id |
-| `+$46` (70) | word passed to JT 237 |
+| `+$46` (70) | hit sound: JT 237's third argument when a projectile hits (@354) |
 | `+$48` (72) | attack-anim triple |
 | `+$4E` (78) | flag (take `+$56` word 0 as heading on the trailing path) |
 | `+$50` (80) | **projectile** speed via JT 145 (34 or 51 on the types that shoot). **Not** walk speed |
@@ -3882,7 +4166,8 @@ player moves to another cell.
 
 @4288 when runtime `+$08 >` catalog `+$36`. Melee if `+$38 != 0`
 (Phantasm, Shocking Sphere, Ghast), else a projectile via @8964.
-Damage `= +$3C + (JT 150 remainder / +$3E)`, cause `+$34`.
+Damage `= +$3C + (JT 150 remainder / +$3E)`, damage class `+$34`
+(the flash colour; see **Palette effects**).
 Creature damage **is** randomised; player damage is not.
 
 | type | kind | internal | displayed (÷10) |
@@ -4225,6 +4510,9 @@ table.
 | STR# 1000[0] (encumbered) gates movement or pickup | No caller of CODE 3 @3474 passes index 0; it is dead text. Weight is display-only (JT 217). |
 | Stepping onto items opens the Search dialog | Stepping takes flagged items silently (CODE 7 @13632); only Search (JT 232) opens DLOG 2002. |
 | A “fifth `$1000` bank” exists beside A5 `-$17FA` | The fifth `$1000` allocation **is** `-$17FA`: written by JT 177, filled by JT 179, read only in the CODE 5 @7536 blit (@7698, @7780). |
+| JT 143 plays 10710 then 10720 | It plays 10720 (CODE 3 @24604), waits for it to end and 120 ticks, then 10710 (@24676). |
+| Damage class 1 flashes the screen ("damage flash type 7") | Type 7 is a view shake (JT 251), not a palette flash. |
+| Catalog `+$34` is the JT 237 cause for creature damage | It is the damage class (JT 237's first argument: the flash). The cause (JT 237's fourth argument, kept at player `+$64` for the death message) comes from the projectile (`+$4`, @354) or the attacker's object (@4654), not from `+$34`. |
 | Wall texture mapping is affine per column | It is perspective-correct: `u = num / den` per column, both linear in screen x (@5708, set up by @14006). What is screen-linear is the shade band. `tools/check_claims.py wall_texture`. |
 | JT 246 runs at level apply only | It runs with 1 on every load (CODE 2 @8546) and with 0 on level 24 when one creature is left after the twelfth wave (CODE 7 @8280). |
 
@@ -4321,7 +4609,8 @@ unread bucket. The function inventory makes the rest searchable:
 Also unsolved, lower impact (do not treat as closed):
 
 - Player-island flag bits (`0x0840` / `0x0864`); `unknown1`
-  (0x86–0x8D); level-change type 4; Carlos `TypeAddl=200`.
+  (0x86–0x8D); Carlos `TypeAddl=200` (no conversation, since Talk
+  needs `< $80`, and its own map tile 25; why it exists is open).
 - `type_addl` 134 and 135 (L15 (8,27), (4,20)): the trigger
   routine has no case for them, and nothing else reads them.
 - STR# 2001 types 8, 9 and 13 have no name in the game. Placed:

@@ -749,6 +749,382 @@ def check_wall_texture(emu: PidEmulator) -> bool:
     return ok
 
 
+# ---------------------------------------------------------------- automap
+MAP_STEP = [(0, -1), (1, -1), (1, 0), (1, 1), (-1, -1), (-1, 0), (-1, 1), (0, 1)]  # A5 -$9C4 / -$9D4
+MAP_AWAY = [1, 3, 2, 6, 9, 8, 12, 4]   # A5 -$9B0: bit 0 = y-1, 1 = x+1, 2 = y+1, 3 = x-1
+MAP_BEHIND = [4, 0, 1, 2, 3, 7, 6, 5]  # facing octant -> MAP_AWAY row barred at the start (@10202)
+
+
+def map_octant(facing: int) -> int:
+    return ((facing - 32) % 512) >> 6                   # JT 144 wrap, then >> 6
+
+
+def map_door_pos(world: bytes, i: int) -> int:
+    return _s16(world, 0x39C + i * 4 + 2)
+
+
+def explored_model(level: bytes, world: bytes, cell: tuple[int, int], facing: int,
+                   light: int) -> set[tuple[int, int]]:
+    """CODE 7 @10116: the cells the player sees on entering `cell`."""
+    def blocked(x, y):
+        t, addl = _sector(level, x, y)
+        return t == 0 or (t == 2 and map_door_pos(world, addl) > 512) or (t == 5 and addl < 4)
+    queue, seen, out, i = [(*cell, MAP_AWAY[MAP_BEHIND[map_octant(facing)]], 0)], {cell}, set(), 0
+    while i < len(queue):
+        x, y, barred, depth = queue[i]
+        i += 1
+        out.add((x, y))
+        if depth >= light - 1 or blocked(x, y):
+            continue
+        for k, (dx, dy) in enumerate(MAP_STEP):
+            n = (x + dx, y + dy)
+            if MAP_AWAY[k] & barred or n in seen:
+                continue
+            seen.add(n)
+            queue.append((*n, barred | MAP_AWAY[k ^ 7], depth + 1))
+    return out
+
+
+def map_bits(cells) -> bytes:
+    b = bytearray(128)                                   # world +$2318: row y at y*4, bit x & 7 of byte x >> 3
+    for x, y in cells:
+        b[y * 4 + (x >> 3)] |= 1 << (x & 7)
+    return bytes(b)
+
+
+def map_tile_model(level: bytes, world: bytes, seen: set, player: tuple[int, int], facing: int,
+                   x: int, y: int) -> int:
+    """CODE 2 @14962: the resource-190 tile for one map cell."""
+    def wall(x, y):                                      # @15504
+        if (x, y) not in seen:
+            return False
+        t, addl = _sector(level, x, y)
+        return t == 0 or (t == 5 and addl < 4)
+    if (x, y) not in seen:
+        return 19
+    if (x, y) == player:
+        return 26 + map_octant(facing)
+    t, addl = _sector(level, x, y)
+    if t == 2:
+        if map_door_pos(world, addl) <= 512:
+            return 19
+        return 21 if _s16(level, 0x9E + addl * 8 + 4) & 1 else 22
+    if t == 3:
+        return {0: 17, 1: 16, 2: 20, 3: 20}.get(_s16(level, 0x116 + addl * 8), 19)
+    if t == 0 or (t == 5 and addl < 4):
+        return wall(x, y - 1) * 1 + wall(x - 1, y) * 2 + wall(x, y + 1) * 4 + wall(x + 1, y) * 8
+    return {6: 25 if addl >= 128 else 23, 7: 18, 9: 24}.get(t, 19)
+
+
+def map_offset_model(seen: set) -> tuple[int, int]:
+    """CODE 2 @14786: shift that centres the explored cells' bounding box in 32 x 32."""
+    xs, ys = [x for x, _ in seen], [y for _, y in seen]
+    lo_x, hi_x, lo_y, hi_y = min(xs + [32]), max(xs + [0]), min(ys + [32]), max(ys + [0])
+    return (32 - (hi_x - lo_x)) // 2 - lo_x, (32 - (hi_y - lo_y)) // 2 - lo_y
+
+
+def check_automap(emu: PidEmulator) -> bool:
+    """CODE 7 @10116, CODE 2 @14962 and @14786: what the map marks seen, which tile each cell gets, how it is centred."""
+    from mac_containers import resources_of_type
+    maps = (ROOT / "data/hfs/Pathways_1995/Maps").read_bytes()
+    dpin = resources_of_type(ROOT / "data/hfs/Pathways_1995/Pathways Into Darkness.rsrc", b"dpin")[128]
+    player = new_player(emu)
+    reset_player(emu, player)
+    world_addr, level_addr, cell, out = emu.alloc(9112), emu.alloc(16834), emu.alloc(8), emu.alloc(4)
+    emu.write(WORLD_PTR, world_addr.to_bytes(4, "big"))
+    emu.write(LEVEL_PTR, level_addr.to_bytes(4, "big"))
+    lights = {3: (0, 0), 5: (0, 1), 7: (1, 0)}           # player +$132 IR goggles, +$135 flashlight
+
+    def setup(L, world, pos, facing, light=3):
+        emu.write(level_addr, maps[L * 16834:(L + 1) * 16834])
+        emu.write(world_addr, world)
+        emu.write(player + 0x56, (pos[0] * 1024 + 512).to_bytes(4, "big") + (pos[1] * 1024 + 512).to_bytes(4, "big"))
+        emu.write(player + 0x5E, w16(facing))
+        emu.write(player + 0x132, bytes([lights[light][0]]))
+        emu.write(player + 0x135, bytes([lights[light][1]]))
+
+    def doors(world, rng):
+        for i in range(15):
+            world[0x39C + i * 4 + 2: 0x39C + i * 4 + 4] = w16(rng.choice([0, 512, 513, 1024]))
+
+    def flood(L, world, pos, facing, light):
+        setup(L, world, pos, facing, light)
+        emu.write(world_addr + 0x2318, bytes(128))
+        emu.write(cell, w16(pos[0]) + w16(pos[1]))
+        emu.call("CODE 7 @10116", cell)
+        got = emu.read(world_addr + 0x2318, 128)
+        want = map_bits(explored_model(maps[L * 16834:(L + 1) * 16834], world, pos, facing, light))
+        return got, want
+
+    ok = True
+    named = [  # (label, level, cell, facing, light, door (index, position) or None)
+        ("L0 (16,24) facing east, no light", 0, (16, 24), 0, 3, None),
+        ("L0 (16,24) facing east, flashlight", 0, (16, 24), 0, 5, None),
+        ("L0 (16,24) facing east, IR goggles", 0, (16, 24), 0, 7, None),
+        ("L0 (10,6) east, door 1 closed", 0, (10, 6), 0, 7, (1, 1024)),
+        ("L0 (10,6) east, door 1 at 513", 0, (10, 6), 0, 7, (1, 513)),
+        ("L0 (10,6) east, door 1 at 512", 0, (10, 6), 0, 7, (1, 512)),
+    ]
+    for label, L, pos, facing, light, door in named:
+        world = bytearray(dpin[2876 + L * 9112: 2876 + (L + 1) * 9112])
+        if door:
+            world[0x39C + door[0] * 4 + 2: 0x39C + door[0] * 4 + 4] = w16(door[1])
+        got, want = flood(L, bytes(world), pos, facing, light)
+        n = sum(bin(b).count("1") for b in got)
+        ok &= got == want
+        print(f"  {'ok ' if got == want else 'BAD'} {label:38s} {n} cells marked seen")
+    rng = random.Random(190)
+    total = mism = 0
+    for L in range(25):
+        level = maps[L * 16834:(L + 1) * 16834]
+        base = dpin[2876 + L * 9112: 2876 + (L + 1) * 9112]
+        opn = [(x, y) for y in range(32) for x in range(32) if _sector(level, x, y)[0] != 0]
+        for _ in range(12):
+            world = bytearray(base)
+            doors(world, rng)
+            got, want = flood(L, bytes(world), rng.choice(opn), rng.randrange(512), rng.choice([3, 5, 7]))
+            total += 1
+            if got != want:
+                mism += 1
+                if mism <= 5:
+                    print(f"  BAD flood on L{L}")
+    print(f"  flood: {total} random cells, facings, lights and doors on 25 levels; {mism} differ from the model")
+    ok &= mism == 0
+
+    tiles = tmism = offsets = omism = 0
+    for L in range(25):
+        level = maps[L * 16834:(L + 1) * 16834]
+        world = bytearray(dpin[2876 + L * 9112: 2876 + (L + 1) * 9112])
+        doors(world, rng)
+        seen = {(x, y) for y in range(32) for x in range(32) if rng.random() < 0.7}
+        opn = [(x, y) for y in range(32) for x in range(32) if _sector(level, x, y)[0] != 0]
+        pos, facing = rng.choice(opn), rng.randrange(512)
+        seen.add(pos)
+        setup(L, bytes(world), pos, facing)
+        emu.write(world_addr + 0x2318, map_bits(seen))
+        for y in range(-1, 33):
+            for x in range(-1, 33):
+                emu.write(cell, w16(x) + w16(y))
+                got = emu.call("CODE 2 @14962", cell)["d0"] & 0xFFFF
+                want = map_tile_model(level, bytes(world), seen, pos, facing, x, y)
+                tiles += 1
+                if got != want:
+                    tmism += 1
+                    if tmism <= 5:
+                        print(f"  BAD tile L{L} ({x},{y}): code {got}, model {want}")
+        for sub in (seen, {pos}, set(rng.sample(sorted(seen), 40)), set()):
+            emu.write(world_addr + 0x2318, map_bits(sub))
+            emu.call("CODE 2 @14786", out)
+            got = (s16(emu.read(out, 2)), s16(emu.read(out + 2, 2)))
+            offsets += 1
+            if got != map_offset_model(sub):
+                omism += 1
+                print(f"  BAD offset L{L}: code {got}, model {map_offset_model(sub)}")
+    print(f"  tiles: {tiles} cells (x, y in -1..32) on 25 levels, 70% seen; {tmism} differ from the model")
+    print(f"  centring: {offsets} explored sets; {omism} differ from the model")
+    return ok and tmism == 0 and omism == 0
+
+
+# ---------------------------------------------------------------- palette effects
+PAL_FADE = (0, 0, 0)                                     # A5 -$656
+PAL_DUO = ((0, 0, 0x7530), (0xD6D8, 0xEA60, 0xFFFF))     # A5 -$1750, -$174A (flash type 5)
+PAL_TINT_IR = (0xFFFF, 0x3A98, 0)                        # A5 -$1744 (tint mode 1)
+PAL_FLASH = [(0xFFFF, 0, 0), (0x6D60, 0xCF08, 0), (0xFFFF, 0xCF08, 0),   # A5 -$173E + 6 * type
+             (0x9470, 0, 0xCF08), (0xFFFF, 0xEE48, 0xBB80)]
+DAMAGE_FLASH = {-1: -1, 1: 7, 2: 3, 4: 1, 8: 2, 16: 5, 32: 6, 64: 0, 128: 0}  # JT 237 class -> type
+
+
+def palette_build_model(true: list, tint: bool, flash, amount: int, alive: bool):
+    """JT 206 (CODE 5 @19096): the working palette, and the per-step way back when a flash is on."""
+    out, deltas = [], []
+    for rgb in true:
+        v = max(rgb)
+        base = tuple(v * t >> 16 for t in PAL_TINT_IR) if tint else rgb
+        if flash is None:
+            out.append(base)
+            continue
+        if flash == -1:
+            res = base
+        elif flash == 5:
+            lo, hi = PAL_DUO
+            res = lo if v < 0x4000 else hi if v > 0xC000 else \
+                tuple((a + ((v - 0x4000) * (b - a) >> 15)) & 0xFFFF for a, b in zip(lo, hi))
+        elif flash == 6:
+            res = tuple(c ^ 0xFFFF for c in base)
+        else:
+            res = tuple((c + ((f - c) * amount >> 3)) & 0xFFFF for c, f in zip(base, PAL_FLASH[flash]))
+        target = base if alive else PAL_FADE
+        deltas.append(tuple(_tdiv(t - r, amount + 1) & 0xFFFF for t, r in zip(target, res)))
+        out.append(res)
+    return out, deltas
+
+
+def palette_fade_model(pal: list, fade_in: bool, duration: int) -> list:
+    """JT 199 (CODE 5 @18174): the palettes shown, one per 4 ticks, ending exact."""
+    steps = _tdiv(duration, 4)
+    end = pal if fade_in else [PAL_FADE] * len(pal)
+    if steps == 0:
+        return [end]
+    step = [tuple(_tdiv(c if fade_in else -c, steps) & 0xFFFF for c in rgb) for rgb in pal]
+    cur, frames = ([PAL_FADE] * len(pal) if fade_in else pal), []
+    for _ in range(steps):
+        frames.append(cur)
+        cur = [tuple((c + d) & 0xFFFF for c, d in zip(a, b)) for a, b in zip(cur, step)]
+    return frames + [end]
+
+
+def check_palette(emu: PidEmulator) -> bool:
+    """CODE 5 JT 199-206 and JT 237: fades, the damage flash and shake, the IR tint."""
+    rng = random.Random(199)
+    edge = [0, 1, 0x3FFF, 0x4000, 0x4001, 0x8000, 0xBFFF, 0xC000, 0xC001, 0xFFFE, 0xFFFF]
+    true = [tuple(rng.choice(edge) if rng.random() < 0.2 else rng.randrange(0x10000) for _ in range(3))
+            for _ in range(256)]
+    stubs = [(2, 19392), (3, 7354)]                      # JT 95 sound, JT 107 panel redraw
+    saved = {s: emu.read(code_addr(*s), 2) for s in stubs}
+    old = {k: emu.handlers.get(k) for k in (0xA924, 0xAA9A, 0xA975)}
+    old_prefs = emu.read(A5 - 0x1B9C, 4)
+    shown = []
+
+    def ctab(entries) -> int:
+        block = emu.alloc(8 + 8 * 256)
+        emu.write(block, b"\0" * 6 + w16(255) + b"".join(w16(i) + b"".join(w16(c) for c in rgb)
+                                                         for i, rgb in enumerate(entries)))
+        return emu.alloc(block.to_bytes(4, "big"))
+
+    def entries(handle: int, first: int = 0, n: int = 256) -> list:
+        raw = emu.read(emu.u32(handle) + 8 + 8 * first, 8 * n)
+        return [tuple(int.from_bytes(raw[i * 8 + 2 + 2 * k:i * 8 + 4 + 2 * k], "big") for k in range(3))
+                for i in range(n)]
+
+    def t_front(word):
+        emu.write(emu.reg("SP"), (0x00F0F0F0).to_bytes(4, "big"))
+
+    def t_animate(word):
+        sp = emu.reg("SP")
+        length, dst, src = (int.from_bytes(emu.read(sp + i, 2), "big") for i in (0, 2, 4))
+        shown.append(((src, dst, length), entries(emu.u32(sp + 6), src, length), emu.ticks))
+        emu.set_reg("SP", sp + 14)
+
+    def t_tick(word):
+        emu.ticks += 1
+        emu.write(emu.reg("SP"), int(emu.ticks & 0xFFFFFFFF).to_bytes(4, "big"))
+
+    ok = True
+    try:
+        for s in stubs:
+            emu.write(code_addr(*s), RTS)
+        emu.handlers.update({0xA924: t_front, 0xAA9A: t_animate, 0xA975: t_tick})
+        prefs = emu.alloc(32)
+        emu.write(prefs + 0xE, b"\x01")                  # JT 3: game active
+        emu.write(A5 - 0x1B9C, prefs.to_bytes(4, "big"))
+        player = new_player(emu)
+        reset_player(emu, player)
+        emu.call("CODE 5 @18076")                        # allocates the effect state at A5 -$171C
+        fx = emu.u32(A5 - 0x171C)
+        emu.write(A5 - 0x17AE, ctab(true).to_bytes(4, "big"))
+        work = ctab([(0, 0, 0)] * 256)
+        emu.write(A5 - 0x17B2, work.to_bytes(4, "big"))
+
+        def fx_set(tint, flash, amount):
+            emu.write(fx, w16(1 if tint else 0) + b"\0\0" + bytes([flash is not None, 0])
+                      + w16(flash if flash is not None else 0) + w16(amount) + w16(8))
+
+        def fx_deltas():
+            raw = emu.read(fx + 0xC, 6 * 256)
+            return [tuple(int.from_bytes(raw[i * 6 + 2 * k:i * 6 + 2 * k + 2], "big") for k in range(3))
+                    for i in range(256)]
+
+        # 1. JT 206 builds the working palette.
+        cases = [("no effect", False, None, 0, True), ("IR goggles tint", True, None, 0, True),
+                 ("type -1 (no colour)", False, -1, 5, True), ("duotone, type 5", False, 5, 3, True),
+                 ("invert, type 6", True, 6, 5, True), ("death fade (HP 0)", False, -1, 5, False),
+                 ("red at HP 0", False, 0, 5, False)]
+        cases += [(f"flash type {t}, amount {a}", t % 2 == 1, t, a, True) for t in range(5) for a in (1, 2, 5, 8)]
+        bad = 0
+        for label, tint, flash, amount, alive in cases:
+            emu.write(player + 0x60, w16(100 if alive else 0))
+            fx_set(tint, flash, amount)
+            emu.call("JT 206")
+            want, want_d = palette_build_model(true, tint, flash, amount, alive)
+            good = entries(work) == want and (flash is None or fx_deltas() == want_d)
+            bad += not good
+            if not good or flash in (None, 5, 6) or not alive:
+                print(f"  {'ok ' if good else 'BAD'} build: {label}")
+        print(f"  build: {len(cases)} cases over 256 colours; {bad} differ from the model")
+        ok &= bad == 0
+
+        # 2. JT 199 fades.
+        emu.write(player + 0x60, w16(100))
+        fx_set(False, None, 0)
+        for fade_in, duration in [(0, 16), (1, 16), (0, 0), (1, 0), (0, 28), (1, 7)]:
+            shown.clear()
+            emu.call("JT 199", fade_in, duration)
+            want = [f[1:] for f in palette_fade_model(true, bool(fade_in), duration)]
+            got = [s[1] for s in shown]
+            # The test clock moves 1 per TickCount call: one call starts a frame's wait, the rest poll.
+            held = sorted({b[2] - a[2] - 1 for a, b in zip(shown, shown[1:-1])}) if len(shown) > 2 else []
+            good = got == want and all(s[0] == (1, 1, 255) for s in shown) and held in ([], [4])
+            ok &= good
+            print(f"  {'ok ' if good else 'BAD'} fade {'in ' if fade_in else 'out'} over {duration:2d} ticks:"
+                  f" {len(shown)} palettes shown" + (", each held 4 ticks" if held else ""))
+
+        # 3. JT 237: damage class -> flash, shake, shield, killing blow.
+        for cls, hp, shield, label in ([(c, 100, 0, "") for c in DAMAGE_FLASH]
+                                       + [(2, 100, 600, " with the Pale Violet shield"),
+                                          (1, 100, 600, " with the Pale Violet shield"),
+                                          (2, 1, 0, ", killing blow"), (1, 1, 0, ", killing blow")]):
+            reset_player(emu, player)
+            emu.write(player + 0x60, w16(hp))
+            emu.write(player + 0x140, w16(shield))
+            fx_set(False, None, 0)
+            emu.write(fx + 4, b"\0")
+            emu.call("JT 237", cls, 1, -1, 0)
+            active, ftype, amount = emu.read(fx + 4, 1)[0], s16(emu.read(fx + 6, 2)), s16(emu.read(fx + 8, 2))
+            shake = s16(emu.read(player + 0x13C, 2))
+            want_t = 4 if shield and cls != 1 else DAMAGE_FLASH[cls]
+            want_a = 2 if shield and cls != 1 else 5
+            if hp == 1 and want_t == 7:
+                want_t = -1                              # JT 203: a fatal type 7 becomes the death fade
+            want = (0, None, None, 0) if cls == -1 else \
+                (0, None, None, 40) if want_t == 7 else (1, want_t, want_a, 40 if cls == 1 else 0)
+            got = (active, ftype if active else None, amount if active else None, shake)
+            good = got == want
+            ok &= good
+            what = "no flash" if not active else f"flash type {ftype}, amount {amount}"
+            print(f"  {'ok ' if good else 'BAD'} damage class {cls:3d}{label}: {what}"
+                  + (f", shake {shake} ticks" if shake else ""))
+
+        # 4. JT 204 eases a flash back, one step per 8 ticks.
+        for flash, amount, alive in [(0, 5, True), (3, 2, True), (6, 5, True), (-1, 5, False)]:
+            emu.write(player + 0x60, w16(100 if alive else 0))
+            fx_set(False, flash, amount)
+            emu.call("JT 206")
+            res, d = palette_build_model(true, False, flash, amount, alive)
+            want = [[tuple((c + k * x) & 0xFFFF for c, x in zip(r, s)) for r, s in zip(res, d)][1:]
+                    for k in range(1, amount + 2)]
+            if alive:
+                want.append(true[1:])
+            shown.clear()
+            for _ in range(amount + 4):
+                emu.ticks += 8
+                emu.call("JT 204")
+            got = [s[1] for s in shown]
+            good = got == want and emu.read(fx + 4, 1)[0] == 0
+            ok &= good
+            print(f"  {'ok ' if good else 'BAD'} flash type {flash:2d} amount {amount}{'' if alive else ' (dead)'}:"
+                  f" {len(shown)} palettes, then {'back to normal' if alive else 'left at black'}")
+    finally:
+        for s, b in saved.items():
+            emu.write(code_addr(*s), b)
+        for k, h in old.items():
+            if h is None:
+                emu.handlers.pop(k, None)
+            else:
+                emu.handlers[k] = h
+        emu.write(A5 - 0x1B9C, old_prefs)
+    return ok
+
+
 CHECKS = {
     "cedar_timer": check_cedar_timer,
     "weapon_damage": check_weapon_damage,
@@ -758,6 +1134,8 @@ CHECKS = {
     "labyrinth": check_labyrinth,
     "sound_mix": check_sound_mix,
     "wall_texture": check_wall_texture,
+    "automap": check_automap,
+    "palette": check_palette,
 }
 
 
