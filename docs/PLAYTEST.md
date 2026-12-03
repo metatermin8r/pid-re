@@ -131,3 +131,21 @@ shows the statistics dialog at any time.
       dialog shows blue (PID_HANDOFF.md, “Original chrome run”).
 - [ ] Carlos's body (L23, (1, 28)): no conversation, and a different
       body glyph on the map.
+- [ ] The **secret doors** are walls you can walk through: on level 3,
+      walk into the wall at (15, 6) from (15, 5) or (15, 7)
+      (**Doors**, secret doors). The corpse in that room says someone
+      walked through the opposite wall.
+- [x] **Wall art orientation.** The code draws walls column by column
+      (FORMAT **How the drawers read s3**), so on levels 16–24 the red
+      hieroglyph walls should show the glyphs in **vertical columns**,
+      and the gold, silver and copper panels framed in stone on levels
+      7–15 should stand upright, with the stone down both sides. The
+      mossy brick walls should show their courses running **up and
+      down** (bricks standing on end), not lying flat. `extract_256.py`
+      draws walls this way since 3 December 2026; if the game shows
+      flat courses, the wall reading is wrong.
+      Confirmed 3 December 2026 from a screenshot of the game (the one
+      on Wikipedia's page): the mosaic wall (194 tile 4) has its stone
+      jambs down both sides, as the column reading gives. All walls go
+      through the same drawer, so the bricks stand on end in the game
+      too.

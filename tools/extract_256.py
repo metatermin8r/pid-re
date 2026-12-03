@@ -1,11 +1,16 @@
 """Extract one PNG per tile from decompressed .256 resources.
 
-s2 record: u32be offset, u16be A, u16be B, 8 zero bytes.
-  class 1-5 (WALL): (offset, HEIGHT=A, WIDTH=B), row-major.
+s2 record: u32be offset, u16be A (+4), u16be B (+6), 8 zero bytes.
+A is the width on screen and B the height, for every class (CODE 5
+@1844/@1852 copy them to the shape record's +0/+2).
+  class 1-5 (WALL): stored column by column, B bytes per column, top
+    down (CODE 5 @5970, @8192). Mode "wall". Output is always this.
   class 6 (SPRITE): selected by s1.u16[0], not by resource id.
-    READ_A: (offset, WIDTH=A, HEIGHT=B), row-major
-    READ_B: (offset, HEIGHT=A, WIDTH=B), column-major
-  Both sprite readings are transposes of the wall reading.
+    READ_A: row by row, A bytes per row (CODE 5 @5250, @8676). Default.
+    READ_B: column-major with the fields swapped (a rejected reading).
+"baseline" is the raw memory rows (A rows of B bytes). For a wall that
+is the wall flipped about its diagonal; it is kept only for the A1-A3
+isotropy reports and as the frame the s1 overlay blit works in.
 
 Index 2 is transparent. --magenta paints it opaque magenta.
 
@@ -173,15 +178,18 @@ def is_wall_tag(tag: int | None) -> bool:
 
 
 def decode_plane(raw: bytes, a: int, b: int, mode: str) -> np.ndarray:
-    """Return index plane shaped (height, width).
+    """Return index plane shaped (rows, columns).
 
-    baseline / WALL: A=height, B=width, row-major
-    READ_A: swap fields, row-major → (height=B, width=A)
-    READ_B: keep fields, column-major → (height=A, width=B)
+    wall:     the game's wall, (height=B, width=A); bytes column-major
+    baseline: raw memory rows, (A, B); a wall flipped about its diagonal
+    READ_A:   swap fields, row-major → (height=B, width=A); sprites
+    READ_B:   keep fields, column-major → (height=A, width=B)
     """
     pix = np.frombuffer(raw, dtype=np.uint8)
     if pix.size != a * b:
         raise ValueError(f"payload {pix.size} != {a}*{b}")
+    if mode == "wall":
+        return pix.reshape((a, b)).T
     if mode == "baseline":
         return pix.reshape((a, b))
     if mode == "A":
@@ -209,6 +217,9 @@ def apply_s1_overlay(
     Dest pointer = base pixels + u32 at s1+$E.
     @42 copies width/4 longs per row, then adda dest_skip
     (base_w - overlay_w). No transparency test.
+
+    Works in memory rows: pass a wall as its "baseline" plane and
+    transpose afterwards (game_plane does this).
     """
     ov_i = rec["u16"][3]
     if ov_i == 0:
@@ -235,9 +246,21 @@ def apply_s1_overlay(
 
 
 def display_wh(a: int, b: int, mode: str) -> tuple[int, int]:
-    if mode == "A":
+    if mode in ("A", "wall"):
         return a, b
     return b, a
+
+
+def game_plane(raw: bytes, t: dict, rec: dict | None, s2: list[dict], s3: bytes, cls: int | None) -> np.ndarray:
+    """A tile as the game draws it: s1 overlay applied, walls column-major.
+
+    t is the s2 record of raw; rec is the s1 record (None for no overlay).
+    """
+    sprite = is_sprite_tag(cls)
+    plane = decode_plane(raw, t["a"], t["b"], "A" if sprite else "baseline")
+    if rec is not None:
+        plane = apply_s1_overlay(plane, rec, s2, s3, cls if cls is not None else 1)
+    return plane if sprite else plane.T
 
 
 def is_isotropic(v: float | None, h: float | None, delta: float = ISOTROPY_DELTA) -> bool:
@@ -445,10 +468,8 @@ def load_decoded(blobs: dict[int, bytes]) -> dict[int, dict]:
 
 
 def s2_wh_for_class(s2_rec: dict, cls: int) -> tuple[int, int]:
-    """Class-appropriate (width, height). parse_s2 stores +4 as a, +6 as b."""
-    if cls == 6:
-        return s2_rec["a"], s2_rec["b"]
-    return s2_rec["b"], s2_rec["a"]
+    """(width, height) on screen: s2 +4 (a), +6 (b) for every class."""
+    return s2_rec["a"], s2_rec["b"]
 
 
 def resolve_png_path(rid: int, s2_index: int, width: int, height: int) -> tuple[str, bool]:
@@ -1379,7 +1400,7 @@ def main() -> None:
         return
 
     print()
-    print(f"==== C apply READ_{sprite_read} to class 6, wall reading unchanged ====")
+    print(f"==== C apply READ_{sprite_read} to class 6, walls column by column as the game draws them ====")
     print("  colour table is --palette / --all-palettes, never tile_index % table_count")
     print("  id  pal  wrote  mean_v   mean_h  iso")
     written_counts: dict[int, dict[int, int]] = {}
@@ -1410,7 +1431,7 @@ def main() -> None:
                 if raw is None:
                     continue
                 tag = t.get("class")
-                mode = sprite_read if is_sprite_tag(tag) else "baseline"
+                mode = sprite_read if is_sprite_tag(tag) else "wall"
                 plane = decode_plane(raw, t["a"], t["b"], mode)
                 w, h = display_wh(t["a"], t["b"], mode)
                 t["w"] = w

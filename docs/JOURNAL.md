@@ -1217,3 +1217,42 @@ were run. Reports live under `reference/docs/`.
   - Capstone drops the scale factor of a 68020 indexed operand with a
     displacement (`(d, An, Xn*8)` prints as `(d, An, Xn)`); check the
     extension word before trusting a table stride.
+- **2026-12-03 (port gaps, rendering)** — The port (`Pathways-Into-Darkness-Source`)
+  is written from FORMAT alone, so the places it would have to guess
+  were listed in `docs/PORT_GAPS.md` (63 items) and items 1–33 (the
+  contradictions and the renderer) were settled against the code and
+  written into FORMAT.
+  - Contradictions fixed: secret doors are walls the player walks
+    through, drawn as one face on edge `type_addl` of their own cell;
+    points are added once per item id and never taken back; s1
+    `i16[4]` / `i16[5]` are k × the tile's width / height; the ending
+    is ALRT 2009; creature damage is `+$3C` + JT 150 mod `+$3E`.
+  - New: the level palette build in order (load set, collect, remap,
+    plant, runs); which colour table a tile uses (the cache slot's
+    variation, not `record_index % table_count`); the trig and
+    tangent tables and JT 148's search; clipping (no near-plane clip;
+    a face crossing z = 51 inside the view is dropped); the `$200`
+    bias; wall u, v and shade stepping; the span header and sort keys;
+    the V7 `qsort` routine (read, not yet run); occlusion; the walk's
+    diagonal step; door art; tint spans (secret exits, the Sentinel
+    panel); billboards, sprites, translucency, the `$2000` floor-decal
+    bit; the weapon overlay at both view sizes; floor dither; the LFSR;
+    low detail; the swarm.
+  - Walls are stored column by column and sprites row by row (CODE 5
+    @5970, @5250). `extract_256.py` read walls as rows, so its wall
+    images were the game's walls turned about the diagonal (hieroglyphs
+    in rows that the game draws in columns). Fixed the same day: walls
+    are now drawn as the game draws them (`game_plane`), and s2 `+4` /
+    `+6` are width / height for every class. The data agree: every 192
+    wall tile is 113 tall and every 193 / 194 tile 120. The decal
+    layer words are renamed to match (`-$1814` `wall_layer_width`,
+    `-$1812` `wall_layer_height`). A screenshot of the game (on
+    Wikipedia's page) agrees: the mosaic wall, 194 tile 4, has its
+    stone jambs down both sides, not across the top and bottom.
+  - The extracted per-resource shade tables were not the original's:
+    in the game a colour an earlier slot already supplied is shaded
+    along that slot's run, and white shows entry 1. Fixed the same
+    day: `export_256_indices.py` cuts each pair's LUT from a level's
+    palette (`level_lut_arrays`); 47 of the 51 pairs other than
+    resource 128 changed. Resource 128 gets one LUT per level, because
+    its chrome run shows each level's fade colours.

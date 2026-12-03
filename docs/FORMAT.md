@@ -403,8 +403,18 @@ is the same as having no barrier in that direction.
 
 ### Movement rule
 
-`blocks_movement` is true only for wall type **32**. Everything else
-on an edge is either a drawn face or generator / decoration data.
+**The engine never reads wall words for movement.** The player is
+stopped by closed doors and pillars (JT 161), active Sentinels and
+void neighbours (**Player movement**); creatures path over cell types
+only (**Pathing and movement**). Apart from the six secret doors, no
+type-32 edge separates two cells the creature pathfinder treats as
+open, so in the shipped levels the cell rules block where the walls
+are drawn. Do not make wall words colliders in a port.
+
+The rest of this section classifies edge types for analysing the
+maps (the connectivity flood). For that analysis `blocks_movement`
+is true only for wall type **32**. Everything else on an edge is
+either a drawn face or generator / decoration data.
 
 | Type | Name | Movement | Where it lives |
 |---|---|---|---|
@@ -506,16 +516,25 @@ Ticker CODE 7 @15230: command 1 subtracts `(rate * dt)` toward 0; command 2
 adds toward `$400` (1024) and clamps; command 0 or any other value is
 ignored (CODE 7 @15270–@15280), so 0 is the stable freeze value.
 
-Rates from a stride-16 table at A5 `-$8E0` (2272) indexed by
-`door_list.texture`. JT 254 builds **two** descriptors from the row:
-`face_s1` with tag 1, `cap_s1` with tag 4.
+A stride-16 table at A5 `-$8E0` (2272), indexed by
+`door_list.texture`, holds each door kind's art, sounds and rates:
+`+0` the collection selector, `+2` the face s1, `+4` the cap s1,
+`+6` the sound when an open order starts on a closed door, `+8` the
+sound when a close order starts on an open one (JT 253, CODE 7
+@15164, @15200), `+$A` (10) the rate for command 1, `+$C` (12) the
+rate for command 2 (equal on every row). `+$E` is 0 and nothing reads
+it.
 
-**`+0` is not the rate.** It reads 0, 0, 2, 2, 2, 1 on textures
-0 / 1 / 3 / 4 / 5 / 6 and its meaning is UNKNOWN. The per-tick rate
-is at `+$A` (10), duplicated at `+$C` (12) (open and close are equal
-on every row). Texture 2 never appears in any level’s `door_list`.
+JT 254 (CODE 7 @15840–@15922) builds the face descriptor
+`$2000 | (+0 & 63) << 7 | +2` (tag 1) and, unless the position is
+`$400` (1024), the cap `$8000 | (+0 & 63) << 7 | +4` (tag 4); at
+`$400` the cap is 0 and not drawn. Neither tag is 6, so the art is
+resource 192 + `+0`: 192 for textures 0–2, 194 for 3–5, 193 for 6,
+which on every level is the level's own wall art. The tags place
+nothing; CODE 5 @16202 supplies the corners. Texture 2 (a copy of
+rows 0 and 1) never appears in any level's `door_list`.
 
-| tex | +0 UNKNOWN | +2 face s1 | +4 cap s1 | +$A (10) rate | raw 16 |
+| tex | +0 selector | +2 face s1 | +4 cap s1 | +$A (10) rate | raw 16 |
 |---|---|---|---|---|---|
 | 0 | 0 | 12 | 13 | `$0C` (12) | `00 00 00 0C 00 0D 28 14 28 14 00 0C 00 0C 00 00` |
 | 1 | 0 | 12 | 13 | `$0C` (12) | `00 00 00 0C 00 0D 28 14 28 14 00 0C 00 0C 00 00` |
@@ -586,18 +605,35 @@ matches L1.
 Leaf geometry (slab, three quads, dir/anchor, screenshot confirmation)
 is under **Rendering — door geometry**.
 
-**Secret doors (nibble 5)** are a cut feature. Passage requires
-`type_addl >= 4`. No site anywhere writes `type_addl >= 4` onto a
-nibble-5 sector. All six authored instances have `type_addl < 4` and
-are permanently impassable. Drawn as normal walls via CODE 5 @13440
+**Secret doors (nibble 5)** are walls the player can walk through.
+The player's step test never looks at nibble 5 or at wall words: JT
+161 (CODE 4 @3634) blocks only nibble 2 by the door rule and nibble
+7, CODE 7 @11560 adds the Sentinel cells, and CODE 7 @11914 clamps
+only at void neighbours. Creatures path through them too. CODE 5
+@17146 draws one wall face only when `type_addl < 4`: on edge
+`type_addl` of its own cell (0 west, 1 south, 2 east, 3 north), via
+CODE 5 @13440, with the map's wall word for that edge (JT 155: own
+`+2`, south neighbour's `+0`, east neighbour's `+2`, own `+0`); at 4
+or more it draws nothing. The automap treats `type_addl < 4` as a
+wall (**The automap**). No code writes `type_addl` on a nibble-5
+cell. All six are corridor cells between two floor cells, with void
+on the other two sides and `type_addl` 1–3, so all six look like
+wall. On L3 a corpse (scri 131) tells the player that someone
+walked through the opposite wall of its room
 (CODE 5 @17190 dispatch: nibble 5 → CODE 5 @17146 → @13440):
 
-| Level | Cell |
-|---|---|
-| L3 | (15,6), (5,28), (8,28) |
-| L4 | (23,29) |
-| L5 | (21,23) |
-| L14 | (3,28) |
+| Level | Cell | edge drawn | word |
+|---|---|---|---|
+| L3 | (15,6) | north | `$200A` |
+| L3 | (5,28) | south | `$200B` |
+| L3 | (8,28) | north | `$200B` |
+| L4 | (23,29) | east | `$2011` |
+| L5 | (21,23) | east | `$2005` |
+| L14 | (3,28) | north | `$2100` |
+
+Each word has tag 1 (full width), on the edge toward a floor cell. The
+cell is not void, so the walk also walks on through it; the face,
+being nearer, hides what lies beyond.
 
 L9 / L10 (and all of 7–15) use type 33 only. Those bytes mark drawn
 faces. Light Phobic (L9 (9,17) scri 138) and Walter (L10 (14,14)
@@ -738,7 +774,8 @@ Per-band selector results, all 25 levels:
 | 16–24 | 1 | 193 | **SET** on all 15,230 drawn pairs |
 
 @1454 (objects) reads s1 fields `+$0008`, `+$000A`, `+$000C` into three
-output longs, plus a `$2000` bit from s1 `+$0002`. It does **no** s2
+output longs, plus a `$2000` bit from s1 `+$0002` (the floor-decal bit;
+see **Billboards**). It does **no** s2
 lookup. @1618 (walls) reads s1 `+$0004` and s1 `+$0006` as `<<4`
 indices into s2.
 
@@ -967,8 +1004,9 @@ output is complete and leave an unread packed tail. That is the
 original engine’s behaviour: the loop is copied from it.
 
 Extractor: `tools/extract_256.py`. Per-tile PNGs:
-`reference/docs/256/<id>/tile_<nn>_<w>x<h>.png`. Contact sheets:
-`reference/docs/256/<id>_sheet.png`.
+`reference/docs/256/<id>/pal<n>/tile_<nn>_<w>x<h>.png`, walls drawn
+as the game draws them (see **How the drawers read s3**). Contact
+sheets: `reference/docs/256/<id>_sheet.png`.
 
 #### How it was solved
 
@@ -1054,15 +1092,15 @@ the s2 rectangles plus align-4 padding between them.
 
 | ID | tiles (s1) | s2 | v1 | v2 | v3 | v4 | first tiles (W×H) |
 |---|---|---|---|---|---|---|---|
-| 192 | 22 | 23 | 1944 | 2648 | 3016 | 182976 | 113×113, 113×85, 113×84 |
-| 193 | 13 | 13 | 2616 | 3032 | 3240 | 100988 | 120×119, 120×90, 120×88 |
-| 194 | 14 | 14 | 2072 | 2520 | 2744 | 180604 | 120×120, 120×120, 121×119 |
+| 192 | 22 | 23 | 1944 | 2648 | 3016 | 182976 | 113×113, 85×113, 84×113 |
+| 193 | 13 | 13 | 2616 | 3032 | 3240 | 100988 | 119×120, 90×120, 88×120 |
+| 194 | 14 | 14 | 2072 | 2520 | 2744 | 180604 | 120×120, 120×120, 119×121 |
 | 195–202 | 2 | 2 | 280 | 344 | 376 | 32768 | 128×128, 128×128 |
 
 None of 192 / 193 / 194’s v4 values divide by 128. 195–202 are
 the uniform case: two 128×128 images, 128×128×2 = 32768 = v4.
 `[0x12, v1)` is byte-identical across those eight. 192’s extra
-s2 record is tile 22 (113×84); that rectangle is the 9,492-byte
+s2 record is tile 22 (84×113); that rectangle is the 9,492-byte
 tail that a `tile_count`-only walk missed.
 
 #### s0 — colour tables
@@ -1085,13 +1123,45 @@ Within one resource every table has the same first/last index.
 Each resource has its **own** tables. Index values conflict
 between resources. 192’s three tables cover the same 3–82 range
 with different RGB. 195–202’s two tables both cover 3–18;
-merging them produces 15 RGB conflicts. There is no global
-256-entry palette.
+merging them produces 15 RGB conflicts. Native indices are not global:
+each level’s palette is built from these tables (see **The level
+palette**) and every texel is remapped into it.
 
-`tools/extract_256.py` paints with table `(record_index %
-table_count)`. That is a HYPOTHESIS for which table supplies RGB.
-Coverage does not depend on which in-range table is chosen: every
-table in a resource spans the same index range.
+#### Which colour table a shape uses
+
+A tile has no table of its own. Every tile of a loaded resource uses
+the table named by its cache slot’s variation (slot `+6`), which JT 180
+(CODE 5 @794) sets from the top four bits of the word that marked the
+slot:
+
+| art | variation |
+|---|---|
+| walls, decorations | from the `texture_list` word; 0–3 all occur |
+| creatures | from the type’s shape word (JT 240): 1 for types 12, 13, 15, 16 (`$1005`, `$100B`, `$1001`, `$100E`), else 0 |
+| resource 128 (items, objects) | 0 (JT 180(0)) |
+| weapon overlay, dialog art | 0 (JT 182 clears `+6`; weapon words are `$14`–`$18`) |
+
+Every variation the levels use is below its resource’s table count.
+`extract_256.py`’s `record_index % table_count` is wrong.
+
+The load remap (CODE 5 @3670) takes, for each entry e of that table,
+the first palette entry equal on all three `u16`s (CODE 5 @2916). With
+flag 0 (the palette build and the weapon) a result of 0 becomes 1; with
+flag 1 (dialog art) it stays 0. The result goes to LUT[table 0 entry
+e’s index word] and into that word. Then LUT[header `+$12`] = 0,
+`+$12` is cleared, and every s3 byte becomes LUT[byte] (CODE 5 @4). All
+tables’ index words run 3, 4, 5, …, so native texel p shows entry p − 3
+of the slot’s table. Palette entry 0 is white and the sprite drawers
+skip texel 0, so a white texel in the world shows entry 1,
+(238, 238, 238).
+
+A slot that stays loaded across a level change is remapped again from
+its remapped pixels: the key is the index word the last remap wrote, and
+when two entries share a key the later entry wins. On the shipped levels
+this changes one colour (ANOMALY): resource 193 kept from level 24
+(variation 3, texels 19 and 20 white and (238, 238, 238), both 1) to
+level 18 (variation 0). Texel 19 then shows (193, 121, 38), texel 20’s
+colour, instead of (204, 129, 44), until 193 is freed.
 
 #### Reserved indices
 
@@ -1103,13 +1173,13 @@ substitutes for the other:
   in: 485 bytes across all 50, exactly the padding total, never a
   tile pixel. It must be **discarded, not looked up**. Palette
   entry 0 is **white**; drawing it paints a white box around
-  everything. The shader’s `_ClipPadding` discard is this rule.
+  everything.
 - **Index 2 is the artwork’s own see-through colour.** Header byte
   `+$12` names it: 2 on all 50 resources, but nothing should assume
   that. On load, CODE 5 @3670 maps each colour-table entry to its
   game-palette slot, maps the `+$12` index to 0, and rewrites every
   pixel through that table (CODE 5 @4). The sprite drawers skip
-  texel 0, so the see-through index is what they skip. The shader’s `_Cutout` clip is this rule. With index 2
+  texel 0, so the see-through index is what they skip. With index 2
   treated as alpha, **0/50** resources have unmapped pixels.
   Across the earlier 35 resources that showed “unmapped” bytes,
   every such byte was index 2.
@@ -1119,15 +1189,12 @@ Resources with zero index-2 bytes are the opaque ones: 187–191,
 193, 194, 195–202. Default extract writes RGBA with index 2 as
 alpha 0. `--magenta` paints it opaque magenta instead.
 
-A shade table’s first row is the **top** row of its PNG, and a
-texture’s first row in memory is its **bottom** one. Row 0 is
+A shade table’s first row is the **top** row of its PNG. Row 0 is
 the unfogged identity palette and row 15 is solid black, so
 reading them the wrong way round gives a black sprite with
-correct edges.
-
-Everything from the original is top-down and every Unity
-coordinate is bottom-up: window rectangles, texture rows, shade
-table rows.
+correct edges. Everything from the original is top-down: window
+rectangles, sprite rows, wall columns (byte 0 of a column is its
+top), shade table rows.
 
 The art is **data** and the shade table is **colour**. Reading
 the art through a colour curve corrupts the indices; reading
@@ -1152,18 +1219,22 @@ reading.
 | 1–5 | walls and floors | 192, 193 use `{1,2,3,4,5}`; 194 uses `{1,4}`; 195–202 use `{1}` |
 | 6 | everything else | every record of 128–191 |
 
-HYPOTHESIS: the specific values 1–5 mark scale or level-of-detail.
-192’s first five tiles are 113×113, 113×85, 113×84, 113×57, 114×42
-with class tags 1, 3, 2, 4, 5 — descending sizes of the same wall.
-Not verified.
+HYPOTHESIS: a wall's class is the wall tag the tile was cut for.
+192’s first five tiles are 113×113, 85×113, 84×113, 57×113, 42×114
+(width × height) with class tags 1, 3, 2, 4, 5: the full width, the
+¾ spans of tags 3 and 2, the centred half of tag 4, and about the
+chamfer's diagonal for tag 5. The height is the same on every 192
+tile (113; 120 on 193 and 194). The drawer is not known to read the
+class.
 
 Object s1 (CODE 5 @1454): `+$8` (8) width, `+$A` (10) height,
 `+$C` (12) lift. Billboard bottom = `view+$0C` (12) (−614) + lift.
 Some class-6 records’ `i16[4]` / `i16[5]` are integer multiples of
-that tile’s dimensions (`i16[4] == k * height`, `i16[5] == k *
-width` on 128, 134, 141, 153, 155–161, 163, 165, 187–191). 192–202
+that tile’s dimensions (`i16[4]` (width) `== k ×` the tile’s width,
+`i16[5]` (height) `== k ×` its height; 187 tile 0 is 1536 × 816 =
+3 × (512 × 272)) on 128, 134, 141, 153, 155–161, 163, 165, 187–191). 192–202
 have zeros there except the overlay group (see **Composited tiles**).
-`i16[6]` is the lift (`-w/2` on 128 tile 0).
+`i16[6]` is the lift (−66 on 128 tile 0, half its height of 132).
 
 `u16[1]` carries `$4000` (16384) when the blit walks
 backwards. A mirrored s1 shares its raster with its original.
@@ -1174,15 +1245,16 @@ The weapon overlay uses this for the typed LEFT command; see
 
 s1 records 14–17 of resource 192 all point at s2[14] (113×113) and
 carry an **overlay**: `u16[3]` names a second shape (s2 15/16/17/18,
-each 49×48 of solid stone) and a u32be at s1 `+$E` (14) gives the
-destination offset, 4423 (`$1147`) = `39*113 + 16`, rect
-(16, 39)–(64, 88), 48×49.
+each 49 wide and 48 tall, solid stone) and a u32be at s1 `+$E` (14)
+gives the destination offset, 4423 (`$1147`) = `39*113 + 16`:
+column 39, row 16 of the wall, rect (39, 16)–(88, 64).
 
 CODE 5 @2030 tests s1 `+$6` (6) and blits via @42: long-copy,
-width/4 longs per row, `dest_skip = 113 - 48 = 65`. **No
-transparency test** — it is an unconditional paste. Before
-compositing those tiles contain 2352 texels of index 2 in that
-rect, emitted as 49 identical `2D 02` repeat runs, one per row.
+48/4 longs per column, then `dest_skip = 113 - 48 = 65` to the next
+column. **No transparency test** — it is an unconditional paste.
+Before compositing those tiles contain 2352 texels of index 2 in
+that rect, emitted as 49 identical `2D 02` repeat runs, one per
+column.
 
 This is a memory saving: four wall variants stored as one
 12,769-byte base plus four 2,352-byte patches. It is **not** a
@@ -1194,47 +1266,68 @@ blit. Across all 50 resources only these four s1 records have
 `u16[2]` on 192 is the base s2 index (records 14–17 share
 `u16[2]=14`).
 
-163 s1 is a different shape (nonzero `u16[1]=8192` and later
-words). Do not read sprite s1 with the wall overlay layout.
+163 s1 0 and 1 are ordinary sprite records; `u16[1]` = `$2000` (8192)
+is the floor-decal bit (see **Billboards**). Do not read sprite s1
+with the wall overlay layout.
 
 #### s2 — 16 bytes per record, geometry
 
-`u32be` offset into s3, then two `u16be` dimensions, then 8 zero
-bytes. Storage is **row-major** in both classes; the classes
-record the two dimensions in opposite order. `extract_256.py`
-selects the reading from `s1.u16[0]`, not from a hardcoded
-resource ID.
+`u32be` offset into s3, then `u16be` width (`+4`) and `u16be` height
+(`+6`) on screen, then 8 zero bytes. The order of the two words is the
+same for every class; the order of the bytes is not:
 
-| Class | Field order | Pixel `(x, y)` |
+| Class | Bytes | Pixel `(x, y)` |
 |---|---|---|
-| 1–5 | `(offset, HEIGHT, WIDTH)` | `src[y * width + x]` |
-| 6 | `(offset, WIDTH, HEIGHT)` | `src[y * width + x]` |
+| 1–5 (walls) | column by column, each column top down | `src[x * height + y]` |
+| 6 | row by row | `src[y * width + x]` |
 
-Class 1–5 is confirmed non-vacuously: 192 tiles 15–18 declare
-`u16[2]=49`, `u16[3]=48` and they patch the hole in tile 14 that
-is 48 wide and 49 tall. The overlay words only match in
-row-major 113-wide coordinates.
+`extract_256.py` picks the reading from `s1.u16[0]`, not from a
+hardcoded resource ID.
+
+**How the drawers read s3.** CODE 5 @1618 copies s2 `+4` and `+6` to
+the shape record's `+0` (width on screen) and `+2` (height on screen)
+for every class (CODE 5 @1844, @1852). Walls (classes 1–5) are stored
+**column by column**: the texel at column `c` (left to right on the
+wall) and row `v` (top down) is byte `c × (s2 +6) + v` (CODE 5 @5970
+`muls.w $2(a4)`, read at @8192). Sprites (class 6) are stored **row by
+row**: the texel at `(x, y)` is byte `y × (s2 +4) + x` (CODE 5 @5250,
+@8676). The decal layer reads the same way (CODE 5 @6744–@6760).
+The 2D path agrees: JT 186 transposes classes 1–5 into row order for
+CopyBits and copies class 6 as it is. Until 3 December 2026
+`extract_256.py` read walls row by row, so wall images made before
+then are the game's walls turned about the diagonal (hieroglyphs in
+rows that the game draws in columns). A screenshot of the game (the
+one on Wikipedia's *Pathways into Darkness* page) shows 194 tile 4,
+the mosaic panel, with its grey stone jambs down both sides, as the
+column reading gives; the row reading puts them across the top and
+bottom.
+
+The data agree. Every 192 wall tile is 113 tall and every 193 and 194
+tile 120, while the width varies with the span the tile was cut for.
+192 tiles 15–18 (49 wide, 48 tall) patch a hole in tile 14 that is 49
+columns of 48 bytes; the overlay offset only fits with 113-byte
+columns (see **Composited tiles**).
 
 Class 6 is confirmed by content. Square tiles cannot distinguish
 `(h, w)` from `(w, h)`: 128 tile 25 (43×43 grey sentinel with a
 lamp stack) and 129 tile 2 (101×101 one-eyed green creature)
 render correctly under either order. Every non-square class-6
-tile sheared under the class 1–5 order (horizontal correlation
-kept, vertical destroyed). Under the class-6 order, 129 tile 12
+tile sheared when read as rows of s2 `+6` bytes, the old wall
+reading (horizontal correlation kept, vertical destroyed). Under the class-6 order, 129 tile 12
 is a standing creature, 187 tile 0 is an upright jungle /
 pyramid landscape, 191 tile 0 is the readable “PATHWAYS INTO
 DARKNESS” chrome logo, and 128 tile 1 is the 357×20 wordmark.
-All four are sideways if class 6 is read as class 1–5, or if
+All four are sideways if class 6 is read that way, or if
 class 6 is read column-major (that alternative is a diagonal
 flip of the correct image; it also transposes the already-correct
 squares). Class-6 resources reaching isotropy (mean vertical and
 horizontal opaque-pixel correlation within 0.15): **1/39**
 before the field-order fix, **34/39** after.
 
-Applying the class-6 order to class 1–5 walls drops the control
-group from 10/11 isotropic to 8/11 (192 and 194 shear; 195–202
-are square and cannot show it). Do not use one field order for
-both classes.
+Reading class 1–5 walls row by row with the class-6 stride drops
+the control group from 10/11 isotropic to 8/11 (192 and 194 shear;
+195–202 are square and cannot show it). Do not use one byte order
+for both classes.
 
 The leftover anisotropic class-6 resources are 131, 151, 155,
 157, 163. 131 (wraith), 155 (ladders / floor rune), 157
@@ -1339,7 +1432,7 @@ at live `+$33C` = file `+0x0A30`. File `+0x0A00` is live
 | +0x06F6 | u16be | 2876 |
 | +0x06F8 | u16be | slot `k` |
 | +0x06FA | u32be | counter (CODE 2 `ADD.L` to mem+6) |
-| +0x06FE | u16be | player `+$0A` **points**. CODE 6 @8206 adds catalog w2 on pickup/drop. Shown live in the Progress panel as “scored %d of 41”. Catalog Map w2 is **0**; Gold Ingot w2 is 1. 1 on the one-name save and r16 k=3, 0 on the other seven — that 1 is not the Map. **Not** a boolean flag. |
+| +0x06FE | u16be | player `+$0A` **points**. CODE 6 @8206 adds catalog w2 the first time each item id is picked up or dropped, and never subtracts (**Score**). Shown live in the Progress panel as “scored %d of 41”. Catalog Map w2 is **0**; Gold Ingot w2 is 1. 1 on the one-name save and r16 k=3, 0 on the other seven — that 1 is not the Map. **Not** a boolean flag. |
 | +0x0700 | u32be | player `+$0C` **treasure** accumulator. CODE 6 @8206 adds catalog w5. 0 on all nine captured records. |
 | +0x0704–+0x0747 | — | zeros on all nine captured records |
 | +0x0748 | u16be | dungeon argument. Load path pushes this into A5 `-$1AD8` via CODE 2 @8546. **0x0000 in all nine captured records.** Written together with `+0x074A` / `+0x074E`, this word **warps**: a save written for level 7 loaded a crystal-walled floor populated with ghouls (in-game test). |
@@ -1398,8 +1491,8 @@ cardinals itself: @822 `31 BC 04 00 7A 00` puts `$400` in cos[0],
 the VBL key handler (CODE 1 @998) with the up arrow at facing 0 moved
 the player +17 in X and 0 in Y; left arrow lowers the facing;
 strafe-left is facing − 128. The renderer (JT 146, facing copied at
-CODE 3 @14950) and JT 148 (CODE 4 @1028, the arctangent against A5
-`-$1A96`) use the same frame. CODE 4 @4 (JT 144) wraps into
+CODE 3 @14950) and JT 148 (CODE 4 @1028, which searches the tangent table at
+A5 `-$1A96`; see **Trig tables**) use the same frame. CODE 4 @4 (JT 144) wraps into
 0..511.
 
 An earlier reading had **0 = west**. It came from CODE 4 @3772, the
@@ -1614,7 +1707,7 @@ to name it. Values looking plausible are not a name.
 |---|---|---|---|
 | w0 | +0 | JT 211 CODE 6 @578: `(w0 & $7F) \| $C000` builds the sprite descriptor. Bits 7–15 are 0 on all 71 entries. Same packed format as a wall/object descriptor with the selector empty — an s1 index into resource 128. | s1 index in the low 7 bits |
 | w1 | +2 | JT 214 CODE 6 @1534 dispatches use by this class: 2 potions, 3 weapons, 4 crystals, 5 specials, 6–8 worn gear | item class |
-| w2 | +4 | CODE 6 @448 reads it. On pickup / drop, CODE 6 @8206 adds it to player `+$0A` (pickup multiplier +1 at JT 216 @3686; drop multiplier −1 at JT 215 @3164) | points credited while carried |
+| w2 | +4 | CODE 6 @448 reads it. CODE 6 @8206 adds it to player `+$0A` once per item id (a bit at player `+$16A`), on the first pickup or drop of that id; it is never subtracted. The ±1 multiplier (pickup JT 216 @3686, drop JT 215 @3164) applies to the treasure w5 only | points, scored once per id |
 | w3 | +6 | CODE 6 @478 reads it. CODE 6 @5634 adds it into a running sum. JT 217 CODE 6 @3870 converts the sum with `_FP68K` and divides by **28**, then JT 272 (CODE 8 @970) fetches STR# 2016 (`$7E0`) and JT 348 (`sprintf`, CODE 15 @4402) formats it as `%3.2f kg` | **weight**. Unit is 1/28 kilogram. Printed kg = Σ w3 / 28 |
 | w4 | +8 | CODE 6 @508 returns this word (dead branch: if w1==1, returns w4 + record `+$4`; no catalog row has w1==1). CODE 6 @5690 adds that value over children | **bulk** — item size against a container’s fill. Distinct from w3 weight. **Not** a round count |
 | w5 | +$A | CODE 6 @418 reads it. CODE 6 @4354 / @5758 accumulate it (children included when w6>0). @8206 does `MULS.W` by the pickup/drop multiplier and `ADD.L` into player `+$0C` | treasure accumulator credited on pickup/drop. **Not** the kg field. Shown in the live Progress panel (STR# 2013) |
@@ -2069,6 +2162,48 @@ Facing is a 512-unit circle: 0 = east (+X), 128 = south (+Y),
 256 = west, 384 = north. See the `+0x0752` paragraph under Saved
 Games for the deciding bytes.
 
+**Trig tables (JT 147, CODE 4 @266).** Built once at start-up into three
+heap blocks: cosine words at A5 `-$1A8E`, sine words at `-$1A92`, tangent
+longs at `-$1A96`. For i = 0..511:
+
+```
+cos[i] = trunc(1024 × cos(2πi/512) + 0.5)      trunc is toward zero
+sin[i] = trunc(1024 × sin(2πi/512) + 0.5)
+then cos/sin[0] = $400 (1024)/0, [128] = 0/$400, [256] = −$400/0, [384] = 0/−$400
+tan[i] = (sin[i] × $400) / cos[i]   32-bit, truncated; $80000000 (−2^31) where cos[i] = 0
+```
+
+Because trunc is toward zero, every negative entry is one nearer zero than
+its positive mirror: cos[1] = 1024, cos[255] = −1023. Only the cardinals are
+exact negatives. sin[i] = cos[(i − 128) mod 512]. The game computes this with
+SANE (extended cos/sin of an angle rounded to double, + 0.5, FOTTI), but IEEE
+double gives the same 1,024 words: no entry comes within 0.015 of a rounding
+boundary.
+
+**Arctangent (JT 148, CODE 4 @1028).** `arctan_512(dx, dy)` searches the
+tangent table:
+
+```
+if dx = 0: return dy < 0 ? 384 : 128
+t = (dy × $400 (1024)) / dx                32-bit, truncated
+if t = 0: return dx < 0 ? 256 : 0
+k = (dy > 0 ? 1 : 257) + (t < 0 ? 128 : 0)
+e0 = t − tan[k − 1]
+repeat 127 times:
+    e1 = t − tan[k]
+    if not (e0 > 0 and e1 > 0) and not (e0 < 0 and e1 < 0):
+        return |e1| <= |e0| ? k : k − 1
+    e0 = e1; k = k + 1
+return k mod 512
+```
+
+Past a quarter's last entry it returns the next axis without comparing, and
+the quarters starting at 129 and 385 meet the `$80000000` (−2^31) sentinel first, so
+they never return 128 or 384: (−1, 2000) gives 129. Results are within about
+one unit of true atan2. Checked once by running JT 147 in the emulator (its SANE calls done in
+Python) and JT 148 on 3,746 vectors; there is no `check_claims.py`
+check for it yet.
+
 Screen X (CODE 5 @14178):
 
 ```
@@ -2082,15 +2217,26 @@ Screen Y: same shape using `view+$24` (36) (floor scale) and
 half-screen term. Half-screen is `view+$20` (32) / `view+$22` (34),
 added after the divide.
 
-**ANOMALY, PRESERVE:** X always adds `$200` (512) on the unclipped
-path (@14186 and @14240). Y adds it only on the `d7 < d6` branch
-(the four Y divides at @14278 / @14302 / @14326 / @14350) and **not**
-on the `d7 >= d6` branch (@14474 and its three siblings). Shift
-magnitude is `512/depth` pixels: 10.04 px at the near clip 51, 0.50 px
-at depth `$400` (1024), 0.17 px at 3000. It is a winding-dependent
-rounding / half-pixel bias, not a larger geometric offset. The
-branches also swap which depth is used first and flip `$18` (24) /
-`$1C` (28) / `$20` (32) orientation.
+**ANOMALY, PRESERVE:** X always adds `$200` (512) on the unclipped path
+(CODE 5 @14186 and @14240). Y adds it only when the face's **second**
+endpoint is left of its first on screen (`d7 < d6`, CODE 5 @14266; `d6`, `d7`
+are the x of the first and second point the caller passes). A cardinal wall
+runs east or south from its first point (CODE 5 @13832–@13928), so this is an
+east–west wall seen from the north or a north–south wall seen from the east;
+a chamfer's points are in the order of the chamfer table. With L, R the left
+and right ends and b = `$200` on that branch, 0 on the other:
+
+```
+top    = view+$22 − (view+$28 + b) / z        bottom = view+$22 − (view+$24 + b) / z
+```
+
+(32-bit divides, truncated toward zero; CODE 5 @14278, @14302, @14326,
+@14350 with b, @14474 and its three siblings without). b lifts both ends by
+`512/z` px: 10.04 px at the near clip 51, 0.50 px at depth `$400` (1024),
+0.17 px at 3000. Nothing else differs between the branches: each fills the
+span from L and R the same way (`+$18` = `$10000` (65536) − F_L, `+$1C` = F_R −
+`+$18`, `+$20` = −z_L, `+$10` = L's shade), so a face's texture always runs
+left to right on screen, whichever side it is seen from.
 
 ### View record fields
 
@@ -2171,8 +2317,10 @@ Vertical extent is the full wall height in every case.
 
 Tag selects a horizontal span on the cell edge (CODE 5 @13440 /
 @13722). Vertical extent is the full wall height in every case.
-dir 0..3 places the span on one cell boundary: Y=0, Y=`$400` (1024),
-X=0, or X=`$400` (1024).
+code 0..3 places the span on one cell edge (CODE 5 @13816): 0 west
+(x = 0), 1 south (y = `$400` (1024)), 2 east (x = `$400`), 3 north
+(y = 0). West and east faces run south from the tag's start; north
+and south faces run east.
 
 Tag 5 is the **corner chamfer**, a 45-degree face with endpoints on
 two different cell edges (@13550), cutting the `$100`×`$100`
@@ -2218,23 +2366,30 @@ Texel output: `move.b (a1),d1` / `move.b (a2,d1.w),d1` /
 `move.b d1,(a1)` at CODE 5 @8270 and siblings @8082, @8096, @8202,
 @8330.
 
-Band selection (span drawer @5708, @6230–@6312):
+Band selection (shade per end in CODE 5 @14006; band per column in
+the span drawer CODE 5 @5708, @6230–@6312):
 
 ```
-band = ((15 * d5) / view+$14) >> 10, clamped to 15
+s    = ((15 × d5) / view+$14) << 6       16.16 per end (CODE 5 @14680); 32-bit divide, truncated
+band = s >> 16;  frac = s & $FFFF (65535)
 ```
 
 where `d5 = depth + (|lateral| / 2)` — an **octagonal** metric, not
 Euclidean. It over-darkens toward screen edges relative to true
 distance.
 
-The band value is **interpolated across the span**: `span+$10` (16)
-is the start, `span+$14` (20) the step, computed as
-`(U_end − U_start) / (x2 − x1)`. One wall face can straddle several
-bands. This is Gouraud-like, not flat per face.
+The band value is **interpolated across the span**: `span+$10` (16) is the
+left end's s, `span+$14` (20) the step `(s_R − s_L) / (x_R − x_L)`, 32-bit,
+truncated toward zero, over the span's `+0` / `+2` x (after the side-plane
+clip, before the screen cut and occlusion; CODE 5 @14772). The drawer adds the
+step on every column from `+0`, drawn or not. A face whose two x are equal is
+never emitted (CODE 5 @14258), so the divide never sees 0. One wall face can
+straddle several bands. This is Gouraud-like, not flat per face.
 
-`a3 = a2 + $100` (256): a **second**, adjacent band used for
-dithering between the two.
+The clamp is on the row, in the drawer (CODE 5 @6240): band 16 and up read row
+15. The dither's second row is `row + $100` (256) only while band + 1 < 16,
+else row 15 again (@6278). The fraction is not zeroed, but from band 15 up both
+rows are row 15, so row 16 is never read.
 
 `view+$14` (20) from JT 239 (CODE 6 @9046), in precedence order:
 
@@ -2256,15 +2411,14 @@ out[band][i] = i + ((N - 1 - off) * band) / 14     for band 0..14
 out[15][i]   = $0F (15)
 ```
 
-where the palette is grouped into runs of N entries with
-monotonically decreasing RGB, and `off` is i’s offset within its run.
+where N is the length of the run that holds i (see **The level palette**)
+and `off` is i’s offset within it.
 Band 0 is identity; band 14 lands on the run’s dark end; band 15 is
 forced to slot `$0F` (15).
 
-Runs are collected by @2986 from the unique 6-byte RGB records of
-every loaded `.256` (`$16` (22) count, entries at `+$1A` (26)),
-grouped by CODE 5 @3884. **Not** from a clut and **not** from a fixed ROM
-ramp.
+The runs are the level palette's (CODE 5 @2986, grouped by CODE 5
+@3884; see **The level palette**). **Not** from a clut and **not** from
+a fixed ROM ramp.
 
 Rebuilt when JT 184 runs: at startup (CODE 2 @2298), after a level
 load (JT 154, CODE 4 @1526), and when the winning sequence loads and
@@ -2279,12 +2433,12 @@ Filled by CODE 5 @4332 with a divide by 15 and a window origin:
 
 | A5 | selector | fill | role |
 |---|---|---|---|
-| `-$17BA` (6074) | 0 | CODE 5 @4044 identity-lerp | 2D/PICT remap; floor/ceiling pass 1 |
-| `-$17C2` (6082) | 1 | window (`$F` (15), `$10` (16)) = 15 entries from index 16 | |
-| `-$17BE` (6078) | 2 | window (`$F` (15), `$1F` (31)) = 15 entries from index 31 | |
-| `-$17C6` (6086) | 3 | window (`$F` (15), `$00` (0)) = 15 entries from index 0 | |
-| `-$17CA` (6090) | 4 | `$100` (256) table via CODE 5 @4544 | |
-| `-$17CE` (6094) | 5 | `$100` (256) table via CODE 5 @4544 | |
+| `-$17BA` (6074) | 0 | CODE 5 @4044 identity-lerp | 2D/PICT remap; floor/ceiling pass 1; walls, doors, untinted objects, swarm, weapon |
+| `-$17C2` (6082) | 1 | window (`$F` (15), `$10` (16)) = 15 entries from index 16 | objects hit by class 8 |
+| `-$17BE` (6078) | 2 | window (`$F` (15), `$1F` (31)) = 15 entries from index 31 | objects hit by class 4 |
+| `-$17C6` (6086) | 3 | window (`$F` (15), `$00` (0)) = 15 entries from index 0 | creatures killed by class `$20` |
+| `-$17CA` (6090) | 4 | `$100` (256) table via CODE 5 @4544, window (13, `$4C` (76)) | secret exit tint, row 0 only |
+| `-$17CE` (6094) | 5 | `$100` (256) table via CODE 5 @4544, window (14, `$2E` (46)) | Sentinel panel tint, row 0 only |
 
 CODE 5 @4332 divides by `N − 1` with no guard for a one-colour run (CODE 5 @4544
 has one). No level’s load set has such a run, so it never fires.
@@ -2306,10 +2460,71 @@ unique rgb8 (245, 171, 94). JT 178’s blackout therefore covers one
 index the fade never uses. ANOMALY, preserve; do not shrink the
 range.
 
+#### The level palette
+
+JT 184 (CODE 5 @1138) builds the palette each time it runs, in this order.
+
+1. **Load set.** After a level loads, JT 154 (CODE 4 @1526) calls JT 180
+   (CODE 5 @794) on: each `texture_list` word that is not −1, in slot
+   order; for each of the three monster-list types that is not −1, the
+   type’s shape word (JT 240, CODE 7 @4: the word at A5 `-$104A` + type ×
+   `$5C` (92) + 4); the readied weapon’s word when player `+$198` is not −1
+   (JT 255: weapon record `+4`, `$14`–`$18`); last, 0. A word’s low 12
+   bits are the cache slot (resource = slot + 128) and its top four bits
+   the slot’s variation. JT 153 (CODE 4 @1510) gave the old level’s set the
+   release flag first. JT 184 frees released slots that were not marked
+   again, loads marked slots that hold no handle, and keeps the rest as
+   they are.
+2. **Collect** (CODE 5 @2986). For each slot from 0 to 127 that holds a
+   handle, take entries 0 to n − 1 of its variation’s colour table (n =
+   header `+$16` (22); RGB at `+$1A` (26) + (variation × n + e) × 8).
+   Append a colour unless one equal on all three `u16`s is already in the
+   list. The count is d6; there is no cap.
+3. **Remap** every slot that holds a handle against this list (CODE 5
+   @3586; see **Which colour table a shape uses**).
+4. **Plant** (CODE 5 @3214). Entries 106–120 become entries 0–14 of
+   `clut` 129 + A5 `-$17A6`, by position. d6 does not change.
+5. **Tables.** The true palette (A5 `-$17AE`, CODE 5 @3470) is entries 0
+   to d6 − 1. The window palette also holds the 26 interface colours of
+   A5 `-$6F8` at d6 to d6 + 25, and black above.
+6. **Runs** (CODE 5 @3884, from the shade fill after the plant), over
+   entries 0 to d6 − 1. A run starts at the first entry not yet in a run
+   and takes each next entry that is not greater than the entry before it
+   on any channel (unsigned 16-bit, CODE 5 @2862). An entry greater on
+   some channel starts the next run. A run can be one entry long.
+
+Resource 128 is slot 0 and always loaded, so entries 0–144 are always its
+145 colours in table order: 0 white, 1 (238, 238, 238), 15 black, 106–120
+a blue ramp equal to `clut` 128. The plant always replaces that ramp; no
+other shape uses those colours. At start-up the list is resource 128
+alone (d6 = 145). On the levels d6 is 175 (level 13) to 227 (level 9).
+Ground Floor: resources 128, 130, 132, 133, 153, 154, 155, 156, 192 add
+145, 15, 14, 0, 15, 15, 0, 0, 15 colours (d6 = 219); runs start at 0
+(16 entries), then every 15 entries up to 106, then 121 (9), 130, 145,
+160 (14), 174, 189, 204. The runs below 145 are the same on every level.
+
+A collection JT 182 loaded is collected too if it is loaded when JT 184
+runs: the readied weapon, and the Saved Games art (collection 60) on the
+first level loaded from that screen (CODE 2 @6868 loads the level before
+@6878 closes the dialog). All their colours are in resource 128’s table,
+so they add nothing. `tools/export_256_indices.py` (`collect_unique`,
+`plant_clut`, `group_runs`) gives this list, plant and runs on all 25
+levels.
+
 #### Shade table generator
 
-The generator had two bugs. Both are fixed in
-`build_own_lut_arrays` (`tools/export_256_indices.py`). The
+`tools/export_256_indices.py` writes one shade LUT per
+`(resource, variation)` to `out/256-lut/`: 16 rows (bands) × 256
+native indices, each cell the final RGB. Since 3 December 2026 each
+LUT is cut from a level's palette (`level_lut_arrays`): the level's
+remap of that resource (white becomes entry 1), its shade table and
+its planted palette, as the game builds them (see **The level
+palette**). Every pair gives the same RGB on every level except
+resource 128, whose chrome run (106–120) shows the level's fade
+colours; 128 gets one LUT per level (`lut_L<nn>_r128_v0.png`).
+
+The history below is the earlier per-resource generator
+(`build_own_lut_arrays`, now removed). It had two bugs, and the
 symptoms were misleading.
 
 `plant_clut` overwrote `unique[106..120]` without advancing its
@@ -2331,6 +2546,14 @@ levels. The table was never level-dependent; the merge made it
 look that way. Palette variation is carried by the variation
 field. The 216 files are about 50 distinct tables.
 
+Those files were still not the original’s shading. The original’s
+runs are the level palette’s, where a colour an earlier slot already
+supplied sits in that slot’s run (resource 128 is first; black is its
+entry 15), and white shows entry 1. Of the 51 pairs other than
+resource 128, 47 differed from the original in some band, 14 of them
+only on native index 3. That is why the LUTs are now cut from the
+level palette.
+
 13 resources have no table and never did: 187 to 191 and 195 to
 202. None appear in any level’s load set.
 
@@ -2343,9 +2566,10 @@ Once the plant lands they show the level’s fade colours: on Ground
 Floor the greys 30 down to 2, nearly black. In a dialog the same
 entries hold `clut` 128, the matching blue ramp (JT 187), so the
 chrome shows blue there. The lookup (@2916) never misses in this
-order; its no-match result would be the count − 1. The port draws
-both from the resource’s own table, so it shows the chrome blue in
-the world too.
+order; its no-match result would be the count − 1. The old Unity
+port drew both from the resource’s own table, so it showed the
+chrome blue in the world too; the per-level 128 LUTs now show the
+fade colours.
 
 `tools/export_256_indices.py`’s per-level diagnostic remapped
 against the already-planted list with `clut` 129 for every level. It
@@ -2393,8 +2617,10 @@ CODE 5 @7536 / @7946, source = `-$17FA + (y << 2)`, one long per screen row,
 read once (`move.l (a2)+,d0`, @7978) and stored across the span
 (`move.l d0,(a1)+`, @7980).
 
-Filled by JT 179, length = view dimension at A5 `-$1538` (5432), with
-knots:
+Filled by JT 179 (CODE 5 @546) for `n` rows, where `n` is the view
+height at A5 `-$1538` (5432), doubled in Low Resolution, so the table
+always has one long per full-size screen row. The knots are 32-bit
+divides that truncate:
 
 | lighting | d4 | d5 |
 |---|---|---|
@@ -2405,7 +2631,7 @@ knots:
 |---|---|
 | `[0, d4)` | CODE 5 @4742 (`$EF` (239) `* i / (d4-1)`), packed longs of `$6A..$78` (106..120) / `$0F` (15), 4-way dither |
 | `[d4, d5)` | `$0F0F0F0F` (black) |
-| `[d5, n)` | fade back down (same CODE 5 @4742, phase from the far edge) |
+| `[d5, n)` | CODE 5 @4742 with phase `$EF * (n-1-i) / (n-1-d5)`: 239 at row `d5`, 0 at row `n-1` |
 
 CODE 5 @4742 (`4E 56 FF FE` … `4E 75`, file 4742–4891, 150 bytes):
 `phase/16` selects the coarse index `d6`; `phase%16` indexes a
@@ -2433,11 +2659,27 @@ CODE 5 @4742 (`4E 56 FF FE` … `4E 75`, file 4742–4891, 150 bytes):
 
 No CODE writer (one read: `lea.l -$17f6(a5)` at CODE 5 @4750). DATAINIT only.
 
-Each long is four dithered pixels choosing `lo = $6A+d6` vs
-`hi = $6B+d6`, except `d6==14` forces `hi=$0F` (15) so `$79` (121)
-is **never emitted**. Phase 0 (outer edge) is `$6A`/`$6B`; phase
-239 (band edge) is `$78`/`$0F`. The ramp is linear in **row →
-phase**, then quantized to 15 index pairs — not linear in RGB.
+`i` is the row in both fades, and it is also the row @4742 receives,
+so the lower fade's `row % 4` is not counted from the far edge.
+
+**The long for row `r` and phase `p`** (CODE 5 @4742): `c = p / 16`,
+`w = table[p % 16] >> (4 × (r % 4))`. `lo = $6A + c`. `hi = $6B + c`,
+except that `c == 14` gives `hi = $0F` (15), so `$79` (121) is **never
+emitted**. Pixel `k` (0–3, left to right) is `hi` when bit `k` of `w`
+is set, else `lo` (@4848–@4878). Pixel 0 is the long's most
+significant byte.
+
+Phase 0 (outer edge) is solid `$6A`. Phase 239 (band edge) is mostly
+`$0F`, because table[15] = `$FFF7`. The ramp is linear in **row →
+phase**, then quantized to 15 index pairs. It is not linear in RGB.
+
+Every fill stores whole longs at x positions that are multiples of 4.
+CODE 5 @7708 rounds the left end down to a multiple of 4 and the width
+up to one. In Low Resolution, @7598 does the same in half-size pixels
+and writes each long at double size. So screen pixel `(x, y)` always
+shows byte `x % 4` of long `y`, at both resolutions. Test values for
+n = 288, lit: `d4` = 115, `d5` = 172, row 1 = `$6A6B6A6A`, row 50 =
+`$71707170`, row 172 = `$0F0F0F78`, row 287 = `$6A6A6A6A`.
 
 #### The planted fade colours
 
@@ -2548,6 +2790,38 @@ or 7. The far corners therefore sit at depth `light × 1024`.
    (here, the span sort in JT 197 and the cell walk’s span pointers at
    @13422), so spans with equal keys come out in an order only this
    algorithm reproduces.
+
+   To get the same order, a port sorts the pointer array with this
+   routine (qs1, CODE 14 @558; qsexc @946 is `swap`, qstexc @994 is
+   `rot`). Elements are span pointers; `cmp` gets two spans and only
+   the sign of its 32-bit result counts. Read from the code; not yet
+   run against it.
+
+   ```
+   sort(e, a, l):                       # e[a] .. e[l-1]
+     while l - a > 1:
+       lp = hp = a + (l - a) / 2        # integer divide
+       i = a;  j = l - 1
+     top:
+       if i < lp:
+         c = cmp(e[i], e[lp])
+         if c == 0: lp -= 1; swap(i, lp); goto top
+         if c < 0:  i += 1; goto top
+     inner:
+       if j > hp:
+         c = cmp(e[hp], e[j])
+         if c == 0: hp += 1; swap(hp, j); goto inner
+         if c < 0:  j -= 1; goto inner
+         if i == lp: hp += 1; rot(i, hp, j); lp += 1; i = lp; goto inner
+         swap(i, j); i += 1; j -= 1; goto top
+       if i != lp: lp -= 1; rot(j, lp, i); hp -= 1; j = hp; goto top
+       if lp - a >= l - hp: sort(e, hp + 1, l); l = lp
+       else:                sort(e, a, lp);     a = hp + 1
+
+   rot(p, q, r): t = e[p]; e[p] = e[r]; e[r] = e[q]; e[q] = t
+   ```
+
+   Do `rot` in that order: `q` and `r` can be the same slot.
 2. Split them into a left and a right edge chain (CODE 5 @14962). If two
    points share the top or bottom y, each chain is one segment.
    Otherwise the middle point goes on whichever side it lies.
@@ -2575,53 +2849,117 @@ global. For each cell taken off the queue:
   no path doubles back (the automap flood's rule, on four
   directions).
 - Queue the neighbour if it lies in the triangle's rows and has not
-  been seen.
+  been seen. A cell is marked seen when it is queued (the eye's cell
+  at the start), not when it is taken off. Void cells are queued too;
+  taken off, they draw their corner faces and stop.
 - If the neighbour is void and inside the rows, draw the face between
   the two cells (@13440, code from A5 `-$179E`: N 3, E 2, W 0, S 1).
-  If that void cell has a chamfer on a corner beside the step (table
-  A5 `-$177E`), also queue the cell diagonally past it. This is how
-  the walk sees round 45° corners.
+  Then, for the two corners of the void cell beside the step, in the
+  order below: if its corner word has a tag (any) and the turn is not
+  barred for the void cell (barred = the current cell's set plus the
+  reverse of the step), queue the void cell's neighbour in the turn
+  direction, with the same rows and seen tests. Its barred set adds
+  the reverse of the turn. Nothing reads that cell's sector. This is
+  how the walk sees round 45° corners.
 
-At the end it adds the weapon overlay (@17892) and the swarm (JT 24)
-and sorts the span pointers by mean depth (comparator CODE 5 @15550), near
-first.
+  | step | void cell's corner | turn | cell queued |
+  |---|---|---|---|
+  | N | SW `+$A` | W | x−1, y−1 |
+  | N | SE `+8` | E | x+1, y−1 |
+  | E | NW `+6` | N | x+1, y−1 |
+  | E | SW `+$A` | S | x+1, y+1 |
+  | W | NE `+4` | N | x−1, y−1 |
+  | W | SE `+8` | S | x−1, y+1 |
+  | S | NW `+6` | W | x−1, y+1 |
+  | S | NE `+4` | E | x+1, y+1 |
+
+  The table at A5 `-$177E` is four rows (N, E, W, S) of four words:
+  two corner bits, then the two turns as direction indices (0 N, 1 E,
+  2 W, 3 S): `2, 1, 2, 1`; `8, 2, 0, 3`; `4, 1, 0, 3`; `8, 4, 2, 1`.
+  The corner bits are 8 for `+6`, 2 for `+$A`, 4 for `+4`, 1 for `+8`
+  (CODE 5 @12744–@12850).
+
+At the end it adds the weapon overlay (@17892, unless player `+$198`
+is `$FFFF` (65535)) and the swarm (JT 24), both only while A5
+`-$1BCA` is set (always). It then puts the spans' pointers in the
+order they were made (CODE 5 @13346) and sorts them with JT 337 and
+CODE 5 @15550, `a.+$C − b.+$C`: nearest first, all types together.
 
 ### Occlusion (JT 196)
 
-JT 196 (CODE 5 @10836) trims, for every wall span (type 0) in depth
-order, every later span (any type except 3) against the wall's
-screen columns (span `+4` / `+6`):
+JT 196 (CODE 5 @10836) walks the span pointers in the walk's order
+(nearest first). Each span A that is type 0 at that moment trims every
+later span B that is not type 3. `lo` / `hi` are record `+4` / `+6`
+(signed words; the span covers columns `lo` to `hi` − 1); `far` is 1
+when `B.+$C − A.+$C > $400` (1024), else 0. In this order, each step
+seeing the last one's result:
 
-- A span whose left end falls inside the wall starts just right of
-  it; one whose right end falls inside ends just left of it. When the
-  later span is more than 1024 deeper, the cut moves one more column.
-- A span that sticks out on both sides keeps only one side: the left
-  if its left overhang is the larger and starts on screen, else the
-  right unless its right end is off screen. A sprite seen past both
-  edges of a nearer pillar is drawn on one side only. A GPU depth
-  buffer would show both; this is a quirk of the original.
-- Any span left at most one column wide becomes type 3 and is not
-  drawn.
+1. If `A.lo <= B.lo < A.hi`: `B.lo = A.hi + far`.
+2. If `A.lo < B.hi <= A.hi`: `B.hi = A.lo − far`.
+3. If `B.lo < A.lo` and `B.hi > A.hi`, B keeps one side: the left
+   (`B.hi = A.lo − far`) if `B.hi − A.hi < A.lo − B.lo` and
+   `B.lo > 0`, or if `B.hi >` view `+8`; else the right
+   (`B.lo = A.hi + far`).
+4. If `B.hi − B.lo <= 1`, B becomes type 3 and is not drawn.
+
+A span more than 1024 deeper than the wall stops one column short,
+so that column is drawn by neither. A wall already made type 3 trims
+nothing. A sprite seen past both edges of a nearer pillar is drawn on
+one side only; a GPU depth buffer would show both. Checked by running
+the code: `tools/check_claims.py renderer` (300 random span lists).
 
 ### Screen overlays (the swarm)
 
-JT 25 (CODE 1 @5574), called from the timed swarm hazard (see **Timed
-hazards**), adds an entry to a list at A5 `-$75A` (16 bytes each, up
-to 6, count `-$6FA`). Each entry is one of the creature kinds at A5
-`-$77A`, starting at the left or right edge at a random height. JT 25
-also plays that kind's bite sound and does a class 64 hit. JT 23
-(CODE 1 @5022) moves the entries every tick by `speed × dt` (in
-1/65536 of the view width) toward the far edge, steps their frames,
-and drops them past the edge; JT 22 (@5010) empties the list on
-level load. The hazard uses kind 0 on level 9 and kind 1 elsewhere:
+JT 25 (CODE 1 @5574) is called with a kind by the timed swarm hazard
+(see **Timed hazards**). It draws one JT 150 number and discards it,
+then takes `side = JT 150 & 1`. It plays the kind's bite sound (JT 95,
+angle +128 for side 1, −128 for side 0) and calls JT 237 (class 64,
+the kind's damage, no sound, cause 22 + kind). Then, if the list at
+A5 `-$75A` holds fewer than 6 entries (count `-$6FA`), it appends
+one. The bite and the hit happen even when the list is full. The
+hazard uses kind 0 on level 9 and kind 1 elsewhere.
 
-| kind | images | frames | sound | crosses in | hit |
-|---|---|---|---|---|---|
-| 0 | resource 162 | 2, 10 ticks each | 10340 | ~70 ticks (speed 936) | 4 |
-| 1 | resource 166 | 1 | 10500 | ~60 ticks (speed 1092) | 3 |
- After the walk, JT 24 (CODE 1 @5240) turns
-each entry into a sprite span (type 2, depth 0, so it is drawn last)
-in screen space, with image `$C000 | kind << 7 | frame`.
+| off | entry (16 bytes) |
+|---|---|
+| `+0` | kind |
+| `+2` | side: 1 starts at the left and moves right, 0 the reverse |
+| `+4` | x, long, 1/65536 of the view width: 0 for side 1, `$10000` (65536) for side 0 |
+| `+8` | y, long: `((a >> 8 or b) & 255) << 8`, from two more JT 150 words, OR-ed |
+| `+$C` | frame, starts at 0 |
+| `+$E` | frame timer, starts at 0 |
+
+Every bit of the y byte is set 3 times in 4, so the swarm runs low on
+the screen more often than high.
+
+Kind records (16 bytes at A5 `-$77A`, DATAINIT): `+0` collection,
+`+2` first frame, `+4` frame count, `+6` frame period, `+8` sound,
+`+$A` speed, `+$C` damage.
+
+| kind | collection | images | frames | period | sound | crosses in | hit |
+|---|---|---|---|---|---|---|---|
+| 0 | 34 | resource 162 | 2 | 10 | 10340 | 70 ticks (speed 936) | 4 |
+| 1 | 38 | resource 166 | 1 | 20 | 10500 | 60 ticks (speed 1092) | 3 |
+
+JT 23 (CODE 1 @5022) runs on every world tick with the tick delta
+`dt`. It moves x by `dt × speed` toward the far side and removes an
+entry once x < 0 or x > `$10000` (later entries move down). Otherwise
+it adds `dt` to the timer. When the timer passes the period, the timer
+goes back to 0 and the frame steps on, wrapping at the frame count.
+JT 22 (@5010) empties the list on level load.
+
+After the walk, JT 24 (CODE 1 @5240) turns each entry into a sprite
+span in screen space. `W` and `H` are view `+8` and `+$A`.
+
+- The frame is `f` = first frame + frame, plus the frame count for
+  side 1, which picks the mirrored records.
+- The image is `$C000 | collection << 7 | f`.
+- The size comes from JT 185: `w = s1+8 × W >> 10`, `h = s1+$A × H >> 10`
+  (kind 0 is 216 × 60 at 384 × 288, kind 1 is 211 × 110).
+- Columns: `left = ((W + 2w) × x >> 16) − w`, `right = left + w`. The
+  sprite enters and leaves just off the edges.
+- Rows: `top = (H × y >> 16) − h/2`, `bottom = top + h`.
+- It is type 2, object `$FFFF`, depth 0 (so it is drawn last), with
+  shade 0 (band 0, no dither).
 
 ### Clipping and traversal
 
@@ -2639,9 +2977,31 @@ Per-cell draw dispatch is CODE 5 @17190:
 | nibble | dest |
 |---|---|
 | 2 | @16202 (door) |
-| 3 | @16912 |
-| 5 | @17146 (secret door, drawn as a normal wall via @13440) |
+| 3 | @16912 (secret exit, see **Tint spans**) |
+| any | @16648 (Sentinel panel) while player `+$190` is not 0 and the cell is player `+$18A`; after the nibble's drawer, before the objects |
+| 5 | @17146 (secret door: one face on edge `type_addl` via @13440, see **Doors**) |
 | then | object chain from `sector+$C` (12) through world `+$3D8` (984) |
+
+**Tint spans.** Two cell drawers add a face that is not art.
+
+- Secret exit (CODE 5 @16912). The cell's `level_change_list` entry
+  (level `+$116`, 8 bytes) of type 2 adds a face from (X + `$200`
+  (512), Y + `$40` (64)) to (X + `$200`, Y + `$3C0` (960)), X and Y
+  the cell's corner; type 3 adds (X + `$40`, Y + `$200`) to (X +
+  `$3C0`, Y + `$200`). Other types add nothing. Span `+2` = 4.
+- Sentinel panel (CODE 5 @16648). Side (player `+$18E`) 0: (X +
+  `$100`, Y) to (X + `$100`, Y + `$400`); 2: the same at X + `$300`;
+  1: (X, Y + `$300`) to (X + `$400`, Y + `$300`); 3: the same at Y +
+  `$100`. Span `+2` = 5.
+
+Both are full wall height (`view+$24` / `+$28`), go through @14006,
+and then become type 2 with descriptor 0 and `+6` = `$FFFF`. They draw
+as screen tints (see **Sprites and translucency**): no texels are
+read, so they look the same on every level's art. `-$17CA` maps each
+colour run onto the 13 entries from index 76 (`$4C`), `-$17CE` onto
+the 14 from 46 (`$2E`) (CODE 5 @4274–@4314, filled by @4544). Faces
+are two-sided (@14006 takes either end as the left), so endpoint order
+changes nothing.
 
 Billboard vertical extents are @17522–@17650 **within** @17190, using
 CODE 5 @1454 (s1 unpack of `object+$8`) and `view+$1A` / `+$1C` /
@@ -2653,24 +3013,79 @@ artwork’s transparent colour. See **Reserved indices**.
 
 ### Billboards
 
-CODE 5 @1454 unpacks object s1: `+$8` (8) width, `+$A` (10) height,
-`+$C` (12) lift. Billboard vertical extents @17522–@17650:
+For each object in a cell's chain, CODE 5 @17190 rotates its position
+with JT 146 into `depth` and `lat`, and skips it when `depth <= 51`
+(CODE 5 @17454). CODE 5 @1454 reads the s1 record the object's
+descriptor (`+8`) names: width `+8`, height `+$A`, lift `+$C`, all
+signed words, and returns 1 when s1 `+2` has bit `$2000` (8192). Then
+(CODE 5 @17512–@17732; `/` is a signed 32-bit divide that truncates
+toward zero; there is no `$200` (512) bias):
 
 ```
-bottom = view+$0C (12) (−614) + s1 lift
-top    = bottom + s1 height
+hw     = width >> 1
+left   = view+$20 + (lat − hw) × view+$1A / depth       span +0, +4
+right  = view+$20 + (lat + hw) × view+$1A / depth       span +2, +6
+base   = view+$0C (−614) + lift
+top    = view+$22 − view+$1C × (base + height) / depth  span +8
+bottom = view+$22 − view+$1C × base / depth             span +$A
+shade  = (15 × (depth + (|lat| >> 1)) / view+$14) << 6  span +$10
 ```
 
-No vertical clip. Yaw-only (the billboard does not pitch to face
+`+$18` = 0 and `+$1C` = `$10000` (65536). In a sprite span `+8` is the
+top row and `+$A` the row after the last one drawn; `+$C`, `+$E`,
+`+$14` and `+$20`–`+$28` are not written. The entry is type 1 when
+@1454 returned 1, else type 2 (see **The s1 `$2000` bit** below).
+Entry `+2` is the object's flags bits 4–7, the remap bank selector
+(see **Sprites and translucency**); `+4` is the descriptor, or `$FFFF`
+when the flags share no bit with `view+$18`, and JT 197 then skips
+the span (CODE 5 @11592); `+6` is the object index; `+$C` is `depth`,
+the object's own depth, used as the sort depth. The object's flags
+get `$2000` (CODE 5 @17856).
+
+The shade is taken once, at the object's centre, and covers the whole
+sprite. Billboards scale `view+$0C` + lift by `view+$1C` themselves
+and never read `view+$24` / `+$28`, so the view shake's eye-height
+jitter (JT 133 writes only those two) moves walls but not sprites.
+
+Nothing here clips; the sprite drawer clips rows and columns to the
+view. Yaw-only (the billboard does not pitch to face
 the camera). Sprites are not uniformly floor-anchored: the lift
 word is per-shape. The lift is **not** used for the weapon
 overlay.
+
+**The s1 `$2000` bit.** When s1 `+2` has `$2000` (8192), CODE 5
+@1454 returns 1 and the billboard's span is type 1 instead of 2
+(CODE 5 @17760). It is still an upright billboard, drawn by the same
+code. JT 197 sorts by type first (CODE 5 @15578), so type 1 spans are
+drawn after the walls and before every type 2 span, far to near among
+themselves; JT 198 neither aims at nor stops at them (CODE 5 @11956).
+So these sprites never cover a creature or item standing on them, and
+shots pass over them. Ten records have the bit: 128 s1 0 (save rune)
+and 23, 129 s1 21, 154 s1 2, 155 s1 3, 157 s1 10 and 11, 163 s1 0 and
+1, 166 s1 3. Their lift is negative, half the height or more, so the
+image straddles floor level and its lower part is drawn over the
+floor fill.
 
 ### Weapon overlay
 
 Drawn by CODE 5 @17892. Descriptor `0xC000 | (w2 << 7) | frame`
 (tag 6; resource `128 + w2`): Walther 148, MP-41 149, AK-47 150,
 M-79 151, knife 152.
+
+**Colours.** Readying a weapon (JT 257, CODE 7 @17270) frees the old
+overlay (JT 183) and loads the new one with JT 182(w2, 0) (CODE 5 @878),
+a fresh copy (CODE 5 @4892). JT 182 copies the true palette’s d6
+colours, puts `clut` 128 entries 0–14 at 106–120 (the colours the
+collection put there), and runs the load remap (see **Which colour table
+a shape uses**) with variation 0 and flag 0. The match is exact on all
+three `u16`s and the first equal entry wins; there is no nearest colour.
+White becomes entry 1 and the see-through index entry 0. With no match
+the search would return d6 − 1; it never misses, because every colour of
+148–152 is in resource 128’s table, so each overlay colour gets resource
+128’s index for it (below 145) on every level. A weapon readied when a
+level loads is also in its load set (JT 255) and the build remaps it the
+same way. Dialog art (collections 60–63) uses flag 1, so its white stays
+entry 0.
 
 Frame layout, resources 148 to 152:
 
@@ -2696,15 +3111,29 @@ by the key dispatch at CODE 3 @14412 and @14424. The s1 flags
 word carries `$4000` (16384) meaning the blit walks backwards,
 and a mirrored s1 shares its raster with its original.
 
-The overlay is drawn bottom centre of the view and scaled by the
-**view’s own** dimensions, not at tile size:
+CODE 5 @12052 adds the overlay at the end of the walk only when
+player `+$198` (408) is not `$FFFF` (65535) (CODE 5 @13320); with no
+readied weapon nothing is drawn. CODE 5 @17892 takes the descriptor
+from JT 256 and sizes it from the view's own width W and height H
+(`view+8` / `+$A`: 384 × 288, or 272 × 204 in the small view) with
+CODE 5 @1306:
 
 ```
-width  = world_w * 384 >> 10
-height = world_h * 288 >> 10
-left   = (384 - width) / 2
-top    = 288 - height
+w      = s1 width  × W >> 10      (signed, floor)
+h      = s1 height × H >> 10
+left   = (W − w) >> 1             span +0, +4
+right  = left + w                 span +2, +6
+top    = H − h                    span +8
+bottom = H                        span +$A
 ```
+
+The span is type 2 with `+2` = 0, object `$FFFF`, depth 0 and shade 0,
+and goes through the sprite drawer (CODE 5 @5038) like a billboard.
+Depth 0 puts it first in the walk's near-first order, so JT 196 never
+trims it, and last among type 2 spans in JT 197, so it is drawn over
+every sprite. Shade 0 is band 0 with no fraction: no shading, no
+dither. Mirroring is the s1 `$4000` bit; no weapon s1 has `$8000`, so
+none is translucent.
 
 The tile’s lift is **not** used here. That field is for placing
 billboards in the world.
@@ -2718,6 +3147,10 @@ CODE 3 @14920 renders a frame through JT 194–197 (CODE 5):
    walk (@12052), which builds a list of spans (A5 `-$175A`, 60
    bytes each, count `-$1756`) and sorts their pointers (A5 `-$175E`)
    by mean depth, near first. See **View triangle and cell walk**.
+   The pool holds 100 spans and the pointer array 100 pointers (JT 192).
+   Nothing checks the count: each emitter fills slot `-$1756` and adds
+   one, so a 101st span writes past the pool. The original has no
+   defined behaviour there; a port should size its list to fit.
    @17190 dispatches each cell’s contents;
    @13440 and the door / chamfer routines call **@14006**, which
    rotates both endpoints into view space (JT 146), clips them
@@ -2725,35 +3158,83 @@ CODE 3 @14920 renders a frame through JT 194–197 (CODE 5):
 2. **JT 196 (@10836)** trims spans hidden behind nearer walls (see
    **Occlusion**).
 3. **JT 197 (@11164)** sorts the spans (JT 337 `qsort`, comparator
-   @15578): by type; walls (type 0) by left screen x; objects (types
-   1, 2) far to near by the mean depth at span `+$C`. It then fills
+   @15578): by type first (0, 1, 2, 3); walls by `+$14` (record `+4`,
+   the left column after JT 196); types 1 and 2 by `+$C`, far first.
+   Equal keys return 0. It skips spans whose descriptor is `$FFFF`
+   (CODE 5 @11592) and stops at the first type 3, setting the span count
+   to its index (CODE 5 @11810), so JT 198 sees only drawn spans. It then fills
    the floor and ceiling where no wall covers them (@7536 for gaps,
    CODE 5 @7282 above and below each wall; the floor/ceiling are flat shaded
    rows, see **Floors and ceilings**) and draws every span with one
    of three column or sprite drawers.
 
-**Clipping (@15682).** An endpoint is clipped if its depth is below
-51 (`$33`) or its lateral offset exceeds `depth × 1024 / view+$30`
-on either side (`view+$30` = 1024 × `view+$1A` / `view+$20`, 1280 at
-both view sizes). @16030 moves a clipped endpoint onto the side
-plane and returns the fraction of the face kept, which becomes the
-texture start / length at span `+$18` / `+$1C`. A face whose ends
-are both outside the same side, or both nearer than 51, is dropped.
+**Clipping (CODE 5 @15682).** An end (z, l) is clipped if `z < 51` (`$33`) or
+`|l| > (z × $400 (1024)) / view+$30` (32-bit, truncated; `view+$30` = 1024 ×
+`view+$1A` / `view+$20` = 1280 at both view sizes). The face is dropped if both
+ends are clipped and both laterals are < 0, or both > 0; or if both ends have
+`z < 51`. Each clipped end P is then moved onto the side plane on its own side
+(right if `l > 0`, else left) along the line from the other end Q, using Q's
+original position even if Q is clipped too (CODE 5 @16030):
+
+```
+h  = l_P > 0 ? view+$20 : −view+$20
+t  = ((z_Q × h − l_Q × view+$1A) × $400 (1024)) / ((l_P − l_Q) × view+$1A − (z_P − z_Q) × h)
+z' = z_Q + ((z_P − z_Q) × t) / $400      l' = l_Q + ((l_P − l_Q) × t) / $400
+kept fraction F = |t| × 64               (16.16; $10000 (65536) = the whole face)
+```
+
+All 32-bit, divides truncated toward zero; coordinates enter the products as
+16-bit words and t is kept as a word. t is in 1/1024 of the face from Q. An
+unclipped end has F = `$10000` (65536). Last, the face is dropped if either end is
+still nearer than 51. There is no near-plane clip: when a face crosses
+z = 51 between the side planes, its near end lands on a side plane still
+nearer than 51, and the face is dropped. A clipped end is placed at x = 0 or `view+$8` (W) by the
+sign of its new lateral, not projected (CODE 5 @14150). With L and R the left
+and right ends on screen, span `+$18` = `$10000` − F_L and `+$1C` = F_R −
+`+$18`.
 
 **Span record** (`@14006`, offsets in the 44 bytes at entry `+$10`):
 
 | off | holds |
 |---|---|
 | `+0` / `+2` | left / right screen x |
-| `+4` / `+6` | left / right x after clipping to the screen |
+| `+4` / `+6` | columns drawn, `+4` to `+6` − 1. Every emitter copies `+0` / `+2` here; JT 196 trims them; the drawers clamp them to 0 and view `+8` and write them back (CODE 5 @5842, @5062) |
 | `+8` / `+$A` | top y at the left / right end |
 | `+$C` / `+$E` | bottom y at the left / right end |
 | `+$10` | shade (16.16; integer part = band) at the left end |
 | `+$14` | shade step per column |
-| `+$18` / `+$1C` | texture start / length (16.16 of the tile width) |
+| `+$18` / `+$1C` | texture start / length as 16.16 fractions of the face (`$10000` (65536) = whole face); the drawer multiplies them by the shape's width |
 | `+$20` | `num` step per column: −depth of the left end |
 | `+$24` | `den` at the left end: `(z_r − z_l)(x_l − W/2) − (lat_r − lat_l) × view+$1A` |
 | `+$28` | `den` step per column: `z_r − z_l` |
+
+**Span header** (entry `+0`, 16 bytes):
+
+| off | holds |
+|---|---|
+| `+0` | type: 0 drawn like a wall, 1 and 2 sprites, 3 hidden (JT 196) |
+| `+2` | mode: the table CODE 5 @1618 gives the drawer, 0 `-$17BA`, 1 `-$17C2`, 2 `-$17BE`, 3 `-$17C6`, 4 `-$17CA`, 5 `-$17CE`. For types 1 and 2, below 4 uses the sprite drawer, 4 and up a tint (see **Tint spans**) |
+| `+4` | shape descriptor; `$FFFF` (65535) is not drawn |
+| `+6` | face code (0–7) for @13440 faces, object index for billboards, else `$FFFF` |
+| `+8` | the cell (x, y words) for @13440 faces; nothing reads it |
+| `+$C` | depth key (long) |
+
+| made by | type | `+2` | `+4` | `+6` | `+$C` |
+|---|---|---|---|---|---|
+| CODE 5 @13440: walls, corners, chamfers, secret doors | 0 | 0 | wall word | face code | mean |
+| CODE 5 @16202: door faces and cap | 0 | 0 | door descriptor | `$FFFF` | mean |
+| CODE 5 @16912: secret exit | 2 | 4 | 0 | `$FFFF` | mean |
+| CODE 5 @16648: Sentinel panel | 2 | 5 | 0 | `$FFFF` | mean |
+| CODE 5 @17454: billboard | 1 if the frame's s1 flags have `$2000` (8192) (CODE 5 @1592), else 2 | `object+$A >> 4 & 15` | `object+8`, or `$FFFF` if `view+$18 & object+$A` is 0 | object index | object depth |
+| CODE 5 @17892: weapon | 2 | 0 | descriptor | `$FFFF` | 0 |
+| JT 24 (CODE 1 @5240): swarm | 2 | 0 | descriptor | `$FFFF` | 0 |
+
+CODE 5 @14006 writes type 0 and `+$C` when it makes a span (CODE 5 @14794,
+@14840); the secret exit and the panel then set type 2. "Mean" is
+`(z1 + z2) >> 1`, arithmetic shift, of the two end depths after
+clipping. A billboard's key is the depth of its position, not a mean.
+The weapon and swarm (key 0) sort last among type 2, so they are
+drawn last; their order between themselves is JT 337's.
 
 ### Texture mapping: walls are perspective-correct
 
@@ -2761,10 +3242,25 @@ Wall columns are drawn by `draw_wall_span` (CODE 5 @5708; @6398 for walls
 with a decal layer). For each screen column `i` from the left end:
 
 ```
+u0  = tw × span+$18          du = tw × span+$1C         (tw = shape width; 32-bit, CODE 5 @5820, @5832)
 num = i × (span+$20)          den = span+$24 + i × (span+$28)
-u   = u0 + du × num / den     if den < 0 and den < num   (64-bit muls.l / divs.l, CODE 5 @5990)
+u   = u0 + du × num / den     if den < 0 and den < num   (64-bit muls.l / divs.l, truncated, CODE 5 @5990)
     = u0 + du − 1             otherwise (the far end)
-texture column = u >> 16;    v = 0 .. height, stepped linearly down the column
+texture column = u >> 16      (the shape is column-major: column c starts at pixels + c × th)
+```
+
+Column i counts from span `+0`. Columns left of `+4` (raised to 0) are
+stepped but not drawn; drawing stops at `+6` (cut to the screen width).
+
+**v.** Each column's top and bottom come from two edge DDAs along `+8`→`+$A`
+and `+$C`→`+$E` (CODE 5 @7806, @7906): `y(i) = ((y_L << 16) + i × slope +
+$8000 (32768)) >> 16`, `slope = ((y_R − y_L) << 16) / (x_R − x_L)`, truncated. Then,
+per column (CODE 5 @6064–@6186):
+
+```
+dv = (th << 16) / (bottom − top)       unclipped height, truncated
+v  = 0, or dv × (−top) if top < 0      (drawing then starts at row 0)
+rows max(top, 0) .. min(bottom, screen height) − 1;  texel = column[v >> 16]; v += dv
 ```
 
 `num / den` is exactly where the view ray through column `i` meets
@@ -2799,42 +3295,117 @@ own `v` step). Its pixel loops are CODE 5 @8346 and @8470.
 
 ### Sprites and translucency
 
-Objects (types 1 and 2, directions 0–3) are drawn by CODE 5 @5038, row by
-row: a per-column table of texture x (`width << 16 / on-screen
-width`, filled backwards for mirrored shapes) and a linear `v`
-(`height << 16 / on-screen height`). Billboards face the camera, so
-linear is exact. One shade band (and fraction) covers the whole
-sprite. Texel 0 (the see-through index after the load remap; see
-**Reserved indices**) is not drawn. Pixel loops: CODE 5 @8624 normally; @8908
-when the shape’s byte `+8` is set, where **texels 1–15 are
-translucency**: the pixel becomes `table[texel × 256 + pixel already
-on screen]` (from the shade bank), darkening or tinting what is
-behind it; texels 16 and up draw normally. Objects with direction 4
-or more go through `draw_wall_span` with its last flag set, which
-skips shading (CODE 5 @8298 / @8230: band row 0 only).
+Sprite spans (types 1 and 2 with `+2` below 4) are drawn by CODE 5
+@5038. `left`, `right`, `top`, `bottom` are span `+0`, `+2`, `+8`,
+`+$A`; W and H are the view's width and height; `tex_w` / `tex_h` are
+the s2 record's `+4` / `+6`.
 
-**Low detail.** With `view+$17` set every drawer has a twin that
-writes 2 × 2 blocks (CODE 5 @7998, @8230, @8470, @8746, @9054).
+1. `x0` = `+4` raised to 0, `x1` = `+6` lowered to W. Nothing is drawn
+   if `x0 >= x1`, `top >= H`, `bottom <= 0`, `top >= bottom` or
+   `x1 − x0 >= 1024`.
+2. Band `b = +$10 >> 16`. Row A is bank row `min(b, 15)`; row B is
+   the next row, or row A when `b + 1 >= 16`. The fraction is `+$10 &
+   $FFFF` (65535). One band covers the whole sprite.
+3. `du = (tex_w << 16) / (right − left)` (signed 32-bit, truncated;
+   no +1). Screen column `x` reads texture column `((x − left) × du)
+   >> 16`, or `((right − 1 − x) × du) >> 16` when s1 `+2` has `$4000`
+   (mirrored). Trimming by JT 196 and the screen clamp only move `x0`
+   and `x1`; the texture stays pinned to `left` and `right`.
+4. `dv = (tex_h << 16) / (bottom − top)`. `v` starts at 0, or at
+   `−top × dv` when `top < 0`, where drawing starts at row 0. Rows
+   stop at `min(bottom, H)`. Each row reads texture row `v >> 16`,
+   then `v += dv`.
+5. Texel 0 (the see-through index after the load remap; see
+   **Reserved indices**) is not drawn and does not step the LFSR.
+   Any other texel steps it (see **Dither LFSR**) and writes row
+   B`[texel]` when the LFSR is below the fraction (unsigned), else row
+   A`[texel]`.
+
+**Remap banks.** Every drawer reads its bank from the shape record's
+`+$A`, which CODE 5 @1618 sets from the span's `+2` before it unpacks
+the descriptor: 0 `-$17BA`, 1 `-$17C2`, 2 `-$17BE`, 3 `-$17C6`, 4
+`-$17CA`, 5 `-$17CE`; other values leave it as it was. For 4 and 5 it
+returns at once (CODE 5 @1706 / @1716). Walls, doors, the swarm and
+the weapon overlay have `+2` = 0. A billboard's `+2` is its object
+flags' bits 4–7, which only creature hits write: 1 on a class 8 hit
+(CODE 7 @3224), 2 on a class 4 hit (CODE 7 @3198), 3 when a class
+`$20` (32) hit kills (CODE 7 @2786). A state change (CODE 7 @8150)
+and the end of the death animation (CODE 7 @1662) clear them. Authored
+objects have 0.
+
+**Translucency.** Pixel loops: CODE 5 @8624, or @8908 when the shape
+record's byte `+8` is set. @1618 sets that byte from s1 `+2` bit
+`$8000` (32768) for class 6 shapes (byte `+9` is the mirror bit
+`$4000`). Only resource 131 (the wraith, s1 0–9) has it. In @8908
+texels 16 and up draw as in @8624. A texel `t` from 1 to 15 makes
+the pixel `bank[t × 256 + pixel already on screen]`, row `t` of the
+span's bank whatever the distance, and does not step the LFSR. With
+bank 0 that darkens what is behind by `t` bands.
+
+**Screen tints.** A span whose `+2` is 4 or more goes to
+`draw_wall_span` with its last flag set (CODE 5 @11738). Its pixel
+loop (CODE 5 @8298; @8230 in low detail) reads no texels: each pixel
+of the column becomes `bank[pixel already on screen]`, from row 0.
+Secret exit faces use `+2` = 4 (CODE 5 @17094) and the Sentinel
+panel 5 (CODE 5 @16856); see **Tint spans**. No object reaches 4.
+
+**Decal walls** (CODE 5 @8346, @8470): the base tile's v steps only on
+pixels where the decal texel is 0 (@8422 skips both the base read and
+the `add.l $24(a0),d7` at @8432). A column's base texture lags one
+row for every opaque decal pixel above it. Preserve this.
+
+**Low detail (Low Resolution).** JT 138 (CODE 3 @16944) halves view
+`+8` and `+$A` before view setup. JT 134 halves the screen record's
+width and height but keeps its full row bytes (CODE 3 @15132). So
+projection, spans, shading and texture stepping all run on a
+half-size view.
+
+With `view+$17` set, each pixel loop has a twin (CODE 5 @7998,
+@8230, @8470, @8746, @9054). The twin draws half-size pixel `(x, y)`
+exactly as the full-size loop would, then writes it to the 2 × 2
+block at `(2x, 2y)`. That is one texel, one band choice and one LFSR
+step per block, and a sprite's texel 0 leaves the whole block alone.
+Where a loop reads the pixel already on screen (@8298, and the
+translucent texels of @8908), the twin reads the block's top-left
+pixel. Spans and rows are whole blocks, so there are no odd ends.
+
+Only the floor and ceiling fill works at full size: its table has a
+long per full-size row, and its dither is per full-size pixel (see
+**Floors and ceilings**).
 
 ### Dither LFSR
 
-Pixel loops (CODE 5 @7998 and siblings) load a 16-bit Galois LFSR
-from **ctx `+$14` (20)**, `lsr.w #1` / `eori.w #$B400` (46080) per
-pixel, compare against ctx `+$16` (22), and write the state back
-at @8118 `move.w d0, $14(a0)`. Next band when `lfsr <` the 16.16
-shade fraction.
+Each step shifts the 16-bit state right by one (`lsr.w #1`). If the
+bit shifted out was 1, it XORs `$B400` (46080) (CODE 5 @8062–@8066:
+`lsr.w`, `bcc`, `eori.w`). The new state is then compared, unsigned,
+with the low word of the 16.16 shade (its fraction). Below it, the
+pixel uses the next band's row; otherwise it uses the band's own row.
+From seed 1 the states run `$B400`, `$5A00`, `$2D00`, `$1680`, …
 
-A5 `-$17A0` (6048) is the scene-wide seed. DATAINIT word = 1.
-Wall span drawer @5708 copies it into ctx `+$14` (`-$24(a6)` at
-@5892), then writes the advanced value back (@6382).
+- **Walls** (CODE 5 @8128, decals @8346; state in ctx `+$14` (20),
+  fraction in `+$16` (22)): one step per pixel, column by column
+  from the span's clipped left end, each column top to bottom over
+  its on-screen rows. No texel is skipped. Each column writes the
+  state back to ctx `+$14` (@8220), so it runs on across the span.
+- **Sprites** (@8624, @8908; ctx `+$18` (24), `+$1A` (26)): row by
+  row from the top, each row left to right. Texel 0 does not step,
+  and neither do the translucent texels 1–15 in @8908. The loops
+  never write the state back.
+- The unshaded column loop (@8298) has no LFSR.
+
+A5 `-$17A0` (6048) is the scene-wide seed. DATAINIT word = 1. The
+plain wall drawer @5708 copies it into ctx `+$14` (@5892) and writes
+the advanced state back (@6382). The decal drawer (@6600) and the
+sprite drawer (@5254) start from it but leave it unchanged.
 
 **Reset per span, except with the IR goggles.** JT 197’s draw loop
 sets the seed back to 1 before each span (@11586 `move.w #$1,
 -$17a0(a5)`) whenever `view+$16` (22) is 0. JT 134 copies player
 `+$132` (Infra-Red Goggles on) into `view+$16` (CODE 3 @14974). So
 normally every wall and sprite starts its dither from 1 and looks the
-same every frame. With the goggles on, the seed carries on from span
-to span and frame to frame, and the dither shimmers. JT 150 is a
+same every frame. With the goggles on, the seed carries on from one
+plain wall to the next and from frame to frame, and the dither
+shimmers. Decal walls and sprites start from wherever it was left. JT 150 is a
 separate LFSR at `-$1A98` (6808), same tap, not used here.
 
 ---
@@ -2958,6 +3529,16 @@ by the tick delta. Every 6 ticks (A5 `-$8E6`), JT 133 (CODE 3 @14776)
 picks new random offsets: facing `(r & 15) − 7` (−7 to 8, out of 512),
 x and y `(r & 63) − 32` (−32 to 31, out of 1024 per cell), and the eye
 height. When `+$13C` reaches 0, JT 133(1) puts the eye height back.
+The eye-height offset is `J = (r & 63) − 32` (−32 to 31), from a
+fourth JT 150 number that JT 133(0) draws after facing, x and y.
+JT 133(1) uses `J = 0` without drawing it. JT 133 sets
+`view+$24 = (view+$0C + J) × view+$1C` and
+`view+$28 = (view+$10 + J) × view+$1C` (CODE 3 @14872, @14894),
+which lowers the eye by `J`. `+$0C` and `+$10` keep −614 and 409.
+These two products stay until the next JT 133 call or view setup
+(CODE 5 @9862 writes them without `J`), whatever `+$13C` is. JT 251
+calls JT 133(0) at once, and the clock calls it again each time
+A5 `-$8E6` runs out.
 JT 134 (CODE 3 @14920), which draws the 3D view, adds the facing and
 position offsets while `+$13C` is nonzero.
 
@@ -3362,7 +3943,10 @@ play is UNTESTED.
 
 JT 150 (CODE 4 @1304) is a 16-bit Galois LFSR, taps `$B400` (46080),
 seed at A5 `-$1A98` (6808), seeded from Mac low-memory Time (`$20C`
-(524)) via JT 149. The seeding happens at start-up inside the
+(524)) via JT 149. Each call shifts the state right one bit (`lsr.w`)
+and XORs `$B400` when the bit shifted out was 1, stores it, and
+returns the new state, 0–65535, with the high word of `d0` clear
+(CODE 4 @1304–@1354). The seeding happens at start-up inside the
 copy-protection routine (CODE 2 @4230, `time()` from CODE 14 @1482,
 seconds since 1904), before the patched branch, so it still runs.
 Different every play. The C library’s `rand` (JT 339, the ANSI
@@ -3447,8 +4031,8 @@ JT 72 (CODE 2 @4) then runs CODE 2 @6106:
 4. Reached safety **after** `+$1A4`: HP = 0, ending 4 (beacon) or 2
    (on foot).
 
-The text is STR# 1004[n] through `_ParamText`, shown in DLOG 2009
-(`$7D9`):
+The text is STR# 1004[n] through `_ParamText`, shown in ALRT 2009
+(`$7D9`) through JT 289 (CODE 2 @6364):
 
 | n | outcome |
 |---:|---|
@@ -3706,7 +4290,8 @@ CODE 2 @14420 draws into DITL item 2:
 
 Floor and open doors are blank, so the map shows walls and features
 only. All six authored secret doors have `type_addl < 4` (see
-**Disproven**), so secret doors always draw as wall.
+**Doors**), so they always draw as wall, though the player can walk
+through them.
 
 4. **Compass and legend (CODE 2 @15638).** Image `$DF22` (tile 34 of
    resource 190, the 64 × 100 compass) goes in the item's top-right
@@ -3919,7 +4504,7 @@ with no message. Weight and container fill are not checked. The
 object is freed (JT 158) and later t1 entries shift down (JT 335).
 
 **Score (CODE 6 @8206).** Pickup passes +1, drop −1. Treasure `+$0C`
-+= that × Σ w5 over the whole tree. Points `+$0A` += the root’s w2
++= that × Σ w5 over the whole tree (`muls.w`, @8256). Points `+$0A` += the root’s w2
 only, once per item id (a bit per id at player `+$16A` (362),
 @8284–@8324). Dropping never removes points; the contents of a
 taken container score none.
@@ -4079,7 +4664,10 @@ Order per poll, and the order matters:
    click (JT 95 w6) and the round count becomes zero.
 6. Starting a burst **sets** the timer to w9, throwing away
    what step 4 computed. JT 95 w4; `+$19C` (412) `= 1`. If w7
-   is set, JT 150 picks `+$19E` (414) `=` rng `%` w13.
+   is set, `+$19E` (414) = JT 150 (zero-extended) mod w13, drawn
+   again while it equals the current `+$19E` (CODE 7 @16860–@16890);
+   a finished w7 burst has already stepped `+$19E` once, so only the
+   old pick + 1 is excluded.
 7. Fire the rounds. `+$C2` (194)`[i]++` per round, then CODE 7 @18510
    (type 0/2/4) + CODE 7 @18376 (flag `$40` (64) / `$80` (128)) +
    CODE 7 @2002 (hitscan; applies CODE 7 @2536 the same tick). On a hit:
@@ -4346,7 +4934,7 @@ is state), not the world object.
 | `+$3A` (58) | attack gate (require JT 151 `<= $400` (1024) before state 2) |
 | `+$3B` (59) | facing-turn path flag |
 | `+$3C` (60) | damage addend |
-| `+$3E` (62) | damage RNG divisor. `damage = +$3C + (JT 150 remainder / +$3E)` |
+| `+$3E` (62) | damage RNG divisor. JT 150's 16-bit result, zero-extended, is divided by `+$3E` with `divsl.l` and the remainder added (CODE 7 @4744–@4762): `damage = +$3C + (JT 150 mod +$3E)` |
 | `+$40` (64) / `+$42` (66) | `'snd '` ids (attack) |
 | `+$44` (68) | `'snd '` id |
 | `+$46` (70) | hit sound: JT 237's third argument when a projectile hits (CODE 7 @354) |
@@ -4368,7 +4956,8 @@ in `+$08` and doubles it when the class is set in `+$0A`. Classes
 hit on a Sentinel calls @4214: player `+$18A` = its cell, `+$18E` =
 that cell’s `type_addl − $88`, and `+$190` = 6, counted down by the
 tick delta (CODE 7 @9242). While `+$190` runs, the cell drawer
-(CODE 5 @17190 → CODE 5 @16648) adds a full-height, unshaded panel across
+(CODE 5 @17190 → CODE 5 @16648) adds a full-height tint (see **Tint
+spans**) across
 that cell: for side 0 or 2, at x `+$100` or `+$300` within the cell,
 running along y; for side 1 or 3, at y `+$300` or `+$100`, running
 along x. All nine Sentinels (L16–L18) stand on trigger cells with
@@ -4552,8 +5141,8 @@ of the route JT 17 frees the record and `$3` becomes `$FF`.
 
 Consequences:
 
-- Creatures pass through the **cut secret doors** the player can
-  never open (L3 (15,6), (5,28), (8,28); L4 (23,29); L5 (21,23);
+- Creatures pass through the **secret doors**, as the player can
+  (L3 (15,6), (5,28), (8,28); L4 (23,29); L5 (21,23);
   L14 (3,28)): nibble 5 is open to the pathfinder and nothing tests
   the walls around them. They are the only places in the game where
   a type-32 wall separates two cells the pathfinder treats as open
@@ -4584,7 +5173,7 @@ player moves to another cell.
 
 CODE 7 @4288 when runtime `+$08 >` catalog `+$36`. Melee if `+$38 != 0`
 (Phantasm, Shocking Sphere, Ghast), else a projectile via CODE 7 @8964.
-Damage `= +$3C + (JT 150 remainder / +$3E)`, damage class `+$34`
+Damage `= +$3C + (JT 150 mod +$3E)`, damage class `+$34`
 (the flash colour; see **Palette effects**).
 Creature damage **is** randomised; player damage is not.
 
@@ -5519,10 +6108,10 @@ The shape cache, the palette build, the wall drawer’s inner steps and the Shap
 | CODE 5 @7906 |  | `edge_step` | Advances the edge DDA one column: y16 += slope, y = (y16 + $8000) >> 16, x++. |
 | CODE 5 @7946 |  | `fill_rows_from_table` | Row filler for the floor and ceiling (from @7536). Takes a block {dest, source, row skip, width in longs, rows}; for each row it reads the next long of the source (the scanline table at A5 -$17FA) and stores it across the row, then adds the skip to reach the next row. |
 | CODE 5 @8128 |  | `wall_column_pixels` | One wall column: texel col[v>>16], v += dv; per pixel an LFSR ($B400) below the fraction picks the next band row, else this band. |
-| CODE 5 @9250 | 192 | `alloc_span_buffers` | Allocates the span pool (6000 bytes = 100 spans of 60) at A5 -$175A and its 100-pointer sort array (400 bytes) at -$175E. |
+| CODE 5 @9250 | 192 | `alloc_span_buffers` | Allocates the span pool (6000 bytes = 100 spans of 60) at A5 -$175A and its 100-pointer sort array (400 bytes) at -$175E. Nothing checks the 100-span limit. |
 | CODE 5 @9282 | 193 | `view_setup` | View setup, run by JT 138 (CODE 3 @16944) once the view is sized. From the view record's width (+8), height (+$A), eye heights (+$C, +$10) and shade divisor (+$14) it computes with SANE: `+$1A` = 5W/8, `+$1C` = 5H/6, `+$1E` the half field of view in 512ths (55), `+$20` / `+$22` the centre, `+$24` / `+$28` = `+$1C` × each eye height, `+$2C` the view triangle's reach, `+$30` the side-plane slope and `+$34` = `+$14` × 1024. See **View record fields**. |
 | CODE 5 @11834 | 198 | `aim_target` | Target query for the hitscan (CODE 7 @2002). Scans the sorted spans (A5 -$175E, count -$1756) for the nearest one deeper than *depth that covers the centre column (`view+$20`) or, with n ≠ 0, has an end within W/n of it. With n = 0 a nearer wall span blocks (result −1); with n ≠ 0 walls are ignored. A target is a type-2 span with `+2` below 4 whose object (`+6`) is −1 or has flags bit $4000. Returns the object and stores its depth in *depth, so repeated calls walk targets near to far. |
-| CODE 5 @16912 |  | `draw_secret_exit` | Draws a change-level cell (nibble 3) for the dispatch @17190, from its `level_change_list[type_addl]` entry. Only the secret exits show: type 2 adds a full-height face running north–south through the cell centre (x + $200, y + $40 to y + $3C0), type 3 the same face running east–west; types 0, 1 and 4 draw nothing. The span (@14006) is type 2 with `+2` = 4, descriptor 0 and no object, so JT 197 draws it with the wall drawer (@5708) and JT 198 never aims at it. |
+| CODE 5 @16912 |  | `draw_secret_exit` | Draws a change-level cell (nibble 3) for the dispatch @17190, from its `level_change_list[type_addl]` entry. Only the secret exits show: type 2 adds a full-height face running north–south through the cell centre (x + $200, y + $40 to y + $3C0), type 3 the same face running east–west; types 0, 1 and 4 draw nothing. The span (@14006) is type 2 with `+2` = 4, descriptor 0 and no object, so JT 197 draws it as a tint through -$17CA (the wall drawer @5708 with its last flag; no texels are read) and JT 198 never aims at it. |
 
 ### CODE 6 helpers
 
@@ -5763,8 +6352,8 @@ sections describe.
 | `-$1ABA` (6842) | ptr | `sound_callback_ptr` | Address of sound\_done\_callback (CODE 2 @19954), stored by the sound set-up (CODE 2 @18548) and passed as the userRoutine of every \_SndNewChannel (sound\_open\_channels, @19122). |
 | `-$1AA8` (6824) | byte | `sound_channels_open` | Channels-open flag. The sound set-up sets it to 1 (CODE 2 @18678) with the channel preference at 0; sound\_open\_channels(open) does nothing when open equals it, otherwise opens or closes the channels and stores open (@19312); sound\_stop\_all acts only while it is set (@19332). |
 | `-$1A9E` (6814) | word | `sound_group_count` | Number of loaded sound groups (0-64) in the 32-byte records at A5 -$1AA6. Cleared at set-up (CODE 2 @18514); sound\_load\_group evicts the least recently used group when it reaches 64 and then adds one; sound\_evict\_group removes one and closes the gap; sound\_find\_group searches up to it. |
-| `-$1814` (6164) | word | `wall_layer_height` | First word of an 8-byte bitmap descriptor (A5 -$1814: height, width, pixel pointer) for the second shape of a wall s1 record whose flag word (s1 +2) has bit $8000 set. unpack\_wall\_descriptor (CODE 5 @1962) points the output record's +$16 at it and fills it from s2[s1 +6]: this word is the s2 record's +4 (height for classes 1-5). Without the bit the second shape is pasted into the first once and +$16 is 0. |
-| `-$1812` (6162) | word | `wall_layer_width` | Second word of the layer descriptor at A5 -$1814: the s2 record's +6 (width for classes 1-5), written by unpack\_wall\_descriptor (CODE 5 @2000). |
+| `-$1814` (6164) | word | `wall_layer_width` | First word of an 8-byte bitmap descriptor (A5 -$1814: width, height, pixel pointer) for the second shape of a wall s1 record whose flag word (s1 +2) has bit $8000 set. unpack\_wall\_descriptor (CODE 5 @1962) points the output record's +$16 at it and fills it from s2[s1 +6]: this word is the s2 record's +4, the width on screen (the decal drawer scales its column by it, CODE 5 @6744). Without the bit the second shape is pasted into the first once and +$16 is 0. |
+| `-$1812` (6162) | word | `wall_layer_height` | Second word of the layer descriptor at A5 -$1814: the s2 record's +6, the height on screen and the column stride (CODE 5 @6756), written by unpack\_wall\_descriptor (CODE 5 @2000). |
 | `-$1810` (6160) | ptr | `wall_layer_pixels` | Pixel pointer of the layer descriptor at A5 -$1814: the collection's s3 base plus the s2 record's offset, written by unpack\_wall\_descriptor (CODE 5 @2022). |
 | `-$17D6` (6102) | ptr (78400 bytes) | `shape_pixmap_buffer` | 78,400-byte ($13240, 280 x 280) pixel buffer from \_NewPtr in JT 177 (CODE 5 @406). When asked to copy, shape\_pixmap (JT 186) rewrites an image into it row-major: class 6 row by row, optionally mirrored, with index 0 turned into 255; classes 1-5 transposed. The PixMap then points at it (@2388). |
 | `-$17D2` (6098) | PixMapHandle | `shape_pixmap_handle` | The scratch PixMap JT 186 returns. JT 177 makes it with \_NewPixMap (CODE 5 @394) and sets 8 bits per pixel, 1 component; shape\_pixmap points its baseAddr at an image (or the buffer at A5 -$17D6), sets its bounds and row bytes, and swaps in a copy of the screen's colour table when the screen's changes. |
@@ -5931,7 +6520,7 @@ pixel pointer. `tools/doc_coverage.py` counts neither as a global.
 | The Labyrinth (L13) is authored and has no generator; JT 164 only rewrites wall words | JT 164 fills L13 with void and carves a new maze from a random seed on every load (CODE 4 @6864), then makes exits, creatures, decoration and the Violet Crystal. The stored map is the maze for seed `$B400`. `tools/check_claims.py labyrinth`. (The two rows this replaces said the opposite.) |
 | Containers hide their contents from id lookups as a general rule | The walker at CODE 6 @5838 descends into every container by default. The Lead Box / Alien Gemstone case is hard-coded in callback @6874 (target id 32 AND node id 10 AND state bit 1 clear). A gemstone in a Cedar Box still drains. |
 | JT 224’s second argument is a descend flag no caller sets | Polarity is inverted (1 = do **not** descend) and two callers pass 1 (CODE 2 @18434 flashlight/dark, CODE 7 @17936 JT 259). |
-| Nibble-5 secret doors are openable | Passage requires `type_addl >= 4`. No site writes that. All six authored instances have `type_addl < 4` and are permanently impassable. Drawn as normal walls. Cut feature. |
+| Nibble-5 secret doors are a cut feature: passing needs `type_addl >= 4`, so all six are impassable | The player's step test never reads nibble 5 or wall words (JT 161, CODE 7 @11560, @11914), so the player walks through them, as creatures do. `type_addl < 4` only makes CODE 5 @17146 draw a wall and stops the automap flood. |
 | The Cedar Box is rest-gated | It is an arm/disarm countdown on player `+$144` (324). Clone orphaning is via sibling overwrite. |
 | Game time runs 60× real time | 1 tick = 1/60 s, 1:1 with real time. |
 | A far plane exists in the renderer | No depth test in projection. The cell walk stops at the view triangle (depth `light × 1024`), where shading has already reached black. |
@@ -6056,7 +6645,8 @@ CODE 5 @17190 label (per-cell draw dispatcher; billboard extents
 treasure / drop); the weapon table (15 words, w7 = random flash);
 the fire path (JT 8 granularity, autoload on timer expiry, hitscan
 including the M-79); the four window rectangles at 640×480; shade
-tables from each resource’s own ColorSpecs (never level-dependent).
+tables (since 3 December 2026 cut from the level palette; see
+**Shade table generator**).
 Closed 2026-12-01: facing (0 = east, JT 145); the Cedar Box timer’s
 expiry (JT 227; `check_claims.py cedar_timer`); negative damage
 (heals, CODE 7 @2536; `weapon_damage`, `creature_hit`); use effects
@@ -6145,8 +6735,9 @@ Also unsolved, lower impact (do not treat as closed):
   game slow.
 - `plant_clut` not advancing its index is the Mac’s own rule at
   CODE 5 @3214, so the original probably loses resource 128’s chrome run
-  for art drawn through the world palette. The port now draws from
-  the resource’s own table.
+  for art drawn through the world palette. `export_256_indices.py`
+  now cuts resource 128's LUT per level, so its chrome run shows that
+  level's fade colours (see **Shade table generator**).
 - WDEF 128 (2102 bytes): the Saved Games dialog’s frame on System 6.
 
 `.256` 195–202 remain unreferenced by `texture_list`. They are not

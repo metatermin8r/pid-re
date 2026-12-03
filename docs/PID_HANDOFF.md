@@ -25,6 +25,13 @@ Do not re-open a closed item without new bytes.
 
 ## Where the port is
 
+Since December 2026 the port is a new C# / .NET project with SDL3
+and a software renderer, `Pathways-Into-Darkness-Source`, written
+from FORMAT alone (no decompiled code). `docs/PORT_GAPS.md` lists
+what FORMAT still leaves it to guess; items 1–33 (contradictions and
+the renderer) are settled. The rest of this section is the retired
+Unity port.
+
 The 1993 interface is built. Four panels laid out from the
 measured rectangles (view 384×288 at (4, 23), messages 384×119
 at (4, 336), player 238×184 at (396, 23), inventory 238×223 at
@@ -78,13 +85,13 @@ counts, which are unique per colour and therefore unambiguous.
 | The Labyrinth is authored; JT 164 only rewrites wall words | JT 164 carves a new maze from a random seed on every load. The stored map is the maze for seed `$B400`. (Replaces two rows that said the opposite.) |
 | Containers hide their contents from id lookups as a general rule | The walker at CODE 6 @5838 descends into every container by default. The Lead Box / Alien Gemstone case is hard-coded in callback @6874 (target id 32 AND node id 10 AND state bit 1 clear). A gemstone in a Cedar Box still drains. |
 | JT 224’s second argument is a descend flag no caller sets | Refuted twice: polarity is inverted (1 = do **not** descend) and two callers pass 1 (CODE 2 @18434 flashlight/dark, CODE 7 @17936 JT 259). |
-| Nibble-5 secret doors are openable | Passage requires `type_addl >= 4`. No site writes that. All six authored instances are permanently impassable. Cut feature. |
+| Nibble-5 secret doors are a cut feature, permanently impassable | The player walks through them: the step test never reads nibble 5 or wall words (JT 161, CODE 7 @11560, @11914). `type_addl < 4` only draws them as wall (CODE 5 @17146) and stops the automap flood. |
 | The Cedar Box is rest-gated | It is an arm/disarm countdown on player `+$144` (324). Also: clone orphaning via sibling overwrite (H2). |
 | Game time runs 60× real time | 1 tick = 1/60 s, 1:1 with real time. |
 | A far plane exists in the renderer | No depth test in projection; the cell walk stops at the view triangle, `light × 1024` deep, where shading is already black. |
 | The cell walk is unbounded | It stays inside the view triangle's cell rows (JT 194/195) and never steps back. Visited bitset is a stack local, not A5 `-$2EA`. `check_claims.py renderer`. |
 | The player has a collision radius against the door leaf | The mover contains no radius and no `(1024 − position)` term anywhere. |
-| A5 `-$1BCA` (7114) is runtime state | It is not. DATAINIT 1, no writer. **Hardcode 1.** A port **must run** the SET branches: creature proximity revert @3242, JT 164 path CODE 4 @4348. Opposite of `-$1BCC`. |
+| A5 `-$1BCA` (7114) is runtime state | It is not. DATAINIT 1, no writer. **Hardcode 1.** A port **must run** the SET branches: creature proximity revert CODE 7 @3242, JT 164 path CODE 4 @4348. Opposite of `-$1BCC`. |
 | A5 `-$1BCC` (7116) is runtime state | It is not. DATAINIT 0, no writer. **Hardcode 0.** A port **must omit** the CLEAR branch (JT 239 returning `view+$14` (20) = 5). Opposite of `-$1BCA`. |
 | GPU affine-per-triangle reproduces the engine's affine-per-column texture mapping | Refuted in game: near walls smear. The supporting measurement used symmetric test cases whose errors cancelled at the sampled midpoint. |
 | Wall texture mapping is affine per column | It is perspective-correct: CODE 5 @5708 divides per column (`u = u0 + du × num / den`, 64-bit). `check_claims.py wall_texture` draws five walls with the game's code; within one texel of true perspective, up to 81 texels from affine. |
@@ -195,6 +202,7 @@ Kept for the record; do not re-open without new bytes.
 | STR# 2006[4] M-16 | **CLOSED** as absent: a proficiency row and thresholds, no weapon. Not a Colt-style crash. |
 | JT 225 / 218 / 226 | **CLOSED.** First fitting magazine with rounds in inventory order, descending into containers and weapons (a spare loaded gun gives up its magazine). `check_claims.py autoload_pick`. |
 | Gap sweep (Dec 1) | **CLOSED.** Body naming (CODE 7 @3358), Labyrinth pass-2 classes (CODE 4 @7204), the Sentinel shield panel (CODE 7 @4214, CODE 5 @16648; `type_addl` 136–139), death and Revert (CODE 2 @5832, @6976, @3906), mouse steering (CODE 1 @1618), inventory keys (CODE 3 @2190), the swarm mover (JT 22/23). `check_claims.py mouse_steering`. |
+| Port gaps 1–33 (Dec 3) | **CLOSED.** The contradictions and the renderer gaps in `docs/PORT_GAPS.md`, settled against the code and written into FORMAT: the level palette build, each tile's colour table, the weapon's colours, trig and tangent tables, clipping, the `$200` bias, wall u / v / shade stepping, span header and sort keys (V7 `qsort` read, not yet run), occlusion, the walk's diagonal, door art, secret doors (one face), tint spans, billboards, sprites, translucency, the `$2000` floor-decal bit, the weapon overlay, floor dither, the LFSR, low detail, the swarm. Found and fixed: walls are stored column by column, and `extract_256.py` now draws them that way (its wall images were transposed; a game screenshot confirms the new reading); `export_256_indices.py` now cuts the shade LUTs from the level palette (47 of the 51 pairs other than resource 128 changed; 128 gets one per level). |
 
 ---
 

@@ -20,8 +20,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from decode_256 import decompress, load_256, parse_header, u16, u32  # noqa: E402
 from extract_256 import (  # noqa: E402
-    apply_s1_overlay,
-    decode_plane,
+    game_plane,
     is_sprite_tag,
     parse_s1,
     parse_s2,
@@ -100,12 +99,18 @@ def door_rate_table(textures: list[int]) -> list[dict]:
     for tex in textures:
         base = off + tex * 16
         raw = world[base : base + 16]
+        ok = len(raw) == 16
         rows.append(
             {
                 "texture": tex,
-                "rate": struct.unpack_from(">h", raw, 0)[0] if len(raw) == 16 else None,
-                "face_s1": struct.unpack_from(">h", raw, 2)[0] if len(raw) == 16 else None,
-                "cap_s1": struct.unpack_from(">h", raw, 4)[0] if len(raw) == 16 else None,
+                # JT 254: +0 picks the art (resource 192 + selector)
+                "selector": struct.unpack_from(">h", raw, 0)[0] if ok else None,
+                "face_s1": struct.unpack_from(">h", raw, 2)[0] if ok else None,
+                "cap_s1": struct.unpack_from(">h", raw, 4)[0] if ok else None,
+                "open_sound": struct.unpack_from(">h", raw, 6)[0] if ok else None,
+                "close_sound": struct.unpack_from(">h", raw, 8)[0] if ok else None,
+                "rate": struct.unpack_from(">h", raw, 10)[0] if ok else None,
+                "close_rate": struct.unpack_from(">h", raw, 12)[0] if ok else None,
                 "raw": " ".join(f"{b:02X}" for b in raw),
             }
         )
@@ -274,41 +279,26 @@ def remap_table(
     return lut
 
 
-def unique_from_resource(
-    buf: bytes, variation: int
-) -> list[tuple[int, int, int]]:
-    """First-seen ColorSpec RGB from one resource table. No other slots."""
-    unique: list[tuple[int, int, int]] = []
-    for _idx, rgb in color_specs(buf, variation):
-        if lookup_rgb(unique, rgb) == len(unique):
-            unique.append(rgb)
-    return unique
-
-
-def build_own_lut_arrays(
-    buf: bytes, variation: int
+def level_lut_arrays(
+    st: dict, rid: int, variation: int
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[int, int, int]]:
-    """Shade LUT from this resource's own ColorSpecs.
+    """Shade LUT for one (resource, variation) cut from a level's palette.
 
-    Unity samples lut[band][native_index]. The Mac unique list is a merge
-    of every loaded .256 plus a clut plant at unique[106..120] that does
-    not bump d6. Resource 128 is slot 0, so its later runs land in that
-    plant window. In the game the remap (@3196) runs before the plant
-    (@3214), so those runs keep indices 106..120 and show the level's
-    planted clut colours. force_nonzero also
-    steals unique[0] (128 index 3 = white). Neither belongs in a
-    per-resource LUT.
+    The game remaps every loaded slot against the level's collected list
+    (CODE 5 @3586/@3670, flag 0: white becomes entry 1), plants the
+    level's clut at 106..120 (@3214), and builds the shade table over
+    the planted list (@4044). A colour an earlier slot already supplied
+    is shaded along that slot's run. The RGB result per pair is the same
+    on every level except where a texel shades into 106..120 (resource
+    128's chrome run, which shows the level's fade colours).
+
+    Not modelled: a slot kept across a level change is remapped again
+    from its remapped pixels (one colour differs: 193 from L24 to L18).
     """
-    unique = unique_from_resource(buf, variation)
-    d6 = len(unique)
-    shade = shade_table(unique, d6)
-    remap = remap_table(buf, variation, unique, d6, force_nonzero=False)
-    pal = palette_rgb8(unique, d6)
-    if d6 > SLOT_BLACK:
-        slot15 = tuple(int(x) for x in pal[SLOT_BLACK])
-    else:
-        slot15 = (0, 0, 0)
-    return remap, shade, pal, slot15
+    remap = np.array(st["remaps"][(rid, variation)], dtype=np.uint8)
+    pal = palette_rgb8(st["unique"], st["d6"])
+    slot15 = tuple(int(x) for x in pal[SLOT_BLACK])
+    return remap, st["shade"], pal, slot15
 
 
 def loaded_slots_for_level(level) -> tuple[dict[int, int], list[str]]:
@@ -362,6 +352,7 @@ def palette_rgb8(unique: list[tuple[int, int, int]], count: int) -> np.ndarray:
 
 
 def native_plane(d: dict, s1_index: int) -> np.ndarray | None:
+    """Native indices of one s1 record as the game draws it (overlay, walls column-major)."""
     hdr = d["hdr"]
     s1 = d["s1"]
     s2 = d["s2"]
@@ -379,9 +370,7 @@ def native_plane(d: dict, s1_index: int) -> np.ndarray | None:
     raw = s3[t["off"] : t["off"] + t["wh"]]
     if len(raw) != t["wh"]:
         return None
-    mode = "A" if is_sprite_tag(cls) else "baseline"
-    plane = decode_plane(raw, t["a"], t["b"], mode)
-    return apply_s1_overlay(plane, rec, s2, s3, cls)
+    return game_plane(raw, t, rec, s2, s3, cls)
 
 
 def rgb_from_native(plane: np.ndarray, pal: dict[int, tuple[int, int, int]]) -> np.ndarray:
@@ -414,14 +403,13 @@ def find_existing_rgb(rid: int, s2_index: int, w: int, h: int) -> Path | None:
     return None
 
 
-def emit_lut_png(
-    path: Path,
+def lut_rgba(
     remap: np.ndarray,
     shade: np.ndarray,
     pal: np.ndarray,
     slot15: tuple[int, int, int],
-) -> None:
-    """256×16 RGBA. texel (i, band) = final RGB of native index i at band."""
+) -> np.ndarray:
+    """16×256 RGBA. texel (i, band) = final RGB of native index i at band."""
     arr = np.zeros((16, 256, 4), dtype=np.uint8)
     for band in range(16):
         for i in range(256):
@@ -435,6 +423,10 @@ def emit_lut_png(
                 rgb = slot15
             alpha = 0 if i == INDEX_TRANSPARENT else 255
             arr[band, i] = (rgb[0], rgb[1], rgb[2], alpha)
+    return arr
+
+
+def emit_lut_png(path: Path, arr: np.ndarray) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(arr, "RGBA").save(path)
 
@@ -685,7 +677,7 @@ def main() -> int:
     log("")
     log(f"remap collisions across levels for texture_list (rid,var): {len(collisions)}")
     if collisions:
-        log("  Remaps ARE level-dependent. LUT filenames will be per-level.")
+        log("  Index remaps ARE level-dependent; each LUT folds its level's remap in.")
         for pair, items in collisions[:8]:
             log(f"  {pair} distinct={len({tuple(rm) for _lv, rm in items})} levels={[lv for lv, _ in items]}")
     else:
@@ -764,43 +756,44 @@ def main() -> int:
             old.unlink()
     lut_files: list[str] = []
     pair_to_luts: dict[int, list[str]] = defaultdict(list)
-
-    if collisions:
-        for st in level_state:
-            for (rid, var), _rm in st["remaps"].items():
-                d = decoded.get(rid)
-                if not d or not d.get("buf"):
-                    continue
-                remap, shade, pal, slot15 = build_own_lut_arrays(d["buf"], var)
-                name = f"lut_L{st['lv']:02d}_r{rid}_v{var}.png"
-                emit_lut_png(LUT_DIR / name, remap, shade, pal, slot15)
+    # Cut every loaded pair's LUT from each level's palette; one file per
+    # pair when every level gives the same RGB, else one per level for
+    # every pair of that resource.
+    pair_arrays: dict[tuple[int, int], list[tuple[int, np.ndarray]]] = defaultdict(list)
+    for st in level_state:
+        for (rid, var) in st["remaps"]:
+            arr = lut_rgba(*level_lut_arrays(st, rid, var))
+            pair_arrays[(rid, var)].append((st["lv"], arr))
+    per_level_rids: set[int] = set()
+    for (rid, var), items in sorted(pair_arrays.items()):
+        first = items[0][1]
+        diff = [(lv, int(np.any(arr != first, axis=-1).sum())) for lv, arr in items[1:]
+                if not np.array_equal(arr, first)]
+        if diff:
+            per_level_rids.add(rid)
+            log(f"  r{rid} v{var}: RGB differs on {len(diff)} of {len(items)} levels "
+                f"(cells: {sorted({n for _lv, n in diff})})")
+    for (rid, var), items in sorted(pair_arrays.items()):
+        if rid in per_level_rids:
+            for lv, arr in items:
+                name = f"lut_L{lv:02d}_r{rid}_v{var}.png"
+                emit_lut_png(LUT_DIR / name, arr)
                 lut_files.append(name)
                 pair_to_luts[rid].append(name)
-    else:
-        # one LUT per (rid,var); use first level that contains the pair
-        emitted: set[tuple[int, int]] = set()
-        for st in level_state:
-            for (rid, var), _rm in st["remaps"].items():
-                if (rid, var) in emitted:
-                    continue
-                d = decoded.get(rid)
-                if not d or not d.get("buf"):
-                    continue
-                remap, shade, pal, slot15 = build_own_lut_arrays(d["buf"], var)
-                name = f"lut_r{rid}_v{var}.png"
-                emit_lut_png(LUT_DIR / name, remap, shade, pal, slot15)
-                lut_files.append(name)
-                pair_to_luts[rid].append(name)
-                emitted.add((rid, var))
+        else:
+            name = f"lut_r{rid}_v{var}.png"
+            emit_lut_png(LUT_DIR / name, items[0][1])
+            lut_files.append(name)
+            pair_to_luts[rid].append(name)
 
-    log(f"  lut_count={len(lut_files)} per_level={bool(collisions)}")
+    log(f"  lut_count={len(lut_files)} per_level_resources={sorted(per_level_rids)}")
     # Ground Floor wall resource = texture_list[0]
     wall0 = gf.texture_list[0]
     wall_rid = (wall0 & 0x0FFF) + 128
     wall_var = (wall0 >> 12) & 0xF
     gf_lut_name = (
         f"lut_L00_r{wall_rid}_v{wall_var}.png"
-        if collisions
+        if wall_rid in per_level_rids
         else f"lut_r{wall_rid}_v{wall_var}.png"
     )
     gf_lut_path = LUT_DIR / gf_lut_name
@@ -832,7 +825,7 @@ def main() -> int:
         variations = sorted({v for (r, v) in pair_remaps if r == rid})
         lut_pattern = (
             "lut_L{level:02d}_r{resource}_v{variation}.png"
-            if collisions
+            if rid in per_level_rids
             else "lut_r{resource}_v{variation}.png"
         )
         for rec in s1:
@@ -906,8 +899,8 @@ def main() -> int:
     log("door_rates A5-$8E0 stride 16")
     for row in door_rates:
         log(
-            f"  tex={row['texture']} rate={row['rate']} face_s1={row['face_s1']} "
-            f"cap_s1={row['cap_s1']} raw={row['raw']}"
+            f"  tex={row['texture']} selector={row['selector']} rate={row['rate']} "
+            f"face_s1={row['face_s1']} cap_s1={row['cap_s1']} raw={row['raw']}"
         )
 
     manifest = {
@@ -949,9 +942,9 @@ def main() -> int:
     log("  DELETE rather than overwrite:")
     log("    any Unity import of pal0/pal1/pal2 RGB tiles for the same s1")
     log("    (R8 path is per s1, not per palette; old palN copies are wrong assets)")
-    if collisions:
-        log("  LUT names are per-level (remap collision). Delete any prior")
-        log("    lut_r*_v*.png that assumed a single global remap.")
+    if per_level_rids:
+        log(f"  LUT names are per-level for resources {sorted(per_level_rids)}")
+        log("    (their shading differs between levels).")
     log(f"  verify mismatch_pixels={mismatch} (must be 0)")
 
     REPORT_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
