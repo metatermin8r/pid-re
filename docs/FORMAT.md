@@ -200,25 +200,32 @@ last **374** bytes stay zero from the buffer clear.
 buffer clear plus the skip field. This is not the `.256` RLE
 (`tools/decode_256.py`) and not a guessed Mac data-init scheme.
 
-- Low nibble = literal copy count. Zero means read a
-  variable-length value; if that value is zero the stream
-  terminates. Otherwise the count is nibble × 2 (2 to 30).
-- High nibble = destination skip. Zero means read a
-  variable-length value. Otherwise skip = nibble logically
-  shifted right by 3.
-- Then: advance the destination by skip, copy that many literal
-  bytes, and repeat the pair a repeat-count number of times. The
-  repeat count resets to 1 on every control byte.
+- Low nibble n: the copy count is 2n (2 to 30). If n is 0, read a
+  variable-length value and use it as the count as it is, not
+  doubled; a count of 0 ends the stream.
+- High nibble: the skip is `byte & $F0` shifted right by 3, twice
+  the nibble (2 to 30). If it is 0, read a variable-length value as
+  the skip, again not doubled. When both nibbles are 0 the count is
+  read first.
+- Then, repeat-count times: advance the destination by the skip and
+  copy `count` bytes from the stream; each repeat copies new bytes.
+  The repeat count is 1 on every control byte unless an `$F0` value
+  replaced it.
 
 Variable-length value, by the top bits of the first byte:
 
 | First byte | Meaning |
 |---|---|
 | `$00`–`$7F` | the byte itself |
-| `$80`–`$BF` | 14-bit: low 6 bits of the first byte, then one more byte |
-| `$C0`–`$DF` | 21-bit: low 5 bits of the first byte, then two more bytes |
+| `$80`–`$BF` | 14-bit, high part first: `(b0 & $3F) × 256 + b1` |
+| `$C0`–`$DF` | 21-bit, high part first: `(b0 & $1F) × 65536 + b1 × 256 + b2` |
 | `$E0`–`$EF` | the next four bytes as a u32be; the control nibble is discarded |
-| `$F0`–`$FF` | two recursive values; the first is the count/skip, the second replaces the repeat count |
+| `$F0`–`$FF` | two values in turn: the first is the count or skip, the second replaces the repeat count |
+
+CODE 11 @94 is the loop, @190 reads the values. The shipped stream
+(351 control bytes) uses only the one-byte and 14-bit forms, and
+`$F0` 30 times, always as a count with one-byte halves (repeats up
+to 32).
 
 **Address mapping** (everything downstream depends on this):
 
@@ -512,9 +519,20 @@ read wholesale by `FSRead`. There is no code initialiser.
 Doors that ship **open** (position 0): L2[9], L4[0,1], L6[0,4–7],
 L14[5,6], L18[5], L19[5]. All others ship at `$400` (1024), closed.
 
-Ticker CODE 7 @15230: command 1 subtracts `(rate * dt)` toward 0; command 2
-adds toward `$400` (1024) and clamps; command 0 or any other value is
-ignored (CODE 7 @15270–@15280), so 0 is the stable freeze value.
+The ticker, CODE 7 @15230, runs from the world tick with its `dt`
+(CODE 7 @9366) and from the rest step with 4 (CODE 7 @9508). It takes
+slots 0–14 in order and skips a slot whose `door_list` direction
+(`+4`) is `$FFFF`. Positions are signed 16-bit. Command 1: position
+−= rate `+$A` × dt; if that leaves it below 0, the slot's long is
+cleared, so command and position both become 0 (CODE 7 @15314).
+Command 2: position += rate `+$C` × dt; if that leaves it above `$400`
+(1024), position = `$400` and command = 0 (CODE 7 @15352). Any other
+command, 0 included, is left alone (CODE 7 @15270–@15280). A door
+that lands exactly on 0 or `$400` keeps its command until the next
+tick overshoots; nothing tells the two apart, since only JT 161 and
+the path window read the command, both as `command == 2`. JT 253
+(CODE 7 @15020) writes a new command at once over the old one. Every
+shipped door starts with command 0.
 
 A stride-16 table at A5 `-$8E0` (2272), indexed by
 `door_list.texture`, holds each door kind's art, sounds and rates:
@@ -571,11 +589,19 @@ stepped blindly — including if the door later closes. See
 
 **Four operation mechanisms:**
 
-1. **Proximity.** Adjacent nibble-4 trigger with `type_addl` 128
-   (close), 129 (open), 131 (open if Silver Key id 34), 132 (open if
-   Gold Key id 36), 141 (open if player `+$139`, i.e. carrying the
-   Alien Gemstone), via @14142 which steps four neighbours and calls
-   @15020 with the neighbour’s `type_addl` as the `door_list` index.
+1. **Proximity.** Stepping into a nibble-4 cell with `type_addl` 128
+   (close), 129 (open), 131 (open if the Silver Key, id 34, is held),
+   132 (open if the Gold Key, id 36, is held) or 141 (open if player
+   `+$139`: the Alien Gemstone held outside a closed Lead Box). The
+   key test is JT 224 with `(id, 0)` (CODE 7 @11202, @11236), which
+   walks the whole inventory and descends into every container, open
+   or closed: a key in a closed bag counts. The key is not used up;
+   without it nothing happens and nothing is posted. JT 252 (CODE 7
+   @14142) then visits the four neighbours west, south, east, north
+   and sends the command (JT 253, CODE 7 @15020) to every one whose
+   type nibble is 2, with that cell's `type_addl` as the `door_list`
+   index. L18 (8,9) and (14,13) each sit between two doors and open
+   both.
 2. **Explicit index.** Trigger cases 12, 13 and 23 name door indices
    directly.
 3. **Item use on a sector.** `type_addl` 130 with the Alien Pipes
@@ -592,7 +618,7 @@ exit: it sets player `+$52` (82), read by JT 72 to run the ending at
 CODE 2 @6106. 130 and 141 are trigger sectors (Alien Pipes; gemstone-gated
 door), not door sectors.
 
-Every OpenNgbr* trigger on the 25 levels is 4-adjacent to exactly one
+Every OpenNgbr* trigger on the 25 levels but two (L18 (8,9) and (14,13), each between two doors) is 4-adjacent to exactly one
 Type 2. Opening that door (ignore a type 32 when stepping onto or off
 the Type 2) and re-flooding to a fixed point grows L11 / L12 / L14.
 It does not move L7, L8, or L15: those Type 2 tiles sit in already-open
@@ -645,7 +671,8 @@ contiguous `0..N` except on L13. Reports: `round19_doors.txt`,
 ### Trigger values (CODE 7 @10634)
 
 When the player steps into a nibble-4 cell, JT 250 (CODE 7 @9670)
-calls CODE 7 @10634 with the cell and its `type_addl`. Values below
+calls CODE 7 @10634 with the cell and its `type_addl`, last, after the
+pickup and the respawn roll (see **Entering a cell (JT 250)**). Values below
 128 fire **once per game**: the routine tests and sets bit
 `type_addl & 7` of player byte `+$14A + (type_addl >> 3)` (16 bytes,
 `+$14A`..`+$159`). Values 128 and up fire every time.
@@ -660,9 +687,11 @@ calls CODE 7 @10634 with the cell and its `type_addl`. Values below
 | 22 | L17 (29,11) | JT 168 creates item 16 (Nuclear Device) on this cell; STR# 2005[8] “You see the Nuclear Device.”; then @14860 |
 | 23 | L18 (29,5) | Doors 4, 5 command 2; player `+$1AA` = `$69780` (432000), `+$1AE` = `$9E340` (648000); STR# 2005[7] “Uh oh.” See **Timed hazards** |
 | 24 | L0 (16,24) | Level exit: player `+$52` = 1. JT 72 runs the ending; see **Level 24 and the endgame** |
-| 128–132, 141 | — | Proximity doors (mechanism 1 above) |
+| 128, 129, 131, 132, 141 | — | Proximity doors (mechanism 1 above) |
+| 130 | L0 (16,6) | No case: stepping on it does nothing. The Alien Pipes use it (mechanism 3) |
 | 140 | L17, 33 cells | Violet pod, @14860 |
 | 134, 135 | L15 (8,27), (4,20) | No case. Nothing happens |
+| 6 | L1 (15,1) | No case. Its once-bit is set; nothing else happens |
 | 136–139 | L16–L18, the nine Sentinel cells | No case. `type_addl − $88` is the side of the Sentinel’s shield panel (see **Creature AI**, Immunity) |
 
 @14860 walks the cell’s object chain for descriptor `$D302` (the
@@ -799,12 +828,29 @@ the label of the whole routine.
 ### `dpin` 128 (230676 bytes)
 
 **`dpin` 128 is the save-file initialiser.** It is not a runtime
-table and it is not “2,876 records of 80 bytes.” CODE 2 @9262 does
-`GetResource('dpin', 128)`, `HLock`, then three `FSWrite` (`$A003`)
-calls — **28,760** bytes from the start of the resource, **2,876**
-bytes at file position 8, and **227,800** bytes from dpin offset
-2,876 — then `ReleaseResource`. The handle is never stored in an
-A5 global. 227,800 = 25 × 9,112.
+table and it is not “2,876 records of 80 bytes.” When `Saved Games`
+does not open (−43), CODE 2 @9262 creates it (creator `påth`, type
+`$706C79A8`) and writes, in order:
+
+| Bytes | File offset | From |
+|---|---|---|
+| 1,780 | 0 | the header buffer A5 `-$1ADC` (CODE 2 @9704) |
+| 28,760 | 1,780 | `dpin` [0, 28,760): player records 0–9 |
+| 2,876 | 24,788 (record 8, CODE 2 @10300) | `dpin` [0, 2,876): the new-game template |
+| 227,800 | 30,540 (block 0, CODE 2 @10328) | `dpin` [2,876, 230,676): world blocks 0–24 |
+
+Then it flushes (JT 277) and calls `ReleaseResource`; on an error it
+closes and deletes the file. The file is **258,340** bytes: the
+record-8 write lands inside the 28,760. Before the header write the
+game sets only the 10 name length bytes (0) and block-index row 8
+(0, 1, …, 24). The buffer comes from `_NewPtr` (CODE 2 @6478), which
+does not clear, so the rest of the header is old heap: the captured
+saves carry `_DATAINIT` and `uncompress_world` there. The game reads
+those bytes only for named slots, or after row 9 is set, so a port
+can write zeros.
+Records 1–7 and 9 hold slices of the world blocks until used; Begin
+rejects them (first word not 12). The handle is never stored in an
+A5 global.
 
 Resource layout:
 
@@ -938,7 +984,15 @@ and the interpreter tests it itself.
    (len(word) + len(keyword))` (CODE 1 @6056, `muls.w #$C8`, `divs.l`
    at @7760). `matched` is the Ratcliff/Obershelp count (CODE 1 @6152):
    the longest common run, then the same on the pieces to its left
-   and right, with A–Z folded to lower case (JT 333). A later keyword
+   and right, with A–Z folded to lower case (JT 333).
+   Starts are tried word position outer, keyword position inner,
+   both from 0, and a run must be strictly longer to replace the
+   best (@6282), so of equal runs the one earliest in the typed word
+   (then in the keyword) is taken. The left pieces are matched only
+   if both are non-empty, likewise the right. Ties matter: `atatck`
+   takes `at` first and scores 83 against `attack`; the later `ck`
+   would give 66.
+   A later keyword
    needs a strictly higher score to win.
 5. The best score is **reset for every word** (@4762), so **only
    the last word counts**: “tell me your name” finds `name`; “name
@@ -1406,7 +1460,8 @@ Shade tables are per `(resource, variation)`, not per level.
 ### Saved Games — file layout
 
 v2.0 `Saved Games` is one file holding every named slot. File size is
-**267,452 + (n_names − 1) × 9,112**. One name: 267,452. Two names:
+**258,340 + 9,112 × (highest block index − 24)**; a new file is
+258,340 (blocks 0–24). One name: 267,452. Two names:
 276,564. r16 (more names) is 294,788. Creator `påth`. Names are
 128-byte Pascal strings at `k*128`.
 
@@ -1642,7 +1697,7 @@ a displacement 0..15 off `[-$1A86(A5)] + $03D8`:
 | 0x00 | u32be | X, 10-bit fixed point |
 | 0x04 | u32be | Y, 10-bit fixed point |
 | 0x08 | u16be | packed shape descriptor (same format as wall pairs) |
-| 0x0A | u16be | flags. Bits `$8000`, `$4000`, `$2000` are tested; bits 4–7 read as `(value >> 4) & 15` |
+| 0x0A | u16be | flags. Bits 0–2: the view mask (drawn when they share a bit with view `+$18`); an item with any of them set is taken by auto-pickup. Bits 4–7: the billboard's remap bank (see **Sprites and translucency**). `$2000`: listed by the renderer since the last missile step (set CODE 5 @17856; read and cleared only by the creature-missile step, see **Projectiles**). `$4000`: on creatures (cleared at death) and on authored scenery such as the pillars; JT 198 aims only at these and a respawn avoids their cell. `$8000`: a creature not in the active list (set by JT 241 and on deactivation, cleared on activation). Bit 3 and bits 8–12 are unused |
 | 0x0C | u16be | unused. Zero on all 27,904 live objects |
 | 0x0E | u16be | next-index link. `$FFFE` = free slot. `$FFFF` = end of chain |
 
@@ -2036,7 +2091,7 @@ remember slot.
 empty): Melee Combat, Colt .45 Pistol, Walther P4 Pistol,
 MP-41 Submachine Gun, M-16 Rifle, AK-47 Assault Rifle, M-79
 Grenade Launcher, `""`. STR# 2007 has 3 ranks: Beginner,
-Novice, Expert. CODE 3 @8762 rows `d7 >= 4` call @9462, which
+Novice, Expert. CODE 3 @8762 rows 6 and up call @9462 (k = row − 6), which
 walks player `+$66` with stride 6, skips a slot whose rank
 word is 0, and returns the STR# 2006 index plus the rank.
 The rank string is STR# 2007[`rank - 1`].
@@ -2058,6 +2113,20 @@ part of the table:
 | 4 | M-16 | 12000 | 30000 |
 | 5 | AK-47 | 6000 | 30000 |
 | 6 | M-79 | 0 | 0 |
+
+**Promotion (JT 235, CODE 6 @8402).**
+- XP `+=` the hit’s damage, sign-extended, so a long shot’s negative
+  damage lowers it.
+- The new rank is 1 (Beginner) if XP < t1, 2 (Novice) if XP < t2, and
+  3 (Expert) otherwise. The compares are signed longs, so reaching a
+  threshold exactly promotes.
+- The rank word is written only when the new rank is higher, so rank
+  never falls.
+- A write redraws the proficiency rows (JT 109). A write of 2 or 3
+  also plays sound 10180 and posts STR# 2005[5] “You have become
+  more experienced with your weapon.”
+- A first hit that leaves XP under t1 therefore writes rank 1
+  silently, and the hidden row appears as Beginner.
 
 `t1 = t2 = 0` means the first JT 235 call with XP ≥ 0 writes
 rank 3 (Expert). A new character **starts** Expert in Melee
@@ -2154,9 +2223,13 @@ Rotation: JT 146 (CODE 4 @116). Eye at `view+$40` (64), angle at
 ```
 dx = P.x - eye.x ; dy = P.y - eye.y
 cos = word[A5-$1A8E (6798) + angle*2] ; sin = word[A5-$1A92 (6802) + angle*2]
-depth   = (cos*dx + sin*dy) >> 10
-lateral = (cos*dy - sin*dx) >> 10
+depth   = (cos*dx >> 10) + (sin*dy >> 10)
+lateral = (cos*dy >> 10) - (sin*dx >> 10)
 ```
+
+Each product is a 32-bit `muls.l` shifted arithmetically (`asr.l`)
+before the add or subtract (CODE 4 @168–@250). The result can differ by
+1 from shifting the sum.
 
 Facing is a 512-unit circle: 0 = east (+X), 128 = south (+Y),
 256 = west, 384 = north. See the `+0x0752` paragraph under Saved
@@ -3015,7 +3088,7 @@ artwork’s transparent colour. See **Reserved indices**.
 
 For each object in a cell's chain, CODE 5 @17190 rotates its position
 with JT 146 into `depth` and `lat`, and skips it when `depth <= 51`
-(CODE 5 @17454). CODE 5 @1454 reads the s1 record the object's
+(CODE 5 @17454). Before that test a sleeping creature (flags `$8000`) goes to JT 242 (CODE 5 @17446; see **Wake by drawing**). CODE 5 @1454 reads the s1 record the object's
 descriptor (`+8`) names: width `+8`, height `+$A`, lift `+$C`, all
 signed words, and returns 1 when s1 `+2` has bit `$2000` (8192). Then
 (CODE 5 @17512–@17732; `/` is a signed 32-bit divide that truncates
@@ -3681,7 +3754,7 @@ cannot tell front from back.
 | 10120, 10130, 10590 | 2 | creature hit by class 8, class 4, class `$20` (CODE 7 @2536) |
 | 10180 | 2 | proficiency rank gained (CODE 6 @8402) |
 | 10210 | 2 | iron chain pulled (trigger 7 / 8) |
-| 10240 | 2 | stepping into a level-change cell (JT 250) |
+| 10240 | 2 | stepping into a secret level-change cell, type 2 or 3 (JT 250, CODE 7 @9886); types 0 and 1 play nothing here |
 | 10245 | 2 | level change (JT 80), twice |
 | 10250 | 0 | Alien Pipes played |
 | 10260, 10640 | 2, mode 1 | door opening or closing: door table `+6` / `+8` (A5 `-$8E0`), 10260 for door textures 0–5, 10640 for 6; at the door |
@@ -3709,10 +3782,149 @@ is 10020, 10010, −1, −1, 10050, 10060.
 
 ---
 
+## The world tick (JT 248)
+
+JT 248 (`world_tick`, CODE 7 @9242) is the game's update. The main loop
+(JT 72) calls it at CODE 2 @538. The same pass then runs JT 204, JT 12,
+JT 134 (draw) and JT 132 (blit).
+
+It takes the delta `n` from JT 8 (`tick_delta`; see **Fire path**). If `n`
+is 0 it returns at once and none of the steps below run. JT 8 keeps its
+count, so no time is lost, and the fire and crystal latches stay set. The
+frame drawn in that pass uses player `+$56` / `+$5E` from the last tick
+that ran (CODE 3 @14938).
+
+From `n` it makes the adjusted delta `m` (CODE 7 @9264): `2n` with the
+Red Cloak (player `+$134`) and no Bubbling Red Potion (`+$13A` zero);
+`n >> 1` with the potion and no cloak (the odd tick is lost); `n` with
+both or neither.
+
+| step | call | delta |
+|---|---|---|
+| 1 | JT 8 `tick_delta` (CODE 1 @392) | gives `n` |
+| 2 | JT 238 `update_sound_pitch` | none |
+| 3 | Sentinel panel: if player `+$190` is nonzero, subtract `m`, stop at 0 | `m` |
+| 4 | `apply_player_step` (CODE 7 @9982; see **Player movement**), then JT 250 if the cell changed (see **Entering a cell**) | none |
+| 5 | `player_fire` (CODE 7 @16404) with JT 9's fire latch | `n` |
+| 6 | `discharge_crystal` (CODE 7 @16002) with JT 10's crystal latch | none |
+| 7 | `door_tick` (CODE 7 @15230) | `m` |
+| 8 | JT 23 `move_swarm` (CODE 1 @5022) | `m` |
+| 9 | `creature_tick` (CODE 7 @1188) | `m` |
+| 10 | `step_creature_projectiles` (CODE 7 @354) | `m` |
+| 11 | `clock_tick` (CODE 7 @13138) | `m` |
+| 12 | `timed_effects_pulse` (CODE 7 @12696), flag 0 | `n` |
+
+Nothing stops the tick part way, not even the player's death. A level change
+made in step 4 is complete before step 5, so steps 5–12 run on the new
+level with the same deltas.
+
+- The player steps against the doors as the last tick left them.
+- A door a trigger commands in step 4 starts to move in step 7.
+- Creatures re-path to the cell the player reached in step 4.
+- A shot is tested against creatures where the last tick left them.
+- A projectile launched in step 9 moves in step 10.
+
+**Creature slots (step 9).** Active slots run from 0 up (player `+$218`, 16
+bytes each). The count `+$216` is read again on every pass. Each slot:
+
+1. Clear bit 6 of `+$2`.
+2. Re-path if bit 7 is set (see **Pathing and movement**). One limit
+   applies: after the first re-path in a tick that finds a route, a later
+   creature that still has a route (`+$3` not `$FF`) keeps it and stays
+   dirty until a later tick.
+3. Run the state step.
+
+Inside step 9 a slot leaves the list in two ways: no route (CODE 7 @6134,
+before its state step), or the end of its death animation (CODE 7 @8280).
+Either way the later slots move down one, in order, and the same index runs
+again. No creature is skipped or run twice. Nothing else adds or removes a
+slot during step 9. Waking appends, so slots are in waking order.
+
+Step 10 walks the creature projectiles (player `+$2DA`, count `+$2D8`) the
+same way.
+
+### Entering a cell (JT 250)
+
+JT 250 (`enter_cell`, CODE 7 @9670) runs when the tick's player step ends in
+a different cell (CODE 7 @10090). Only that cell counts; a cell crossed
+inside one tick is not entered. `arrive_on_level` (CODE 2 @9078) also runs
+it on the player's cell, after its message and with A5 `-$8EC` set: on a
+new game, a load, Revert and every change to another level. A change
+within one level runs it from CODE 2 @8196. In order:
+
+1. On level 9 with the Flashlight on, `random & 3 == 0` adds 1 to player
+   `+$142` (the swarm). The random number is drawn only there.
+2. Creature range (CODE 7 @11344). t0 in index order, cell Manhattan
+   distance: a sleeping creature within 2 wakes, an awake one 8 or more
+   away sleeps. Then every awake creature is marked path-dirty.
+3. The automap flood (CODE 7 @10116).
+4. Auto-pickup (CODE 7 @13632). Items in t1 order, each “%s taken.”
+   (JT 216) and sound 10330. ALRT 2008 comes right after the first item
+   ever taken, before the next. Then one “You see…” line per object in
+   the cell.
+5. The respawn roll (CODE 7 @14254).
+6. The cell's nibble:
+   - 3: its `level_change_list` entry. Type 2 or 3 plays sound 10240,
+     then types 0–3 change level through JT 233 with `-$8EC` set. Type −1
+     or 4 does nothing, and so does any type while `-$8EC` is set.
+   - 4: the trigger (CODE 7 @10634).
+   - 6: ALRT 2007 the first time (`+$14B` bit 7; the bit is set even in
+     Expert Mode).
+
+A trigger's messages therefore come after the pickup lines. An item a
+trigger makes, trigger 22's Nuclear Device, is not taken on the step that
+makes it, because step 4 has run. It is taken on a later entry if its
+flags `& 7` are nonzero, or by Search. This holds for any item made on the
+player's cell, since only JT 250 runs auto-pickup.
+
+A level change finishes inside step 6. JT 80 saves the old level's world
+block (not on level 24), loads the new one and runs JT 250 on the arrival
+cell before the first JT 250 returns; the guard stops a chain. Steps 2–5 have already run on the old
+level, so a level change makes two respawn rolls. A creature the first
+roll places is saved with the level left.
+
+`+$14B` bit 7 and `+$14C` bit 0 are trigger 15's and 16's once-bits. No
+shipped cell uses 15 or 16.
+
+---
+
 ## Player movement
 
 Player step is applied in the VBL (CODE 1 @642 → @902 → @998),
 ~60/sec. 26-entry key table at A5 `-$1B98` (7064), 6 bytes each.
+
+**When the step is tested.** The VBL task runs every tick. It calls
+the key handler (CODE 1 @998) only when all of these hold:
+
+- the running flag (device `+$E` (14)) is set;
+- the mouse button is up, or held for steering (device `+$43` (67));
+- fewer than 14 steps (7 with TURBO) wait in device `+$20` (32).
+
+Each call first adds 1 to `+$20`. The key handler moves the VBL’s own
+position (device `+$14` (20) / `+$18` (24)) and tests nothing.
+
+The test is in the world tick. The main loop (CODE 2 @538) calls JT
+248 once on each pass that got no event while the game runs, then
+draws (JT 134). JT 248 (CODE 7 @9242) first calls JT 8. If fewer than
+2 steps wait (1 with TURBO), JT 8 returns 0 and the tick does nothing,
+step and test included. Otherwise JT 8 clears `+$20` and the tick calls
+CODE 7 @9982 once:
+
+1. The old point is player `+$56` (86). The new point is the VBL’s
+   position (JT 4).
+2. CODE 7 @11914 constrains the step from old to new.
+3. The result goes to `+$56` and back to the VBL (JT 6).
+4. JT 250 runs if the cell changed.
+
+@9982 also copies the view heading (JT 5, glance included) to `+$5E`
+(94).
+
+So one test covers all the steps since the last tick, as a single move
+from the old point to the end point: 2 to 14 steps walking, or 1 to 7
+with TURBO. JT 134 draws from `+$56` and `+$5E`, so the picture moves
+only on ticks. JT 8’s count is also the world’s clock. While the button
+is held but not steering, or the game is not running, no steps are
+counted and the world stands still.
 
 Step sizes, world units per application:
 
@@ -3742,9 +3954,40 @@ out of 512. Two modifiers change what they do (CODE 1 @1070–@1606):
   facing `∓128` and speed 12 (24 running). Keys 512 and 1024 strafe
   without the modifier.
 
-Command and Shift are the first two entries in the key table, so they
-apply before the turn keys; with both held, Shift wins.
-`check_claims.py keys` runs @998 over 1,056 key states.
+**One VBL’s keys (CODE 1 @998).** It reads the keys with `_GetKeys`. While steering (device
+`+$43` (67)), @1618 then adds the keys of entries 2–5.
+
+The 26 entries are then taken in table order. An entry acts when its
+key is down and its action bit is not yet in a done mask. Acting adds
+the bit, so of two keys with one action only the first counts. Each
+action takes effect at once:
+
+- **64 (Command)** sets a strafe flag. **8 (Shift)** sets glance and
+  clears the strafe flag. They are entries 0 and 1, so with both held
+  Shift wins.
+- **16 / 32:** JT 145 at the facing as it is now, speed 17 / −12
+  (34 / −24 running). With both held, both calls are made.
+- **2 / 4:**
+  - With the strafe flag: JT 145 at facing −128 / +128 (wrapped),
+    speed 12 (24), and 512 / 1024 goes into the done mask.
+  - Else with glance: this VBL’s glance direction is set to left or
+    right. The last one taken wins.
+  - Else: the facing turns −2 / +2 (−4 / +4 running) at once, wrapped
+    to 0–511.
+- **512 / 1024** set the strafe flag, then act as 2 / 4.
+- **128 / 256** set the fire / crystal latch (device `+$22` (34) /
+  `+$23` (35)).
+
+After the loop, the glance moves 8 in the chosen direction (left −8,
+right +8), within ±128. With no direction chosen, it moves 8 toward 0.
+
+So a turn key before a move key in the table turns that move (Left,
+entry 4, before keypad 8, entry 6). One after it does not (Up, entry 2,
+before Left).
+
+Every move is its own JT 145 call with its own `>> 10`. Forward plus
+back is 17 then −12, and Command with Left and Right strafes both
+ways. `check_claims.py keys` runs @998 over 1,056 key states.
 
 **Keys.** The table’s DATAINIT form is `(Mac key code, action bit)`.
 @1618 reads entry `+0` as a byte index into the `_GetKeys` map and
@@ -3752,18 +3995,15 @@ apply before the turn keys; with both held, Shift wins.
 @152–@224): word `+0` becomes code >> 3, word `+4` the mask
 1 << (code & 7).
 
-| action bit | keys |
-|---|---|
-| 16 (forward) | Up arrow, keypad 8, P |
-| 32 (back) | Down arrow, keypad 5, keypad 2, ; |
-| 2 (turn left) | Left arrow, keypad 4, L |
-| 4 (turn right) | Right arrow, keypad 6, ' |
-| 128 (fire) | Space, Return, keypad Enter |
-| 256 (crystal) | Tab, keypad * |
-| 512 (strafe left) | keypad 7, Z, [ |
-| 1024 (strafe right) | keypad 9, X, ] |
-| 64 (strafe modifier) | Command |
-| 8 (glance modifier) | Shift |
+| entries | keys (Mac key code) | actions |
+|---|---|---|
+| 0–1 | Command ($37), Shift ($38) | 64, 8 |
+| 2–5 | Up ($7E), Down ($7D), Left ($7B), Right ($7C) | 16, 32, 2, 4 |
+| 6–10 | keypad 8 ($5B), 5 ($57), 4 ($56), 6 ($58), 2 ($54) | 16, 32, 2, 4, 32 |
+| 11–14 | P ($23), ; ($29), L ($25), ' ($27) | 16, 32, 2, 4 |
+| 15–17 | Space ($31), Return ($24), keypad Enter ($4C) | 128 |
+| 18–19 | Tab ($30), keypad * ($43) | 256 |
+| 20–25 | keypad 7 ($59), keypad 9 ($5C), Z ($06), X ($07), [ ($21), ] ($1E) | 512, 1024, 512, 1024, 512, 1024 |
 
 **Mouse steering (CODE 1 @1618).** In Mouse movement mode
 (Preferences → Movement; JT 11 copies preference `+$46` to the VBL
@@ -3793,8 +4033,8 @@ JT 145 (CODE 4 @38): `delta = table[facing] * speed >> 10`, added to
 A5 `-$1A8E` (6798) (cosine, to X) / `-$1A92` (6802) (sine, to Y),
 heap-filled by JT 147. Facing 0 walks east (+X); see Saved Games.
 
-Player is a **point** against geometry. There is no collision radius
-against walls or against the door leaf.
+The player is a point. Doors, pillars and Sentinels stop it at the cell
+edge, with no radius. Void cells keep it 409 away (below).
 
 **Blocked cells (CODE 7 @11560).** Each step is first tested against
 the cell it lands in. The cell blocks when JT 161 says so (a closed
@@ -3814,20 +4054,44 @@ Bumping it again before that ends still stops the step, but shows no
 new panel. `check_claims.py player_step` runs about 3,500 steps on levels
 0, 7 and 16 against this description.
 
-Keep-out from nibble-0 (void) faces only: the player is clamped to
-cell-relative `$199` (409) or `$266` (614) (CODE 7 @12090 / @12102 /
-@12112 / @12124). Near a corner where neither face is void but the
-diagonal cell is, the point is moved onto the 45° line that cuts 409
-off that corner: `x + y = $199` (409) for the north-west corner
-(@12278), `$267` (615) for north-east and south-west, `$667` (1639)
-for south-east.
+**Void keep-out (CODE 7 @11914).** Next comes the new point’s cell,
+with offsets `x`, `y` (the low 10 bits, 0–1023).
 
-Creature proximity revert (@3242), gated on A5 `-$1BCA` (7114)
-(DATAINIT 1, no writer, always on): for each runtime creature on
-player `+$216` (534) (stride 16 at `+$218` (536)), if JT 151 distance
-from the destination is `< $154` (340) and the step moves closer, the
-old XY is copied back over the destination. JT 151 (CODE 4 @1362) is
-an octile metric: `min + (max >> 1)`.
+The point is near:
+
+- the west edge when `x < $199` (409), the east when `x > $266` (614);
+- the north when `y < 409`, the south when `y > 614`.
+
+Each near edge whose neighbour across it is void (nibble 0) sets that
+offset to 409 (west, north) or 614 (east, south). If any edge did,
+nothing more is done.
+
+Otherwise the corner test applies. It needs the point to be near two
+edges and the diagonal cell between them to be void. If the point is
+strictly past that corner’s cut, it is moved square onto it:
+
+| corner | moved when | new `x` | new `y` |
+|---|---|---|---|
+| north-west | `x + y < 409` | `(x − y + 409) / 2` | `(y − x + 409) / 2` |
+| north-east | `x − y > $267` (615) | `(x + y + 615) / 2` | `(x + y − 615) / 2` |
+| south-west | `y − x > 615` | `(x + y − 615) / 2` | `(x + y + 615) / 2` |
+| south-east | `x + y > $667` (1639) | `(x − y + 1639) / 2` | `(y − x + 1639) / 2` |
+
+Every dividend is positive, so `/ 2` is `>> 1`. The cell bits are
+kept.
+
+**Creature revert (CODE 7 @3242).** This is the last step. It is
+gated on A5 `-$1BCA` (7114), which is DATAINIT 1 with no writer, so it
+is always on.
+
+Every active slot counts, whatever its state (player `+$216` (534)
+count, 16-byte records at `+$218` (536)). A slot’s point is its
+object’s: world `+$3D8` (984) + 16 × object index.
+
+Let `d` be the JT 151 distance to that point. If any slot has both
+`d(new) < $154` (340) and `d(new) < d(old)`, the whole old point
+replaces the new one, with no sliding. JT 151 (CODE 4 @1362) is
+`min + (max >> 1)` of `|dx|` and `|dy|`.
 
 Door collision (JT 161, position `> $200` (512) or command `== 2`)
 is under **Doors**.
@@ -3848,8 +4112,8 @@ All toggled by JT 214 (CODE 6 @2556) by catalog id:
 | `+$137` (311) | Amethyst Ring | 30 |
 
 **Correction:** `+$134` was previously an unidentified dt modifier.
-It is the Red Cloak. It doubles dt on the door / creature /
-projectile path in JT 248 and selects the shorter rest quantum
+It is the Red Cloak. It doubles the adjusted delta `m` of JT 248 (doors, the swarm,
+creatures, projectiles, the clock and the Sentinel panel) and selects the shorter rest quantum
 (`$3138` (12600) rather than `$6270` (25200)). It does **not** scale
 the player’s JT 145 step.
 
@@ -3920,7 +4184,7 @@ gear**).
 | field | set by | runs in | effect |
 |---|---|---|---|
 | `+$139` (byte) | carrying the Alien Gemstone outside a closed Lead Box; recomputed by JT 212, 213, 215, 216 (move, open/close, drop, pickup) | pulse | A5 `-$8EA` counts down from 10; at 0, JT 237 deals 1 (cause `$11`). Rest refused, STR# 1002[11] |
-| `+$13A` | Bubbling Red Potion | pulse; cleared on rest | while set, JT 248 halves the delta given to doors, creatures, projectiles and the clock (undoes the Red Cloak’s doubling) |
+| `+$13A` | Bubbling Red Potion | pulse; cleared on rest | while set, JT 248 halves `m`, the delta for doors, the swarm, creatures, projectiles, the clock and the Sentinel panel, rounding down (with the Red Cloak the two cancel) |
 | `+$13E` | Thick Brown Potion; a hit of class 4 (JT 237) | pulse | each time it counts down to 0, reset to 300 and JT 237 deals 1 (cause `$13`). Only the Clear Blue Potion clears it; despite STR# 1002[3] (“…or wait for the poison to wear off”), nothing else does. Rest refused, STR# 1002[3] |
 | `+$140` | Pale Violet Potion | pulse; cleared on rest | JT 237: while nonzero, a hit of any class but −1 costs `+$140 −= amount × 60` instead of HP, with sound `$2972` |
 | `+$142` | trigger cases 18–21 (+3); on level 9 with the flashlight on, 1 in 4 per step (+1) | CODE 7 @13138 | every 30 ticks (A5 `-$8E8`): if `random & 7 < +$142`, JT 25 (CODE 1 @5574) plays a bite sound panned left or right at random and deals damage, one kind on level 9 and another elsewhere. On level 9 with the flashlight off it is cleared. Cleared by a violet pod (CODE 7 @14860) and on level change (JT 80, CODE 2 @7868). Rest refused, STR# 1002[12] (“strange creatures flying around your head”) |
@@ -3963,8 +4227,8 @@ hardcode the reachable path, not allocate them as mutable globals.
 
 | A5 | size | DATAINIT | Writers | Reachable path | Port |
 |---|---|---|---|---|---|
-| `-$1BCA` (7114) | byte | 1 | none | Branches are **LIVE**: creature proximity revert CODE 7 @3242, JT 164 path CODE 4 @4348, JT 242 draw wake CODE 7 @190, JT 130 light radius CODE 3 @14134, JT 134 goggles flag and object mask CODE 3 @14964 | Hardcode 1; **implement** those branches |
-| `-$1BCC` (7116) | byte | 0 | none | Its branches are **UNREACHABLE**: `view+$14` (20) = 5, and CODE 1 @940, which would keep the VBL running after a failed integrity check (itself bypassed) | Hardcode 0; do not implement that branch. `view+$14` is 7 / 5 / 3 from JT 239 only |
+| `-$1BCA` (7114) | byte | 1 | none | Branches are **LIVE**: creature proximity revert CODE 7 @3242, JT 242 draw wake CODE 7 @190, JT 130 light radius CODE 3 @14134, JT 134 goggles flag and object mask CODE 3 @14964 | Hardcode 1; **implement** those branches |
+| `-$1BCC` (7116) | byte | 0 | none | Its branches are **UNREACHABLE**: `view+$14` (20) = 5; CODE 1 @940, which would keep the VBL running after a failed integrity check (itself bypassed); and CODE 4 @4348 (`4A2D E434`), which would put the Violet Crystal back on every Labyrinth load | Hardcode 0; do not implement that branch. `view+$14` is 7 / 5 / 3 from JT 239 only |
 | `-$17F6` (6134) | 16 words | the CODE 5 @4742 dither pattern (see Floors and ceilings) | none (one read: `lea.l -$17f6(a5)` @4750) | Always the DATAINIT table | Hardcode the 16 words; do not generate them |
 
 `-$17A0` (6048) is DATAINIT 1 but **has** writers (CODE 5 @6382, @11586).
@@ -3997,6 +4261,9 @@ through in game for this project.
 - **Where it comes from.** Trigger 22, a once-per-game cell at L17
   (29,11): JT 168 (CODE 4 @5570) creates item 16 on that cell and
   posts STR# 2005[8] “You see the Nuclear Device.”
+  The pickup has already run for that step, so the device stays on the
+  floor until the player enters the cell again or uses Search (see
+  **Pickup, drop and Search**).
 - **Arming.** Use (JT 214, class 5) calls JT 85 (CODE 2 @11054). It
   refuses unless player `+$54` (the current level) is 24 (`cmpi`
   `$18`), with JT 91 showing STR# 1002[8] (“Your mission is to arm
@@ -4015,6 +4282,10 @@ through in game for this project.
 - **The god wakes.** The same routine kills the player once `+$06`
   passes `$1B30EFF` (28,511,999 ticks; 132 hours, 5.5 days): sound
   `$29A4`, cause `$19`.
+  Both tests are on signed longs, god first: `+$06 >= $1B30F00`
+  (CODE 7 @13170) and, when armed, `+$06 > +$1A4` (CODE 7 @13242).
+  At exactly `+$1A4` the pyramid has not blown yet, but reaching
+  the exit then is already too late.
 
 ### Escape and the six endings
 
@@ -4024,12 +4295,14 @@ JT 72 (CODE 2 @4) then runs CODE 2 @6106:
 1. Bomb not armed (`+$1A2 == 0`): ending 0, `+$52` cleared.
 2. Armed: add the time to reach safety to `+$06` — `72000` (20
    minutes) if JT 224 finds the Radio Beacon (id 17) in the
-   inventory, else `$1A5E00` (1,728,000; 8 hours) on foot.
-3. Reached safety **before** `+$1A4`: the clock jumps to `+$1A4`.
-   If that is before the 132-hour deadline: ending 5 (beacon) or 3
-   (on foot), won. Otherwise ending 1, `+$52` cleared.
-4. Reached safety **after** `+$1A4`: HP = 0, ending 4 (beacon) or 2
-   (on foot).
+   inventory (flag 0, so inside containers too; its state is not
+   tested), else `$1A5E00` (1,728,000; 8 hours) on foot.
+3. If the clock is now below `+$1A4` (CODE 2 @6226, signed; equal
+   counts as too late), it is set to `+$1A4`. If that is below
+   `$1B30F00`, the tick the god wakes (CODE 2 @6242): ending 5
+   (beacon) or 3 (on foot), won. Otherwise ending 1, `+$52` cleared.
+4. Otherwise HP (`+$60`) is cleared directly, without JT 237:
+   ending 4 (beacon) or 2 (on foot).
 
 The text is STR# 1004[n] through `_ParamText`, shown in ALRT 2009
 (`$7D9`) through JT 289 (CODE 2 @6364):
@@ -4042,6 +4315,19 @@ The text is STR# 1004[n] through `_ParamText`, shown in ALRT 2009
 | 3 | no beacon; eight hours on foot; won |
 | 4 | the bomb goes off before the extraction team can carry you clear; you die |
 | 5 | picked up on schedule; the bomb buries the dreaming god; won |
+
+The alert's button is not tested. Every ending then closes the game;
+play never continues and nothing is saved:
+
+- Endings 3 and 5: the winning sequence (JT 143), which closes the
+  game itself and ends with the statistics.
+- Endings 0, 1, 2 and 4: the statistics (JT 87, CODE 2 @6420), then
+  the last-save tick A5 `-$1BDE` = now and CODE 2 @3906(0).
+
+Because `-$1BDE` is set first, closing never asks to save. The death
+alert never follows endings 2 and 4: the main loop shows it only
+while a game is open (`-$1BC8`). Last, JT 139 opens the Saved Games
+screen (CODE 2 @6442). The slot keeps its last save.
 
 ### Death and Revert
 
@@ -4084,9 +4370,14 @@ The load path (CODE 2 @8546) handles level 24 specially:
   (`param != current || param == 24`).
 - `+$1A8` counts entries. Above 11 it resets to 0; JT 165 (CODE 4
   @4386) sets `monster_list[1]` to wave `+$1A8`’s type, frequency
-  `$100`; JT 166 (@4428) places that wave’s count of creatures on
-  the 5 × 6 block x 12..16, y 14..19, skipping (14,16); `+$1A8 += 1`;
-  JT 167 (@4582) with 0 makes cell (14,13) a plain floor (nibble 1).
+  `$100`. After the common load steps, JT 166 (@4428) places the wave,
+  `+$1A8 += 1`, and JT 167 (@4582) with 0 makes cell (14,13) a plain
+  floor (type 1).
+- JT 166 walks y 14..19, x 12..16 (x fastest), placing one creature of
+  the wave’s type at each cell centre with JT 241, asleep, until the
+  count is spent. (14,16) gets none but still spends one, so a count of
+  13 or more places one fewer: 19 → 18, 14 → 13, 10 → 10. A refusal by
+  JT 241 is not checked. No random draws.
 - Every level load also calls JT 246 with 1, re-arming type 14’s
   full immunity (`$FFFF`).
 
@@ -4101,13 +4392,17 @@ Waves are 12 × `{u16 type, u16 count}` at A5 `-$1862`:
 | 4 | Nightmare | 19 | | 10 | Venemous Skitter | 19 |
 | 5 | Ooze | 19 | | 11 | Greater Nightmare | 14 |
 
-When a creature dies on level 24 (CODE 7 @8280) and fewer than two
-remain:
+When CODE 7 @8280 removes a dead creature on level 24 and the level's
+creature list (world `+$0`: all living creatures, asleep or awake,
+type 14 included) then holds one or none:
 
 - Waves 1–11 (`+$1A8 != 12`): JT 167 with 1 turns (14,13) into a
   level-change cell to exit 0, plays `$29B8` there, and clears
   `+$140` and `+$13A`. Re-entering spawns the next wave. Because
-  type 14 cannot die, “fewer than two” means only it is left.
+  type 14 cannot die, this happens when only it is left. Rest adds to
+  the list: on level 24 every rest step tries to spawn a wave creature
+  2 cells out (slot 1, frequency `$100` (256)), so resting prolongs
+  the wave.
 - Wave 12 (`+$1A8 == 12`), one left: JT 246 with 0 writes `$FF3F`,
   clearing the gun classes `$40` / `$80` from type 14’s immunity.
 - Wave 12, none left: JT 167 opens (14,13) to exit 1 (L18), and if
@@ -4155,17 +4450,52 @@ loop chance 7, run length 2..4, callbacks CODE 4 @4956 (set cell) and CODE 4 @49
      CODE 4 @7470 carves the next cell if the one beyond is already floor.
    - Closed in all four: pop a direction and step back; an empty
      stack ends the carve.
-3. **Walls (CODE 4 @1798, callback CODE 4 @5026).** Pass 1 sets each cell’s north
-   and west wall words to `tag << 13 | $100 | (random & 1)`, tag 1
-   when either side is void, and slots 2–5 to the tag-0 value. Pass 2
-   classifies each inner cell’s 3 × 3 void pattern (CODE 4 @7204) and looks
-   the class up in an 18-entry table at A5 `-$1A7E`, then rewrites the
-   edge words around it (CODE 4 @5738): the corners and chamfers. CODE 4 @7204
-   builds an 8-bit mask of void neighbours (W `$10`, SW `$04`, S
-   `$02`, SE `$01`, E `$08`, NE `$20`, N `$40`, NW `$80`), inverts it
-   when the cell itself is void, and returns the first of 11
-   `(mask, value)` pairs at A5 `-$1832` with `mask & bits == value`
-   (11 if none), plus 12 for a void cell. Pass 2 is not modelled.
+3. **Walls (CODE 4 @1798, callback CODE 4 @5026).** Two passes,
+   each row by row (y outer, x inner); every callback call takes one
+   JT 150 number.
+   - **Pass 1**, every cell: the north edge (+0, not on row 0) and
+     the west edge (+2, not on column 0) become `tag << 13 | $100 |
+     (random & 1)`, tag 1 when this cell or that neighbour is void,
+     else 0. Then one tag-0 word goes into all four slots 2–5.
+   - **Pass 2**, cells x, y = 1..30: find the cell's class (CODE 4
+     @7204, below). If the table at A5 `-$1A7E` has a row for it,
+     CODE 4 @5738 rewrites four edges in this order: north (own +0),
+     west (own +2), east (the east neighbour's +2), south (the south
+     neighbour's +0). Each call takes one callback number and writes
+     `$2100 | (v & $7F)`: tag 1, `.256` 194, index v; v = −1 gives
+     `$217F`. A 2 written over an edge whose low 7 bits are 3 or 4,
+     or a 3 over 2 or 4, writes 4. Then every cell, the border too,
+     gets a fresh tag-0 word in slots 2–5: the Labyrinth draws no
+     corners.
+
+   CODE 4 @7204 builds an 8-bit mask of void neighbours (NW `$80`, N
+   `$40`, NE `$20`, W `$10`, E `$08`, SW `$04`, S `$02`, SE `$01`;
+   south is y + 1), inverts it when the cell itself is void, and
+   returns the first i with `mask_i & bits == value_i` among the 11
+   byte pairs at A5 `-$1832`, else 11; plus 12 for a void cell. The
+   table at `-$1A7E` is 18 rows of five words `{class, N, S, E, W}`:
+   classes 0–8 and 12–20. Classes 9–11 and 21–23 rewrite nothing.
+
+   | c | pair | void (floor cell) | floor | c: N S E W | c + 12: N S E W |
+   |---:|---|---|---|---|---|
+   | 0 | `$5A`, `$5A` | N, W, E, S | — | 4 4 4 4 | 4 4 4 4 |
+   | 1 | `$5B`, `$0B` | E, S, SE | N, W | −1 3 2 −1 | −1 2 3 −1 |
+   | 2 | `$DA`, `$D0` | NW, N, W | E, S | 3 −1 −1 2 | 2 −1 −1 3 |
+   | 3 | `$5E`, `$16` | W, SW, S | N, E | −1 2 −1 3 | −1 3 −1 2 |
+   | 4 | `$7A`, `$68` | N, NE, E | W, S | 2 −1 3 −1 | 3 −1 2 −1 |
+   | 5 | `$5F`, `$1F` | W, E, SW, S, SE | N | −1 4 2 3 | −1 4 3 2 |
+   | 6 | `$DE`, `$D6` | NW, N, W, SW, S | E | 3 2 −1 4 | 2 3 −1 4 |
+   | 7 | `$FA`, `$F8` | NW, N, NE, W, E | S | 4 −1 3 2 | 4 −1 2 3 |
+   | 8 | `$7B`, `$6B` | N, NE, E, S, SE | W | 2 3 4 −1 | 3 2 4 −1 |
+   | 9 | `$5A`, `$42` | N, S | W, E | — | — |
+   | 10 | `$5A`, `$18` | W, E | N, S | — | — |
+
+   For a void cell (class c + 12) read “floor” for “void”. A −1 always
+   lies between two floor or two void cells. Checked against the
+   shipped L13, the maze for seed `$B400`: this gives all 1,984 of its
+   edge words (888 pass-2 words exactly, the rest up to bit 0), its
+   207 + 204 tag-0 edges, and one `$0100 | r` word in all four corner
+   slots of each cell. Without the 2-and-3 rule, 37 edges differ.
    JT 164’s one call (CODE 4 @3996) passes 1, so the wall pass’s other
    branch (a table at A5 `-$19CA` and CODE 4 @5904) never runs.
 4. **Clear the world block.** No creatures, objects or items survive:
@@ -4479,6 +4809,8 @@ moves the player and compares old and new cells (JT 174 at @10090
 `4E AD 05 92`); only on a change (`66 0A` at @10100) does it call
 JT 250 (CODE 7 @9670). Level arrival also calls JT 250 (CODE 2
 @8196, @9174). JT 250 calls the pickup, CODE 7 @13632, every time.
+It is step 4 of **Entering a cell (JT 250)**: after the creature range
+and the automap, before the respawn roll and the trigger.
 
 **Auto-pickup (CODE 7 @13632).** Walks t1 in index order and takes
 every item on the cell whose object flags `& 7` are nonzero (@13676
@@ -4494,8 +4826,9 @@ whose frame is one of the catalog `+$20` frames after the death
 animation (`+$2E` + `+$30` onward). Types 8, 9 and 13 have empty
 names, so they would read “You see a dead .”; a sprite listed in the 18 × 10-byte
 table at A5 `-$9A0` (2464) posts STR# 2002[i]; otherwise nothing.
-One-time alerts through JT 75: ALRT 2008 on the first pickup (player
-`+$14C` bit 0), ALRT 2007 on the first corpse sector (`+$14B` bit 7).
+ALRT 2008 (JT 75) follows the first item ever taken, before the next
+(player `+$14C` bit 0). ALRT 2007, on the first corpse sector, is not part
+of the pickup: JT 250 shows it last (CODE 7 @9956, `+$14B` bit 7).
 
 **Taking (JT 216, CODE 6 @3416).** Room is the only test: free
 inventory slots (`id == $FFFF` of 256, CODE 6 @7024) against the tree’s
@@ -4550,6 +4883,21 @@ CODE 6 @7196) and be at least 85 (`$55`) from every t1 object by JT 151’s
 `min + (max >> 1)` (CODE 6 @7252 `72 55 B2 80 6E 0C`). An equipped item is
 unreadied first (CODE 6 @3148). The new object gets flags `$0007` (@3270),
 and STR# 2005[13] “%s dropped.” is posted. Success returns `$FFEC`.
+
+**Items the game makes (JT 168, CODE 4 @5570).** JT 168 takes the
+first free t2 slot (none free: nothing is made) and writes `(id, 0,
+w2, $FFFF)`, w2 being the crystal's full charge (JT 258) for class 4
+and `$FFFF` otherwise. It inserts the object (JT 157) at the cell's
+centre, `(x << 10) + $200` (512) and `(y << 10) + $200`, with the
+item's sprite descriptor (JT 211) and flags `$0007`, and appends `(object,
+t2 slot)` to t1 without checking t1's count. Flags 7 make it an
+auto-pickup item, like a dropped one. Three items come this way: the
+Nuclear Device (16) at L17 (29,11) from trigger 22, the Alien
+Gemstone (32) at L24 (14,16) after wave 12, and the Violet Crystal
+(68, word 2 = 60) at L13 (16,16). JT 250 runs the pickup (CODE 7
+@9754) before the trigger (@9804), so an item made on the cell the
+player has just entered stays on the floor until the next entry, or
+until Search.
 
 **Weight gates nothing.** STR# 1000 is fetched only at CODE 3
 @3624, inside @3474, and no caller passes index 0, so STR# 1000[0]
@@ -4630,8 +4978,9 @@ count; if the typed TURBO flag is set, double it; if the result
 is under 2, return 0 and keep accumulating; otherwise clear the
 accumulator and return the **full** count. So the poll runs at
 most 30 times a second but the timer still counts down at the
-full rate. Only the granularity is coarse. TURBO is a fire-rate
-cheat. The same double is on the run path (A5 `-$1BCE` (7118);
+full rate. Only the granularity is coarse. TURBO doubles `n` for the whole world tick, not only the fire timer:
+doors, creatures, projectiles, the swarm, the clock and the timed effects
+all run at double rate (see **The world tick (JT 248)**). The same double is on the run path (A5 `-$1BCE` (7118);
 see **Player movement**).
 
 The trigger is JT 9, CODE 1 @434, a read-and-clear latch at
@@ -4652,22 +5001,32 @@ Order per poll, and the order matters:
    weapon has no magazine or the magazine is empty, try to
    reload. Reloading is attempted whenever the timer expires,
    **not** when you fire.
-2. Advance the animation: add the delta to `+$1A0` (416); when
-   it is **greater than** w14, not greater or equal, clear it
-   and step `+$19E` (414). End the animation when `+$19E`
-   reaches w13, or immediately when w7 is set.
+2. While `+$19C` (412) is 1, advance the animation. Add the delta to
+   `+$1A0` (416). When it is **greater than** w14, not greater or
+   equal, clear it and add 1 to `+$19E` (414). Then, if `+$19E` ≥ w13
+   or w7 is set, end the animation. Ending writes only `+$19C = 0`;
+   `+$19E` keeps its value, which the idle frame does not use.
 3. If the trigger is up, or the timer is above zero, clamp a
    negative timer to zero and stop.
 4. Count rounds: add w9 to the timer until it goes positive,
    counting the additions. One poll can owe several rounds.
-5. Ammunition. The knife takes none. An empty weapon plays its
-   click (JT 95 w6) and the round count becomes zero.
-6. Starting a burst **sets** the timer to w9, throwing away
-   what step 4 computed. JT 95 w4; `+$19C` (412) `= 1`. If w7
-   is set, `+$19E` (414) = JT 150 (zero-extended) mod w13, drawn
+5. Ammunition. The knife takes none. With no magazine (word 2
+   `$FFFF` (65535)) or an empty one, play the click (JT 95 w6;
+   silent for the M-79, whose w6 is −1) and **return** (CODE 7
+   @16796). Nothing else runs, not even step 3’s clamp. There is no
+   fire sound, no write to `+$19C`, `+$19E` or `+$1A0`, and no shot
+   counted. The timer keeps step 4’s value, 1 to w9. If more rounds
+   are owed than are left, fire the rounds left and set the
+   magazine’s word 2 to 0.
+6. JT 95 w4. If `+$19C` (412) is not 1, set it to 1 and **set** the
+   timer to w9, throwing away what step 4 computed. If it is already
+   1, the timer keeps step 4’s value. This is the case in a held MP-41
+   or AK-47 burst, whose w9 is below w14.
+   If w7 is set, `+$19E` (414) = JT 150 (zero-extended) mod w13, drawn
    again while it equals the current `+$19E` (CODE 7 @16860–@16890);
    a finished w7 burst has already stepped `+$19E` once, so only the
    old pick + 1 is excluded.
+   Without w7, `+$19E = 0`. `+$1A0 = 0` either way (CODE 7 @16896–@16908).
 7. Fire the rounds. `+$C2` (194)`[i]++` per round, then CODE 7 @18510
    (type 0/2/4) + CODE 7 @18376 (flag `$40` (64) / `$80` (128)) +
    CODE 7 @2002 (hitscan; applies CODE 7 @2536 the same tick). On a hit:
@@ -4675,10 +5034,22 @@ Order per poll, and the order matters:
    damage. A magazine emptied by the volley is destroyed and
    the weapon’s child cleared (`$FFFF` (65535)).
 
+**Empty gun.** Autoload runs only from step 1, when a nonzero timer
+runs out on a weapon with no magazine or an empty one. A click leaves
+the timer at 1 to w9, so autoload is tried when that runs out, trigger
+held or not. Held, the gun clicks again every w9 ticks. A failed
+autoload writes neither the timer nor `+$19C` (CODE 7 @18940). With
+the trigger up, step 3 then clamps the timer to 0, and nothing is
+tried until the timer is set again. That happens on a press; on ready
+(JT 257 sets it to 1); and on taking an item (JT 216, CODE 6 @3564)
+or a Cedar Box clone (JT 227, CODE 6 @5350). The last two set it to 1
+when it is 0 and JT 225 finds nothing to load for the readied weapon.
+So a magazine picked up for an empty gun is loaded on the next poll.
+
 Experience is added **on a hit**, by the damage amount, at
 JT 235. Rank only ever increases. Thresholds at A5 `-$A2C`
 (2604) are 0 and 0 for melee, the Colt and the M-79, so their
-first hit goes straight to Expert.
+first hit that leaves XP at 0 or more goes straight to Expert.
 
 Player shots are hitscan, the launcher included.
 
@@ -4705,7 +5076,7 @@ CODE 7 @17570, rank read at @17780. No random roll anywhere.
 
 ```
 damage = base + (rank - cells) * base / 5
-cells  = distance >> 10
+cells  = depth >> 10
 ```
 
 Algebraically the same as `base * (5 + rank - cells) / 5`.
@@ -4713,6 +5084,27 @@ Rank is `+$66` (102) `+ 6 *` (STR# 2006 index). Base is a hard
 switch on weapon id then magazine id — **not** the catalog and
 **not** a table field. The knife returns flat 20 before the
 formula, leaving early.
+
+**Depth.** `depth` is the target's span depth in the last frame the
+view drew. JT 198 (CODE 5 @11834) hands it back with the target, and
+CODE 7 @2002 passes it on (@2116, @2368). For a creature it is the
+object's rotated depth (see **Projection**; CODE 5 @17416, kept at
+span `+$C` by CODE 5 @17846): distance along the view's facing, not
+Euclidean or octile. A creature off to one side counts the same as
+one straight ahead at the same depth. The eye is `view+$40` and the
+facing `view+$48`. JT 134 (CODE 3 @14920) takes them from player
+`+$56` and `+$5E` and, while `+$13C` is nonzero, adds the shake
+offsets (x A5 `-$1544`, y `-$1546`, facing `-$1548`, wrapped by JT
+144). The main loop ticks before it draws (CODE 2 @538 JT 248, @550
+JT 134). So a shot sees the previous pass's frame: the player before
+this tick's step, the creatures where they were drawn. `cells` is an
+arithmetic shift (`asr.l`, CODE 7 @17754). JT 198 finds only spans
+deeper than 51 (CODE 5 @17454) and shallower than `$8000` (32768),
+so cells runs 0 to 31. A creature can be hit only if the last frame
+kept a span for it: in a cell the walk reached, and not wholly hidden
+behind a nearer wall (JT 196 makes that span type 3 and JT 197 cuts
+type 3 from the list, CODE 5 @11810). A creature the view does not
+draw (descriptor `$FFFF`) keeps its span and can be hit.
 
 **Crystals are the exception (CODE 7 @17466).** They roll: damage is
 `base + random % range`, rolled for each creature hit, from a table
@@ -4803,12 +5195,36 @@ Not yet observed in game.
 ### Accuracy
 
 There is **no to-hit roll**. Hitting is purely geometric: JT 198
-with width 0 is the centre column. Magazine 59 widens that
-window by `view+$8` (8) `/ 4` — the only spread in the game, and
-it is a wider column, not a random deviation. Walls stop the search
-only at width 0 (CODE 5 @12016), so the wide column also finds
-creatures behind a wall. JT 150 during fire
+with width 0 is the centre column. With width 4 the window is `view+$8 / 4` either side of the centre
+column, the middle half of the view. The Fragmentation cartridge and
+every crystal but the Green and Yellow use it. It is a wider column,
+not a random deviation. Walls stop the search only at width 0 (CODE 5
+@12016), so the wide window also finds creatures partly behind a
+wall. A creature wholly hidden has no span left (see **Depth** under
+**Damage**). JT 150 during fire
 writes `+$19E` (414) (the overlay), not aim.
+
+**Hitscan modes (CODE 7 @2002).** The mode is `shot_mode` (CODE 7
+@18510) for a gun, and crystal table `+4` for a crystal. Modes other
+than 3 call JT 198 again and again from depth 0, near to far. “Not a
+creature” means @8178 gives −1. “Takes the hit” means CODE 7 @2536
+returns true. It returns false for a dead creature (state 4), and for
+a gun-class hit (`$C0` (192)) on a creature immune to it whose catalog
+`+$00` is set. Any other immune creature takes the hit for 0. The
+crystal roll (@17466) is rolled again for each creature.
+
+| mode | used by | width | targets | damage |
+|---|---|---|---|---|
+| 0 | guns but the knife and Frag | 0 | Near to far. Stops with no hit at a wall, at nothing, or at a non-creature. Goes on past a creature that refuses. Ends at the first that takes the hit. | @17570 at its depth |
+| 1 | Blue, Orange, Black | 4 | Near to far. Skips non-creatures and refusals. Ends at the first creature that takes the hit. | crystal roll |
+| 2 | M-79 with Frag (59), Violet | 4 | Every creature in the window | @17570 if class `& $C0`, else crystal roll |
+| 3 | Green | none | Every active slot, 0 to player `+$216` − 1, seen or not | crystal roll |
+| 4 | Survival Knife | 0 | The nearest target only, if it is a creature at depth under 853 that takes the hit | @17570 at its depth |
+
+Other modes hit nothing. The result is true if any creature took the
+hit. The damage reported for XP is the one hit's for modes 0 and 4,
+and the sum for 1 to 3. JT 198 wants a depth strictly past the last
+one, so of two targets at the same depth only one is found.
 
 JT 260 loops `d7 = 0..4` over `+$C2` (194) / `+$D6` (214) using
 the **same** 5-entry table index that fire writes. There is no
@@ -4821,22 +5237,82 @@ three 40mm ids change only the base damage and the `$40` (64) /
 `$80` (128) resist flag — there is no splash, no radius and no
 falloff beyond the shared per-cell term.
 
-`+$2DA` (730) is the **creature** projectile list, not the
-player’s. Spawn CODE 7 @8964 ← @4654 ← creature CODE 7 @4288 / @1188. Stride
-16, cap 6 at `+$2D8` (728), speed from catalog `+$50` (80) via
-JT 145 (34 or 51 on the types that shoot), lifetime until
-impact. Stepped by CODE 7 @354.
+`+$2DA` (730) is the **creature** projectile list, not the player's:
+count `+$2D8` (728), at most 6, 16 bytes each. c below is the shooter
+type's catalog record.
 
-Hit half-extents at CODE 7 @4878: `113` (`$71`) against a creature,
-`256` (`$100`) against the player.
+| off | holds |
+|---|---|
+| `+$0` | heading, 0–511 |
+| `+$2` | bit 0: has reached the player's box |
+| `+$4` | shooter's type (the cause for JT 237) |
+| `+$6` | frame, 0 to `c+$58` − 1 |
+| `+$8` | frame timer |
+| `+$A` | object index |
+| `+$C` | octile distance to the player, once bit 0 is set |
+| `+$E` | shooter's active slot; 12 = none (CODE 7 @9176 renumbers when a slot goes) |
+
+**Launch** (CODE 7 @8964, from CODE 7 @4654). With 6 in flight it does
+nothing. The start point is the creature's position moved `c+$54`
+sideways (CODE 7 @8868); heading = JT 148 from there to the player.
+Type 8 fires two, 128 either side, both aimed from its own position,
+so they fly parallel. `+$2`, `+$6`, `+$8` = 0; object = JT 157(start, 0,
+flags 7). No random draw: damage is rolled at impact. A shooter does
+not start an attack while 6 are in flight (CODE 7 @4426): it counts as
+a blocked shot.
+
+**Step** (CODE 7 @354), each world tick after the creatures, same dt,
+in list order (a removal closes the gap; order is kept). old = the
+object's point.
+
+1. `+$8 += dt`. Past `c+$5A`: `+$8` = 0, next frame, wrapping at
+   `c+$58`.
+2. b = JT 148(old − player). If `c+$3B`: heading += dt when
+   JT 144(b − heading) > 256 (`$100`), else heading −= dt, wrapped.
+3. v = 0 if `c+$4E`, else `[−1, −2, −1, 0, 1, 2, 1, 0][JT 144(b −
+   heading − 32) >> 6]`. Descriptor `$C000 | (c+$04 & 63) << 7 |
+   ((c+$56 + v × c+$58 + frame) & 127)`.
+4. new = old + JT 145(heading, `c+$50` × dt); `c+$50` is 34 or 51.
+5. Hit test old → new (below). A creature: it takes 2 × (`c+$3C` +
+   JT 150 mod `c+$3E`), class `$40` (64), through CODE 7 @2536; remove.
+   The player: set bit 0, `+$C` = JT 151(old, player).
+6. Bit 0 clear and CODE 7 @5450(old, new) meets nibble 0 or 7 in a cell
+   after old's: play `c+$44` at old (JT 162, args 2, 0) and remove.
+   Doors do not stop it.
+7. Bit 0 set: d = JT 151(old, player). If object flag `$2000` (8192) is clear
+   or d > `+$C`: JT 237(`c+$34`, `c+$3C` + JT 150 mod `c+$3E`, `c+$46`,
+   `+$4`) and remove. Else `+$C` = d.
+8. Clear object flag `$2000`; JT 159 to new.
+
+The cell drawer sets `$2000` on each object it queues (CODE 5 @17856,
+depth over 51). So an unseen shot hurts as it meets the player's box;
+a seen one flies through the player's point and hurts in the first
+step that starts farther away. Walls no longer stop it then, and a
+creature it meets first takes it. There is no lifetime.
+
+**Hit test** (CODE 7 @4878). Active slots from the last down to 0, then
+the player; the first hit wins. Skip the owner and creatures in state 4.
+Boxes: ±113 (`$71`) around a creature's object, ±256 (`$100`) around player
+`+$56`/`+$5A`. A creature is also skipped when old lies inside its box.
+In 16.16: r = (target − old) << 16, h = half << 16, m = new − old.
+For each axis with m ≠ 0, t = (r ∓ h) / m (`divs.l`), sorted, clipped
+to 0..`$10000` (65536); a miss if that leaves no t (touching still
+hits). An axis with m = 0 needs −h ≤ r ≤ h. A creature hit also needs
+its `+$10` & mask (`c+$52`) ≠ 0, and not both class & `$C0` (192) and
+its `+$00` ≠ 0.
+
+Draws: none at launch or in flight; one at impact, then those of
+CODE 7 @2536 or JT 237.
 
 ### Melee
 
 The Survival Knife fires through CODE 7 @16404. Flat 20 internal /
 2.0 displayed (`7E 14` at CODE 7 @17674), no rank or range term —
 **if** CODE 7 @17570 reaches case 0. No child (`word2 == $FFFF`)
-returns 0 before the switch. Reach `$355` (853) world
-units, about 0.83 of a cell (`$400` (1024)). Earns XP through
+returns 0 before the switch. Reach: the target's depth (see **Depth** under **Damage**) must be
+under `$355` (853), about 0.83 of a cell (`$400` (1024)) (CODE 7
+@2104). Like a gun's, it is measured along the view's facing from the
+last frame's eye, so it is a depth, not a radius. Earns XP through
 JT 235 at index 0; t1 = t2 = 0 so the first hit promotes to
 Expert, which for the knife is cosmetic since rank does not
 apply.
@@ -4912,19 +5388,21 @@ is state), not the world object.
 | `+$06` (6) | internal HP |
 | `+$08` (8) | event-class mask (immunity) |
 | `+$0A` (10) | double-damage mask |
-| `+$0C` (12) | flag gating the pain follow-up (with bit 6 of runtime `+$2`) |
+| `+$0C` (12) | pain from guns: when 0, a hit of class `$40` or `$80` never starts pain (CODE 7 @3022). Set for Headless, Ghoul, Shocking Sphere, Skitter, Sentinel, Ghast, Stalker, Venomous Skitter |
 | `+$0E` (14) | **walk speed** scale, stepped by dt through JT 145. Sentinel (type 11) and Stalker (type 14) are 0 and do not move. **Not** `+$50`. |
 | `+$10` (16) | target bits: a creature’s missile can hit it only if they share a bit with the shooter’s `+$52` (CODE 7 @4878) |
-| `+$12` (18) | word passed to JT 237 (death-proximity splash) |
+| `+$12` (18) | death-splash damage: Nightmare 6, Greater Nightmare 12 (see **Death splash**) |
 | `+$14` (20) / `+$16` (22) / `+$18` (24) | `'snd '` ids |
-| `+$1C` (28) | flag gating JT 158 |
-| `+$1E` (30) | sprite low / counter (pain) |
-| `+$20` (32) | RNG divisor; also the number of corpse frames after the death animation (CODE 7 @3358 names a body by them) |
-| `+$22` (34) | walk-anim triple base (state ≠ 0): index, count, period |
+| `+$1A` (26) | byte: no facing views; the walk shows its triple's index (CODE 7 @6696). Shocking Sphere, types 8, 9, Sentinel, Stalker |
+| `+$1B` (27) | byte: in state 0 the creature steps only when the walk frame advances, by the time since the last advance × `+$0E` (CODE 7 @6554–@6614). Headless, Ghoul, Zombie, Ooze, types 8, 9, 13, both Skitters, Sentinel, Ghast |
+| `+$1C` (28) | no body: the object is freed (JT 158) when the death animation ends (CODE 7 @1680). Phantasm, Invisible Wraith, Shocking Sphere, type 8, Stalker |
+| `+$1E` (30) | pain frame, held for all of state 3 (CODE 7 @3106) |
+| `+$20` (32) | number of corpse frames after the death animation; a body takes one at random, JT 150 % `+$20` (CODE 7 @1724). CODE 7 @3358 names a body by them |
+| `+$22` (34) | stand-anim triple (state 1): index, count, period. Its index is also a sleeping creature's frame (JT 241) |
 | `+$24` (36) | **not a field** — middle word of the `+$22` triple |
 | `+$26` (38) | **not a field** — third word of the `+$22` triple |
-| `+$28` (40) | idle-anim triple base (state 0): index, count, period |
-| `+$2A` (42) / `+$2C` (44) | idle-anim count / period; also seed runtime `$4` / `$6` at activate |
+| `+$28` (40) | walk-anim triple (state 0): index, count, period; five facing views (see **States 0 and 1**) |
+| `+$2A` (42) / `+$2C` (44) | walk-anim count / period; also seed runtime `$4` / `$6` at activate |
 | `+$2E` (46) | death-anim triple (index, count, period) |
 | `+$30` (48) | death-anim count |
 | `+$34` (52) | attack **damage class**: JT 237's first argument, which picks the flash (see **Palette effects**). Start of the attack record CODE 7 @4654 reads: `+$34` class, `+$38` melee flag, `+$3C` / `+$3E` damage, `+$42` sound. **Not** an aggro radius, and not the death-message cause |
@@ -4932,21 +5410,22 @@ is state), not the world object.
 | `+$38` (56) | attack gate: `!= 0` selects melee (Phantasm, Shocking Sphere, Ghast); else CODE 7 @8964 projectile |
 | `+$39` (57) | attack gate (skip CODE 7 @4654 from state 2 when set) |
 | `+$3A` (58) | attack gate (require JT 151 `<= $400` (1024) before state 2) |
-| `+$3B` (59) | facing-turn path flag |
+| `+$3B` (59) | projectile homing: each step its shot turns dt toward the player (CODE 7 @502). Only type 15 |
 | `+$3C` (60) | damage addend |
 | `+$3E` (62) | damage RNG divisor. JT 150's 16-bit result, zero-extended, is divided by `+$3E` with `divsl.l` and the remainder added (CODE 7 @4744–@4762): `damage = +$3C + (JT 150 mod +$3E)` |
 | `+$40` (64) / `+$42` (66) | `'snd '` ids (attack) |
-| `+$44` (68) | `'snd '` id |
+| `+$44` (68) | sound when a wall stops its projectile (CODE 7 @978) |
 | `+$46` (70) | hit sound: JT 237's third argument when a projectile hits (CODE 7 @354) |
 | `+$48` (72) | attack-anim triple |
-| `+$4E` (78) | flag (take `+$56` word 0 as heading on the trailing path) |
+| `+$4E` (78) | its projectile has one view: sprite `+$56` + frame (CODE 7 @572). Types 0, 3, 10, 15, 16 |
 | `+$50` (80) | **projectile** speed via JT 145 (34 or 51 on the types that shoot). **Not** walk speed |
 | `+$52` (82) | the hit mask of its missiles, matched against `+$10` (CODE 7 @4878): 2 for most shooters, 1 for types 10 and 16 |
 | `+$54` (84) | sideways offset of the point its attack leaves from (CODE 7 @8868): Ghoul −256, Zombie 146, Ooze and type 13 −204, others 0 |
-| `+$56` (86) | 3-word heading / sprite-facing table |
-| `+$58` (88) / `+$5A` (90) | **projectile frame periods**, compared at CODE 7 @354 against the projectile record `+$06` / `+$08`. **Not** creature attack cooldowns |
+| `+$56` (86) | first frame of its projectile's middle view, seen head-on or tail-on (CODE 7 @582) |
+| `+$58` (88) | its projectile's frames per view: the frame count, and the stride between views |
+| `+$5A` (90) | its projectile's ticks per frame |
 
-UNKNOWN: `+$1A` (26). `+$24` is not an independent field.
+Every catalog word is now named. `+$24` is not an independent field.
 
 **Immunity.** CODE 7 @2536 ignores a hit whose event class is set
 in `+$08` and doubles it when the class is set in `+$0A`. Classes
@@ -4955,7 +5434,7 @@ in `+$08` and doubles it when the class is set in `+$0A`. Classes
 (Sentinel) is hard-coded at @2536 to take only class 1. Any other
 hit on a Sentinel calls @4214: player `+$18A` = its cell, `+$18E` =
 that cell’s `type_addl − $88`, and `+$190` = 6, counted down by the
-tick delta (CODE 7 @9242). While `+$190` runs, the cell drawer
+adjusted delta `m` of JT 248 (CODE 7 @9298), stopping at 0. While `+$190` runs, the cell drawer
 (CODE 5 @17190 → CODE 5 @16648) adds a full-height tint (see **Tint
 spans**) across
 that cell: for side 0 or 2, at x `+$100` or `+$300` within the cell,
@@ -5015,8 +5494,8 @@ Table raw at CODE 7 @1462, `jmp` base CODE 7 @1460: `00 0C 00 0C 00 28 01 26 00 
 
 | state | hex | table | target | does | exits |
 |---|---|---|---|---|---|
-| 0 | `$00` (0) | `00 0C` | @1472 → @6460 | idle / walk, anim `+$28` | `CODE 7 @8076` to 1, or to 2 on attack |
-| 1 | `$01` (1) | `00 0C` | @1472 → @6460 | walk, anim `+$22` | `@8076` to 0 |
+| 0 | `$00` (0) | `00 0C` | @1472 → @6460 | walk, anim `+$28`, facing views | to 1 on a tick it does not move (CODE 7 @6872); to 2 on attack |
+| 1 | `$01` (1) | `00 0C` | @1472 → @6460 | stand, anim `+$22`, front view | to 0 on a tick it moves (CODE 7 @6678); to 2 on attack |
 | 2 | `$02` (2) | `00 28` | @1500 | attack, anim `+$48` | to 0 when CODE 7 @6328 completes |
 | 3 | `$03` (3) | `01 26` | @1754 | pain, timer `$6` | to 0 when the timer goes negative |
 | 4 | `$04` (4) | `00 7C` | @1584 | death, anim `+$2E` | @8280 removes the slot |
@@ -5027,10 +5506,50 @@ The two bits masked off by `$3F` (63):
 | bit | mask | holds |
 |---|---|---|
 | 7 | `$80` (128) | path-dirty. Set at activation (@5998 writes `$80` (128)), on level load (JT 244) and on every player cell change (@11344). The next tick runs JT 16 into `$3(a4)` then `andi.b #$3F` (63) at @1346. @8076 preserves it: `($2 & $80) \| new_state`. See **Pathing and movement** |
-| 6 | `$40` (64) | pain-eligible this tick. Cleared at every tick start (`andi.b #$BF` (191), @1226), set from JT 150 bit 0 (@1800), consumed by @2536 together with catalog `+$0C` to enter state 3 |
+| 6 | `$40` (64) | pain guard. Cleared at every tick start (`andi.b #$BF` (191), @1226). Every state 3 tick, the last one included, sets it when JT 150 is odd (@1784–@1800). While set, a hit of class `$40` or `$80` does not start pain (@3044). It matters only on the tick after pain ends |
 
 State writers: @5998 (spawn 0, `$2 = $80`); @8076 from @1574 (0),
 @1774 (0), @2864 (4), @3066 (3), @4538 (2), @6678 (0), @6872 (1).
+
+**States 0 and 1 (CODE 7 @6460).** State 0 walks, state 1 stands.
+Runtime `+$4` is the frame, `+$6` the frame timer, `+$8` the attack
+counter, `+$A` the heading. Each tick, with `dt` the world delta:
+
+```
+tri = state 0 ? +$28 : +$22                 # index, count, period
++6 += dt; +8 += dt; step = dt × +$0E
+if +6 >= tri.period:
+    if +$1B and state 0: step = +6 × +$0E
+    +4 += 1; +6 = 0; if +4 >= tri.count: +4 = 0
+if +$1B and state 0 and the frame did not advance: moved, no step
+else if $3 != $FF: moved = walk(step)       # CODE 7 @6976; false when @7392 refuses
+else: not moved
+if moved:  state 1 → 0, tri = +$28; base = view(tri), or tri.index if +$1A or $3 = $FF
+else:      +8 += dt again; state 0 → 1, tri = +$22; base = tri.index
+if +8 > +$36: attack (CODE 7 @4288)
+frame = +$48 if the attack started, else base + +4
+```
+
+A state change (CODE 7 @8076) zeroes `+$4` and `+$6`. `view`:
+`s = wrap512(JT 148(creature − player) − +$A − 32) >> 6`; s = 1:
+index − 2 × count; 2: index − count; 4: index + count; 5: index +
+2 × count; 0, 3, 6, 7: index. Walking at the player is s = 3. There
+are no back views.
+
+**Animations.** Stand and walk loop. Attack (`+$48`) and death
+(`+$2E`) run once through CODE 7 @6328: when the timer reaches the
+period the frame advances and the timer goes to 0, losing the
+excess. The advance onto the last frame lands the attack; the
+advance past it ends the state and holds the last frame. Pain shows
+the one frame `+$1E`. Waking (CODE 7 @5886) sets `+$4` = JT 150 %
+`+$2A` and `+$6` = JT 150 % `+$2C`.
+
+**Attack counter `+$8`.** Waking sets `(+$36 >> 1) + JT 150 %
+(+$36 >> 1)`. It grows only in states 0 and 1, by dt a tick and by
+dt more on a tick the creature did not move, so a blocked creature
+attacks twice as often. Over `+$36` it tries to attack: a refused
+attack halves it (CODE 7 @4640), an attack sets JT 150 % (`+$36` / 2)
+(@4566).
 
 ### Detection
 
@@ -5052,24 +5571,53 @@ bytes: CODE 7 @3652 `jsr` JT 331; CODE 7 @9440 `pea.l $2000` (8192); @11468
 | threshold | hex | cells (1024/cell) | when |
 |---|---|---|---|
 | 8192 | `$2000` | 8 | JT 249 rest step (flag 0: skips creatures standing in nibble-8 cells), and every Use of the Alien Pipes (JT 214, flag 1) |
-| 2560 | `$0A00` | 2.5 | JT 242 (CODE 7 @190): the renderer calls it for each creature object it draws (CODE 5 @13440, @17190) while A5 `-$1BCA` is set (always). Wakes the drawn creature and those within 2.5 cells of it |
+| 2560 | `$0A00` | 2.5 | JT 242 (CODE 7 @190), from the cell drawer (CODE 5 @17446) for each sleeping creature in a walked cell, while A5 `-$1BCA` is set (always). Wakes that creature, then every sleeping creature less than 2560 from it (JT 245 flag 1). See **Wake by drawing** |
 | 2 cells | — | 2 | player step (JT 250): cell Manhattan `<= 2` activates, `>= 8` drops (CODE 7 @11344) |
 
-Attack LOS is CODE 7 @5450, which stops only on nibble 0 (void) and
-nibble 7 (pillar). **Doors do not block sight**; a creature can
-see and shoot through a closed door.
+**Sight ray (CODE 7 @5450)**, from point a to point b. It stops only
+on nibble 0 (void) and nibble 7 (pillar). **Doors do not block
+sight**; a creature can see and shoot through a closed door.
+
+```
+if cell(a) == cell(b): clear
+dx = b.x − a.x; dy = b.y − a.y                # 16-bit
+dx < 0: sx = −1, ex = a.x & $3FF; else sx = 1, ex = $400 − (a.x & $3FF); dx = |dx|
+y likewise: sy, ey, dy
+tx = ex × dy; ty = ey × dx                    # 32-bit
+loop:
+    if ty > tx: x += sx; tx += dy << 10
+    else:       y += sy; ty += dx << 10       # a tie steps y
+    if the cell's nibble is 0 or 7: blocked
+    if the cell is cell(b): clear
+```
+
+The start cell is never tested; the end cell is.
 
 JT 245 has exactly three callers: the Alien Pipes (CODE 6, in JT
 214), JT 242 and the rest step. Opening a door does **not** wake
 creatures; the Pipes do, whether or not they open a door.
 **Gunfire does not** either — there is no call from CODE 7 @16404 into
-the wake path. In practice a creature wakes when it is drawn,
+the wake path. In practice a creature wakes when its cell is walked,
 when the player steps within 2 cells, when the Pipes are played
 within 8 cells, or during rest. That matches the user’s experience
 of the game (2026-12-01): waking feels like line of sight only, and
-gunfire does not wake creatures. Because drawing wakes, a wider
-field of view would wake creatures sooner; a port that widens the
-view should keep the original frustum for this test.
+gunfire does not wake creatures.
+
+**Wake by drawing.** CODE 5 @17190 takes each object of a walked
+cell in this order: JT 146 into `depth` and `lat`; if its flags have
+`$8000` (32768), a sleeping creature, JT 242 (@17446); the near clip
+(`depth <= 51`, @17454); the span; the object mask (`view+$18`,
+@17804); flags `|= $2000`. There is no screen-edge test, and
+occlusion (JT 196) comes after the walk. So the wake test is the
+cell walk alone (see **View triangle and cell walk**): a sleeping
+creature wakes when its cell is in the triangle's rows and the walk
+reaches it through non-void cells. Closed doors and pillars do not
+stop the walk, so creatures behind them wake. Nothing need reach the
+screen: the Invisible Wraith (flags 2) wakes with the IR goggles
+off, the Phantasm (1) with them on, and a creature in the eye's cell
+wakes even behind the eye. The reach is the light: 7 cells with the
+goggles, 5 with the flashlight, 3 with neither. A port that draws
+differently must still run the original walk for this test.
 
 Deactivation is CODE 7 @6134: mark object `+$A` with `$8000` (32768) and
 compact player `+$218` (536). A creature that loses the player is
@@ -5088,11 +5636,15 @@ the model below — eight named cases and 1,000 random pairs over all
 dirty”. It is set at activation (CODE 7 @5998), for every active creature
 on level load (JT 244, CODE 7 @1938, which also sets `$3 = $FF`),
 and for every active creature **each time the player enters a new
-cell** (@11344, from JT 250). On its next tick (CODE 7 @1188) the
+cell** (@11344, from JT 250). On a later tick (CODE 7 @1188) the
 creature stores its own cell as the first waypoint (runtime `+$C`
 / `+$E`), clears the bit, frees its old path (JT 18) and calls JT 16
 (creature cell, player cell) into `$3`. With no route it is
-**deactivated** (@6134) and goes back to sleep.
+**deactivated** (@6134) and goes back to sleep. After the first re-path
+in a tick that finds a route, a later dirty creature that still
+holds a route keeps it and stays dirty until a later tick (CODE 7
+@1200, @1302–@1312, @1432). A creature with no route (`$3 = $FF`)
+always re-paths.
 
 **JT 16 (CODE 1 @2164)** returns a path record index or −1:
 
@@ -5166,7 +5718,7 @@ creature tick, and JT 16 @2688 (`cmpi.w #$200` (512), `$2(a2)`)
 refuses a closed leaf. A path computed while the leaf was
 passable is stepped **without** a second check — staleness, not
 an open-door capability. Because every player cell change
-re-paths every creature, a stale route lasts only until the
+marks every creature dirty, a stale route lasts only until the
 player moves to another cell.
 
 ### Attack
@@ -5177,6 +5729,25 @@ Damage `= +$3C + (JT 150 mod +$3E)`, damage class `+$34`
 (the flash colour; see **Palette effects**).
 Creature damage **is** randomised; player damage is not.
 
+**Gates.** The attack leaves from the creature's position moved
+sideways by `+$54` (CODE 7 @8868). It is refused when:
+
+1. the sight ray (CODE 7 @5450) to the player is blocked;
+2. `+$34` is −1 (Sentinel, Stalker);
+3. it is type 13 and the player is poisoned (`+$13E`);
+4. it shoots (`+$38` = 0) and 6 creature missiles are in flight
+   (player `+$2D8`), or the missile sweep (CODE 7 @4878, class
+   `+$34`, mask `+$52`, its own slot skipped) from that point to the
+   player meets another creature;
+5. `+$3A` is set and JT 151 from that point to the player is over
+   `$400` (1024) (Phantasm, Shocking Sphere).
+
+Otherwise it enters state 2. It lands at once (CODE 7 @4654) when
+`+$39` is set (Phantasm, Shocking Sphere) or the attack animation
+has one frame (`+$4A` = 1: both Skitters); else `+$40` plays and it
+lands when that animation reaches its last frame. The Ghast is
+melee without `+$3A`: it strikes from any distance in sight.
+
 | type | kind | internal | displayed (÷10) |
 |---|---|---|---|
 | Headless (1) | projectile | 7–9 | 0.7–0.9 |
@@ -5185,18 +5756,77 @@ Creature damage **is** randomised; player damage is not.
 
 ### Death and respawn
 
-HP `< 0` → state 4 → CODE 7 @8280 removes the slot. Kill count at player
+**Pain (CODE 7 @2536).** A hit that leaves HP at 0 or more plays a
+sound (class 4: 10130, class 8: 10120, else `+$14`) and starts pain,
+unless it is class `$40` or `$80` and `+$0C` is 0, the creature is
+already in state 3, or the pain guard (bit 6) is set. Any other
+class starts pain even in state 3, restarting it. Pain is state 3
+with timer `+$6` = 90 (`$5A`) for class 8, which leaves the frame as
+it was; otherwise the frame becomes `+$1E` and the timer is 45
+(`$2D`) for class 4, else 6. Each tick takes dt off the timer; below
+0 the creature goes back to state 0 (CODE 7 @1758). The tick never
+changes the frame in state 3.
+
+**Death.** A hit that leaves HP below 0 plays `+$16`, sets state 4
+and checks the death splash. The tick plays `+$2E` once. When it
+ends (CODE 7 @1608): sound `+$18`, flags bits 4–7 and `$4000`
+(16384) cleared, and CODE 7 @8280 removes the creature: frees its
+route (JT 18), counts the kill, renumbers missile owners (@9176),
+deletes the t0 record and the runtime slot. It leaves the object.
+Then, if `+$1C` is set, the object is freed (JT 158); otherwise it
+stays as a body with frame `+$2E + +$30 + JT 150 % +$20`, one of the
+corpse frames at random. A creature in state 4 takes no hits
+(@2668) and missiles pass it (@5040).
+
+**Class `$20` (32).** Unless immune, a class `$20` hit does nothing
+while HP > damage. Otherwise: sound 10590, flags bits 4–7 = 3,
+`$4000` cleared and CODE 7 @8280 at once (@2800). No death
+animation, no `+$16` or `+$18`, no splash; the object keeps the
+frame it had, even when `+$1C` is set.
+
+Kill count at player
 `+$EA` (234) `+ type*4`. **No drop, no score (`+$0A`), no treasure
 (`+$0C`)** — with one scripted exception on level 24 (the Alien
 Gemstone; see **Level 24 and the endgame**). The body is **not** a
 nibble-6 corpse; corpse sectors are unrelated to dead creatures.
 
-Respawn is CODE 7 @14300, reached two ways: JT 249 (each rest step, flag
-1) and CODE 7 @14254 from JT 250 (each player step, flag 0). Both
-roll a random byte. A `monster_list` slot spawns when the roll is
-below its frequency, and places on nibble-1 empty floor near the
-player, cap 12. On level 24 the step path is skipped: there,
-creatures appear only during rest (and as arena waves).
+**Death splash.** At the hit that takes a creature's HP below 0
+(CODE 7 @2868), if catalog `+$12` is not 0 and JT 151 from its object
+to the player (`+$56`) is below `$300` (768), the player takes JT
+237(class 64, `+$12`, no sound, cause `$15` (21)). Only the
+Nightmare (6) and Greater Nightmare (12) have `+$12`. It fires once,
+at the killing hit, whoever made it; not when the death animation
+ends, and never for a class `$20` kill. STR# 1003[21] is its death
+message.
+
+Respawn is CODE 7 @14300(roll, flag). JT 250 calls it through CODE 7
+@14254 with flag 0, so on every player cell change and on arrival at
+a level; JT 249 calls it with flag 1 each rest step, after its wake.
+Each draws one JT 150 number r: roll = `(r ^ (r >> 8)) & 255`.
+
+1. Slots 0, 1, 2 of `monster_list` in order. Skip type −1. If roll ≥
+   frequency, roll −= frequency and go on; on level 24 with flag 0, do
+   the same. Otherwise spawn this slot's type and stop. So each slot
+   has a frequency / 256 chance, and at most one creature comes per
+   call.
+2. Radius R: 2 for flag 1 on levels 13 and 24, else JT 239's light
+   distance (7 goggles, 5 flashlight, 3).
+3. Up to 16 tries of three draws a, b, c: dx = a & 1 ? R : −R,
+   dy = (b mod (2R + 1)) − R, swapped if c & 1. The cell is the
+   player's cell + (dx, dy), on the ring R out. Off the 32 × 32 map:
+   draw again without using a try. The try fails unless the cell is
+   type 1 and no object in its chain has flag `$4000` (a live
+   creature).
+4. JT 241 at the cell centre; if it works, activate it (CODE 7 @5886).
+   Return either way.
+
+Respawn itself has no cap. JT 241 refuses when the level's creature
+list (world `+$0`) holds 60. The 12 is the active list: at 12, the
+new creature replaces the active one farthest from the player
+(JT 151) if that one is farther, and otherwise stays asleep. Flag 1
+differs only by spawning on level 24 and by R = 2 on levels 13 and
+24. Draws: the roll; 3 per try, redraws included; 3 for the
+activation (none if it stays asleep).
 
 ---
 
@@ -5268,32 +5898,51 @@ The Windows menu items 1–4 map to `$80` (128) / `$82` (130) /
 
 ### Layout
 
-Positions are computed from the screen’s device (`-$159A` (5530), a
-GDevice handle; `+$22` (34) is its `gdRect`), `_GetMainDevice` (trap `$AA2A`) and a width test
-(`cmpi.l #$200` (512)). `_SetRect` is Pascal order (left, top,
-right, bottom). A packed long’s **high** word is the bottom,
-not the right. A previous note had the four rectangles
-transposed.
+A panel with no saved rect (or one CODE 3 @13054 rejects) gets a default
+built from the game screen: `-$159A` (5530), a GDevice handle,
+`+$22` (34) its `gdRect`. With W and H the screen’s width and height
+and m = MBarHeight (low memory `$BAA`) when that device is
+`_GetMainDevice` (trap `$AA2A`), else 0, each creator sets a rect
+at (0, 0), offsets it as below, then offsets it by (gdRect left,
+gdRect top + m). `_SetRect` is Pascal order (left, top, right,
+bottom); a packed long’s **high** word is the bottom, not the
+right.
 
-Correct rectangles at 640×480:
+If W > 512 (`cmpi.l #$200`), the layout is fixed whatever the
+screen size:
 
-| Panel | size | origin |
+| Panel | size | offset |
 |---|---|---|
 | view | 384 × 288 | (4, 23) |
 | messages | 384 × 119 | (4, 336) |
 | player | 238 × 184 | (396, 23) |
 | inventory | 238 × 223 | (396, 232) |
 
-The composition closes exactly: `4 + 384 + 8 + 238 + 6 = 640`
-across, and both columns run from y 23 to y 455. The view being
-384 × 288 is the only reading that satisfies the engine’s 4:3
-requirement.
+If W ≤ 512 it follows the screen (`/ 2` truncates):
 
-Three numbers describe the whole layout: margin 4, gap between
-stacked panels 6, title bar 19. The top row at y 23 is `4 + 19`,
-and the 25 between stacked panels is `6 + 19`. The column gap
-is 8. The right margin is 6, not 4, and the original stops 25
-pixels short of the bottom of the screen.
+| Panel | size | offset |
+|---|---|---|
+| view | 272 × 204 | (0, 18) |
+| messages | 272 × (H − 242 − m) | (0, 242) |
+| player | 238 × ((H − 42 − m) / 2 + 2) | (W − 238, 18) |
+| inventory | 238 × ((H − 40 − m) / 2 − 1) | (W − 238, (H − 40 − m) / 2 + 40) |
+
+The View, default or saved, is then cut to the limit `-$15A2` (see
+**The view window**) when that is narrower: width = limit, height =
+limit × 12 / 16 (CODE 3 @13488).
+
+On a 640 × 480 main screen (m = 20) the content rects are view (4,
+43, 388, 331), messages (4, 356, 388, 475), player (396, 43, 634,
+227) and inventory (396, 252, 634, 475). The composition closes
+exactly: `4 + 384 + 8 + 238 + 6 = 640` across, and both columns run
+from 23 to 455 below the menu bar. The view being 384 × 288 is the
+only reading that satisfies the engine’s 4:3 requirement.
+
+Three numbers describe the wide layout: margin 4, gap between
+stacked panels 6, title bar 19. The top row, 23 below the menu bar,
+is `4 + 19`, and the 25 between stacked panels is `6 + 19`. The
+column gap is 8. The right margin is 6, not 4, and the columns stop
+5 pixels above the bottom of a 640 × 480 main screen.
 
 procID 0, 1 or 8 on every `_NewCWindow` site — never
 `16 * 128` (2048). Observed: procID 8 (grow/zoom) on view,
@@ -5317,15 +5966,86 @@ modal frame of its own.
 | Health | 6, 6, 232, 20 | player `+$60` (96) / `+$62` (98) | bar from the raw pair; text divided by 10, `"%d of %d"` (CODE 3 @8740) or `"%d.%d of %d"` (CODE 3 @8750) | JT 107 @7354 → CODE 3 @7964 |
 | Power | 6, 26, 232, 40 | `+$194` (404) against the equipped crystal’s word 2, located via `+$192` (402) | same CODE 3 @7964 | JT 108 @7530 → CODE 3 @7964 |
 | Crystal name | 130, 52, 232, 64 | slot `+$192` (402) | STR# 2000 name | JT 105 + JT 209; JT 105 @6988 |
-| Progress | row from CODE 3 @19266, then +30 top | height from **level** `-$1A82` (6786) `+$84` (132) / 10 (abs); score player `+$0A` (10) of hardcoded 41 (`moveq #$29` CODE 3 @8944); treasure `+$0C` (12) / 10 + `K` if `< $2710` (10000), else / 10000 + `M` | **one** of STR# 2013[4] (height10 ≥ 0) or [5] (negative) — not both | CODE 3 @8762 + `_TETextBox` (one paragraph) |
+| Progress | (4, 86, 223, 128) less the scroll: row 1’s band, 30 pixels taller (see **Rows**) | height from **level** `-$1A82` (6786) `+$84` (132) / 10 (abs); score player `+$0A` (10) of hardcoded 41 (`moveq #$29` CODE 3 @8944); treasure `+$0C` (12): / 10, mod 10, `K` if `< $2710` (10000), else / 10000, mod 10000, `M` | **one** of STR# 2013[4] (height10 ≥ 0) or [5] (negative) — not both | CODE 3 @8762 + `_TETextBox` (one paragraph) |
 | Proficiencies | CODE 3 @19266 per row | `+$66` (102) stride 6, skipping rank 0, at most 7 rows, row index from CODE 3 @9396 | STR# 2006[index] + STR# 2007[rank−1] | JT 109 / @9462 / CODE 3 @8762. Not a List Manager list |
 
-The **clock** is on the **Messages** window, not the player
-window (JT 113). JT 113 `_SetPort`s `-$158E` (5518). Ticks =
-player `+$06` (6) + `$113190` (1126800) = **5h13m**; displayed
-hour is `d7+1` (0 if `d7==23`), so `+$06=0` reads `Sunday, 0613
-(6:13 AM)`. STR# 2009; format CODE 3 @10700
-`%s, %02d%02d (%d:%02d %s)`.
+**Bars (CODE 3 @7964).** Health and Power share one routine. The
+frame is the element’s rect with its left moved right by
+StringWidth(label) + 4; call it (L, T, R, B). With W = R − L − 1 the
+fill is f = W × value / max (32-bit, truncated; 0 when max is 0; not
+clamped).
+
+1. Window update only: the label at (rect left, B − 3), grey
+   #878787 (A5 `-$6F8` +$30) when max is 0; then `_FrameRect` (L, T,
+   R, B) in black.
+2. A black line at x = L + f from T to B − 1.
+3. If f < W, the trough (L + f + 1, T + 2, R − 1, B − 2) is painted
+   with `qd.gray` (A5 `-$47C`) in #262626 on #555555, then edged:
+   #262626 left (x = L + 1, only when f = 0) and top (y = T + 1),
+   #555555 right (x = R − 2) and bottom (y = B − 2). Health then
+   draws its text in white at (R − 4 − StringWidth, B − 3), clipped
+   to the trough rect: `%d of %d` (CODE 3 @8740: value / 10, max /
+   10) when value mod 10 is 0, else `%d.%d of %d` (CODE 3 @8750:
+   value / 10, value mod 10, max / 10). A full bar shows no text.
+4. If f ≥ 2, the fill (L + 2, T + 2, L + f − 1, B − 2) is painted
+   with `qd.gray` in the light colour on the dark one, then edged:
+   light left (x = L + 1) and top (y = T + 1), dark right (x = L + f
+   − 1) and bottom (y = B − 2).
+
+| bar | light on dark | value / max | text |
+|---|---|---|---|
+| Health | #FF6666 on #DD0000; #66CC66 on #00BB00 while poisoned (`+$13E` ≠ 0) | `+$60` / `+$62` | yes |
+| Power | #6666FF on #0000DD | `+$194` / the crystal’s word 2; 0 / 0 with none | none (CODE 3 @7640 passes 0) |
+
+These are A5 `-$6F8` entries +$1E, +$24, +$4E, +$60, +$6C, +$72,
++$84 and +$90, which JT 261 does not change. A value change redraws
+steps 2–4 only. The crystal name is right-aligned to x 232 on
+baseline 62, grey #878787 when `+$194` differs from the crystal’s
+word 2 (CODE 3 @6988).
+
+**Rows (CODE 3 @8762).** Row r is the band (0, 73 + 13r, 223, 85 +
+13r) less the scroll, pen at (4, 83 + 13r) (CODE 3 @19266, header
+68). There are 4 rows, plus n + 2 when n proficiencies have a rank
+(CODE 3 @6626):
+
+| row | holds |
+|---|---|
+| 0 | heading STR# 2013[2]: band painted black, text in `srcXor` (white on black) |
+| 1–3 | the Progress sentence; each redraws the whole box, `_TETextBox` left-justified in (4, 86, 223, 128) less the scroll: row 1’s band from the pen, 30 pixels taller |
+| 4 | blank |
+| 5 | heading STR# 2013[3], as row 0 |
+| 6 + i | the i-th proficiency with a nonzero rank, in `+$66` order (CODE 3 @9462, k = row − 6): STR# 2006 name at the pen, STR# 2007[rank − 1] right-aligned to x 219; odd i on a #DDDDDD band |
+
+JT 109 (CODE 3 @7708) redraws row 6 + i when a rank rises; when the
+new rank is 1 it first opens a row there (CODE 3 @19464).
+
+**Progress sentence.** STR# 2013[4] (level `+$84` ≥ 0) or [5]
+(below 0) with abs(h / 10), abs(h mod 10) (h = level `+$84`, tenths
+of a metre, truncated before `abs`), points `+$0A`, 41, then the
+treasure t = `+$0C` (units of $100): below 10,000, t / 10, t mod 10
+and `K`; otherwise t / 10,000, t mod 10,000 and `M`. The second
+treasure `%d` is that remainder, unpadded: t = 10,050 ($1,005,000)
+shows `$1.50M`.
+
+The **clock** is on the **Messages** window, not the player window:
+JT 113 (CODE 3 @10374), port `-$158E` (5518). It erases the header
+line (row −1 of CODE 3 @19266: x 4 to 4 left of the MAP button, y 4
+to 16) and, only while the Digital Watch is worn (player `+$133`),
+draws at (4, 14) the format at CODE 3 @10700, `%s, %02d%02d
+(%d:%02d %s)`. With S = player `+$06` + 1,342,800 ticks (6 h 13 min):
+
+- day = STR# 2009[(S / 5,184,000) mod 7], Sunday to Saturday;
+- h = (S mod 5,184,000) / 216,000 and m = (S mod 216,000) / 3,600;
+- the arguments are day, h, m, h mod 12 (12 for 0), m, then `AM`
+  for h < 12, else `PM`.
+
+So `+$06` = 0 reads `Sunday, 0613 (6:13 AM)`. The code adds `$113190`
+(5 h 13 min), shows the hour after the one it computes (0 after 23)
+and takes the day from that sum plus `$34BC0` (one hour); the result
+is the same. It redraws when `+$06` is a minute (3,600 ticks) past
+the minute it last drew, kept at A5 `-$8E4` (CODE 7 @13368), when
+the watch is put on or off (CODE 6 @2628), and on each Messages
+update.
 
 ### Inventory window
 
@@ -5379,7 +6099,20 @@ fixed width of 238; the Messages window may be 250 to 400 wide
 
 Append is JT 112 @10276 into a 20 × 80 ring, a 1,600-byte handle at
 A5 `-$1680` (5760), with the index at `-$167C` (5756). Row r shows
-entry (index + r) mod 20, so the top row is the oldest message. Every JT 112 feed:
+entry (index + r) mod 20, so the top row is the oldest message.
+
+JT 112 copies the C string into the slot at the index with `strcpy`
+(JT 342) and makes it a Pascal string in place (JT 71); nothing
+stops it at 79 characters, so a longer line would run into the next
+slot. No message the game posts is longer than 61 (STR# 2005[18]
+with the longest level name). Then the index becomes (index + 1)
+mod 20, the list scrolls to its end (CODE 3 @19104 with 32,000,
+clamped by the scroll bar) and up one 13-pixel row (CODE 3 @19822),
+drawing the new line in the bottom row. Row r’s text is at (4, 35 +
+13r) less the scroll. Opening the game windows empties all 20 slots
+and sets the index to 0 (CODE 3 @9648).
+
+Every JT 112 feed:
 STR# **2002**, **2005** (indices 0–19), **2015** (the on/off
 item-name suffixes), **2018**, plus
 six **C-strings** in JT 78 (credits). 2000/2001 appear only as
@@ -5402,10 +6135,10 @@ Dumps and assemblers: `out/PANEL_STRINGS.md`.
 | 1 | heading Health | STR# 2013[0] | none | JT 271 + `_DrawString` |
 | 2 | health bar + text | player `+$60` / `+$62` | bar = raw pair; text both `/10` | rem(current/10)==0 → CODE 3 @8740 `%d of %d`; else CODE 3 @8750 `%d.%d of %d`. Zero → `0 of N` |
 | 3 | heading Power | STR# 2013[1] | none | JT 271 |
-| 4 | power bar + text | `+$194` vs crystal w2 via `+$192` | same @7964 as health; `+$192==$FF` → 0/0 | same CODE 3 @8740 / @8750 |
+| 4 | power bar | `+$194` vs crystal w2 via `+$192` | same @7964 as health; `+$192` = `$FFFF` → 0/0 | no text (CODE 3 @7640 passes 0) |
 | 5 | crystal name | slot `+$192` | none | STR# 2000 via JT 209; rect 130,52,232,64 |
 | 6 | heading Progress | STR# 2013[2] | none | JT 271 when @8762 `d7==0` |
-| 7 | Progress body | level `-$1A82+$84`; player `+$0A`; player `+$0C` | height `/10` abs, sign picks sentence; score raw; treasure `<10000` → `/10`+`K` else `/10000`+`M` | **one** of STR# 2013[4] or [5]; `_TETextBox` one paragraph. Zero → `0.0m above` / `0 of 41` / `$0.0K` |
+| 7 | Progress body | level `-$1A82+$84`; player `+$0A`; player `+$0C` | height `/10` abs, sign picks sentence; score raw; treasure `<10000` → `/10`, `mod 10`, `K` else `/10000`, `mod 10000`, `M` | **one** of STR# 2013[4] or [5]; `_TETextBox` one paragraph. Zero → `0.0m above` / `0 of 41` / `$0.0K` |
 | 8 | heading Weapon Proficiencies | STR# 2013[3] | none | JT 271 |
 | 9 | proficiency rows | `+$66` stride 6, skip rank 0, ≤7, row index @9396 | rank index − 1 | STR# 2006[i] then STR# 2007[rank−1]; no glue; rank `_DrawString` at `right−4−StringWidth` |
 
@@ -5425,7 +6158,7 @@ Dumps and assemblers: `out/PANEL_STRINGS.md`.
 | # | element | source | arithmetic | format |
 |---|---|---|---|---|
 | 1 | window title | STR# 2012[1] | none | `Messages` |
-| 2 | clock | player `+$06` | `+$113190` (5h13m); day `$4F1A00`; hour `$34BC0`; min `$E10`; display hour `d7+1` | `%s, %02d%02d (%d:%02d %s)` CODE 3 @10700 + STR# 2009 + `AM`/`PM`. `+$06=0` → `Sunday, 0613 (6:13 AM)` |
+| 2 | clock | player `+$06`; drawn only with the watch (`+$133`) | S = `+$06` + 1,342,800; day (S / 5,184,000) mod 7; h = (S mod 5,184,000) / 216,000; m = (S mod 216,000) / 3,600 | `%s, %02d%02d (%d:%02d %s)` CODE 3 @10700: day, h, m, h mod 12 (12 for 0), m, `AM`/`PM`. `+$06=0` → `Sunday, 0613 (6:13 AM)` |
 | 3 | ring | JT 112 | 20×80 at `-$1680` | STR# 2002, 2005[0–19], 2015, 2018, JT 78 C-strings |
 | 4 | buttons | STR# 2010 | laid out from the right edge | [0] `REST` [1] `SEARCH` [2] `MAP`; shown as `MAP SEARCH REST`; rects from CODE 3 @21536 |
 
@@ -5449,8 +6182,8 @@ so the emulator does not check them):
   to `floor(sqrt((FreeMem − 1,703,700) × 4 / 3))` rounded down to 16:
   the largest 4:3 8-bit picture that fits in the memory left above a
   1.7 MB reserve. The screen edges limit it too, rounded to 16 across
-  and 12 down. The new window is opened at that size or the screen’s,
-  whichever is smaller.
+  and 12 down. A new View opens at its default or saved rect, cut to this limit
+  when the limit is narrower (CODE 3 @13488).
 - **The zoom box (CODE 3 @12272 → CODE 3 @15474)** uses `_ZoomWindow`, which does
   not snap to 4:3.
 - **After any resize**, JT 299 (CODE 9 @1172) reallocates the frame and JT 138
@@ -5619,21 +6352,35 @@ it; a click elsewhere beeps.
 
 #### Statistics (DLOG 2004)
 
-JT 87 shows it after a won game (from JT 143) and for the CARNAGE
+JT 87 shows it after every ending (from JT 143 for endings 3 and 5, from CODE 2 @6420 for the others) and for the CARNAGE
 code. Its filter (CODE 2 @16228) redraws four boxes on each update
-event in font 1, size 9. Each box gets labels (left) and values
-(right-aligned in a column of 120, 50, 50 or 40 pixels; CODE 2 @16488,
-`TETextBox`):
+event in font 1, size 9. Each box is a DITL 2019 user item (2 Body Count, 4 Accuracy, 6
+Score, 8 Damage) inset by 8 (CODE 2 @16488): the values go in with
+`_TETextBox` right-justified across the whole inset rect, the labels
+left-justified in the same rect with its right edge pulled in by 120
+(Accuracy), 50 (Body Count, Damage) or 40 (Score). Lines pair up by
+`\r`. Drawn in the order Accuracy, Body Count, Damage, Score:
 
 - **Body Count** (JT 247, CODE 7 @3954): one line per creature type
   with kills (player `+$EA + 4 × type`), STR# 2001 name and count,
   skipping types 8, 9 and 14; then STR# 2017[6] and the total.
-- **Accuracy** (JT 260; see **Weapon fire**).
+  The total leaves them out too. Type 13 has no name but is listed.
+- **Accuracy** (JT 260, CODE 7 @18024): for each `-$810` weapon
+  entry k = 0…4 that fired (`+$C2`[k] ≠ 0), its bare STR# 2000 name
+  and `%d%% (%d/%d)`: hits × 100 / shots, hits `+$D6`[k], shots.
+  If anything fired, then STR# 2017[7] and `%d%%`, the overall
+  accuracy Σhits × 100 / Σshots (truncated), which the Accuracy
+  Bonus uses. With no shots the box is empty and the accuracy 0.
 - **Damage** (CODE 2 @16600): Damage Inflicted = player `+$BE / 3`, Damage
   Taken = `+$BA`; if any damage was taken, Damage Ratio =
   `(+$BE × 100 / 3) / +$BA` shown as `%d.%02d`.
+  Only JT 237 writes `+$BA` (CODE 6 @8894): each hit on a living
+  player adds its amount (0 counts as 1) unless the Pale Violet
+  shield takes it, before HP is clamped at 0, so the killing blow
+  counts in full.
 - **Score** (CODE 2 @16860), from the points `+$0A`:
-  - Carnage Bonus = body count / 250.
+  - Carnage Bonus = the Body Count total / 250 (types 8, 9 and 14
+    excluded).
   - Accuracy Bonus = 0 below 60 % overall accuracy, else
     `(accuracy − 40) / 10`. The label says “+1 per 10% over 40%”,
     but 40–59 % earns nothing and 60 % jumps straight to +2.
@@ -6161,13 +6908,13 @@ The active-creature list, projectiles, crystals and proficiency slots.
 | CODE 7 @11914 |  | `constrain_player_step` | Constrains the player’s step from old to new: blocked cells first (@11560). Then the void keep-out in the new cell: within 409 ($199) of an edge whose neighbour is void (nibble 0), that coordinate is clamped to $199 or $266 (614); near a corner where neither face is void but the diagonal cell is, the point is moved onto the 45° line cutting 409 off that corner. Last, with A5 -$1BCA set, @3242 can put the old position back. Called by @9982. |
 | CODE 7 @13632 |  | `auto_pickup` | Auto-pickup when the player enters a cell (JT 250): takes every t1 item on it whose object flags & 7 are non-zero (JT 216), with sound 10330, the rows inserted (JT 100) and ALRT 2008 the first time (player +$14C bit 0, JT 75). Then walks the cell’s object chain and posts one line per object: STR# 2005[12] “You see a dead %s.” for a body (@3358), or STR# 2002[i] for a sprite in the 18 × 10-byte table at A5 -$9A0 (selector, first frame, frame count). |
 | CODE 7 @15940 | 255 | `ready_weapon_hands` | The readied weapon’s hands shape selector (weapon table w2; .256 128 + w2) for the shape loader. |
-| CODE 7 @16002 |  | `discharge_crystal` | Fires the readied crystal (player +$192) when the latch (JT 10) is set and it is full (+$194 = its word 2). Each discharge adds the crystal record’s +$C (A5 -$870) to word 2; past +$A + +$E × +$C it shatters instead (10310, STR# 2005[10]) and leaves the inventory. The Yellow Crystal (64) talks to the dead (JT 234); the rest run @19054 and the hitscan (@2002, class +2, mode +4). Charge goes to 0; a discharge that does nothing, except from 68 or 69, plays 10312 and STR# 2005[11]. |
+| CODE 7 @16002 |  | `discharge_crystal` | Fires the readied crystal (player +$192) when the latch (JT 10) is set and it is full (+$194 = its word 2). Each discharge adds the crystal record’s +$C (A5 -$870) to word 2; past +$A + +$E × +$C it shatters instead (10310, STR# 2005[10]) and leaves the inventory; never when +$C is 0, so the Yellow never shatters (CODE 7 @16100–@16132). The Yellow Crystal (64) talks to the dead (JT 234); the rest run @19054 and the hitscan (@2002, class +2, mode +4). Charge goes to 0. If no creature took the hit (the hitscan, or JT 234 for the Yellow, returned false), it plays 10312 and posts STR# 2005[11] “The crystal discharged, but nothing happened!”. The Violet (68) and Green (69) never do. An immune creature still takes a crystal hit, for 0. |
 | CODE 7 @17102 | 256 | `weapon_overlay_frame` | Shape descriptor for the weapon overlay: the readied weapon’s record (@18620), frame by state +$19C: idle w10, firing w12 + column +$19E, reloading w11; LEFT (+$51) adds 1 to idle and reload and w13 to firing (the mirrored tiles). Returns $C000 \| (w2 & 63) << 7 \| frame. Called by draw\_weapon\_overlay (CODE 5 @17892). |
 | CODE 7 @17466 |  | `crystal_damage_roll` | Damage for the readied crystal: crystal table +6 + random % +8, the record found by id in 6 x 16 bytes at A5 -$870. |
 | CODE 7 @17820 | 258 | `crystal_full_charge` | Crystal table +$A, stored by create\_world\_item as a new crystal’s word 2 (charge threshold). |
 | CODE 7 @17868 | 259 | `weapon_hotkey` | Weapon hotkeys, from the typed-key handler (CODE 3 @14266): finds the weapon record (A5 -$810) whose w3 is the character typed; unless that weapon is already readied (+$198), finds its item id among the inventory’s top-level records (JT 224 with 1, no descent) and uses it (JT 221, JT 214), redrawing its row (JT 104) when Use returns −19. Only the first match counts. |
 | CODE 7 @18376 |  | `shot_class` | Event class of the readied weapon’s shots, for the hitscan: $80 for the AK-47 (49) loaded with a SABOT magazine (55) and for the M-79 (50) with a 40mm HE (58) or Projectile (60) cartridge; $40 for everything else, the Fragmentation cartridge (59) included. The magazine is the weapon’s child (word 2). |
-| CODE 7 @18510 |  | `shot_mode` | Hitscan mode for the readied weapon (the switch in @2002): 4 for the Survival Knife (45: centre column, reach under 853); 2 for the M-79 (50) with a Fragmentation cartridge (59): every creature in the wider column; 0 for everything else: the first creature in the centre column that takes the hit. |
+| CODE 7 @18510 |  | `shot_mode` | Hitscan mode for the readied weapon (the switch in @2002; see **Hitscan modes**). 0 if the weapon’s word 2 is $FFFF. Otherwise 4 for the Survival Knife (45), 2 for the M-79 (50) whose child is a Fragmentation cartridge (59), and 0 for everything else. The starting knife’s word 2 is 0 (`dpin` 128), so it gets 4. |
 | CODE 7 @18992 |  | `weapon_proficiency_slot` | Proficiency slot (weapon table w1, STR# 2006 index) for a weapon id; ids not in the table fall off returning 4 (the M-16 slot). |
 
 ### CODE 8 helpers
@@ -6480,7 +7227,7 @@ pixel pointer. `tools/doc_coverage.py` counts neither as a global.
 | The L0 packed list shrinks when a floor item is taken | AAA/AAB file and the mid-game save both have the same 85 L0 records. Pickup appends inventory only. |
 | `save_AAA` / `save_AAB` are two standalone save files | PID 2.0 wrote both names into one `Saved Games` file (276564). |
 | The 25 blocks of live world state begin at file offset 39,392 | The **claim** (live world state, 25 × 9,112) is correct. The **offset** is not: homes start at 30,540 (`index * $2398 + $774C`). 39,392 is 8,852 bytes late. |
-| `dpin` 128’s purpose is unknown / Semmler’s item-template guess / “2,876 records of 80 bytes” | CODE 2 @9262 writes it into a new save (FSWrite 28,760 + 2,876 @ pos 8 + 227,800 from offset 2,876) and releases the handle. Layout is a 2,876-byte header plus 25 world-state blocks. |
+| `dpin` 128’s purpose is unknown / Semmler’s item-template guess / “2,876 records of 80 bytes” | CODE 2 @9262 writes it into a new save (FSWrite 28,760 at 1,780, 2,876 at record 8 = 24,788, 227,800 from offset 2,876 at 30,540) and releases the handle. Layout is a 2,876-byte header plus 25 world-state blocks. |
 | The 2,876-byte player stride is inferred and suspect | **Confirmed**, not inferred. Player record `k` is at `k*2876`. 2,876 is the player-record stride; 9,112 is per-save file growth. They are unrelated. |
 | `+0x090C` is the level the game loads | **INERT.** Confirmed in game: writing it does nothing. Load-path dungeon is `+0x0748` → A5 `-$1AD8`. |
 | `+0x0918` / `+0x091A` are the position the game loads | **INERT.** Confirmed in game. Live X/Y are `+0x074A` / `+0x074E`. |
@@ -6527,7 +7274,7 @@ pixel pointer. `tools/doc_coverage.py` counts neither as a global.
 | The cell walk (CODE 5 @12052) is an unbounded BFS, visited bitset at A5 `-$2EA` | It only queues cells inside the view triangle's rows (JT 195), bars stepping back, and keeps the bitset on its own stack frame (`-$2EA(A6)`). `check_claims.py renderer`. |
 | Index 2 transparency comes from the shade table's alpha | The load remap (CODE 5 @3670) turns the header `+$12` index (2) into texel 0, which the drawers skip. |
 | The player has a collision radius against the door leaf | The mover contains no radius and no `(1024 − position)` term. JT 161 is `position > $200` (512) (`bgt`, so 513+) or `command == 2`. |
-| A5 `-$1BCA` (7114) is runtime state | It is not. DATAINIT 1, no writer. **Hardcode 1.** A port **must run** the SET branches (they always run in the original): creature proximity revert CODE 7 @3242, JT 164 path CODE 4 @4348. Opposite of `-$1BCC`. (CODE 1 @940 tests `-$1BCC`, not this flag.) |
+| A5 `-$1BCA` (7114) is runtime state | It is not. DATAINIT 1, no writer. **Hardcode 1.** A port **must run** the SET branches (they always run in the original): creature proximity revert CODE 7 @3242, JT 242 draw wake CODE 7 @190, JT 130 light radius CODE 3 @14134, JT 134 goggles flag and object mask CODE 3 @14964. Opposite of `-$1BCC`. (CODE 1 @940 and CODE 4 @4348 test `-$1BCC`, not this flag; CODE 4 @4348's dead branch would put the Violet Crystal back on every Labyrinth load.) |
 | A5 `-$1BCC` (7116) is runtime state | It is not. DATAINIT 0, no writer. **Hardcode 0.** A port **must omit** the CLEAR branch (JT 239 returning `view+$14` (20) = 5) — it is unreachable. Opposite of `-$1BCA`. |
 | GPU affine-per-triangle reproduces the engine’s affine-per-column texture mapping | Refuted in game: near walls smear. The supporting measurement used symmetric test cases whose errors cancelled at the sampled midpoint. A triangle interpolator cannot reproduce per-column `u`. |
 | Eye height and FOV were fitted to screenshots | Both are derived from the code arithmetic (floor −614, ceiling +409; `tan(HFOV/2) = 0.8`, `tan(VFOV/2) = 0.6`). |

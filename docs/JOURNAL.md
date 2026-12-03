@@ -1256,3 +1256,31 @@ were run. Reports live under `reference/docs/`.
     palette (`level_lut_arrays`); 47 of the 51 pairs other than
     resource 128 changed. Resource 128 gets one LUT per level, because
     its chrome run shows each level's fade colours.
+- **2026-12-03 (port gaps 34–63)** — The rest of `docs/PORT_GAPS.md`
+  was settled the same day by reading the code: movement and
+  collision, the world tick and entering a cell, doors and triggers,
+  creatures, weapons, the interface, the endings, the Labyrinth, the
+  corpse word match, DATAINIT and a new save file. Each finding that
+  said FORMAT was wrong was checked in the disassembly or the data
+  before it went in. Nothing new was run in the emulator.
+  - FORMAT was wrong on: the north-east and south-west corner lines
+    (`x − y = 615`, not `x + y`); creature states 0 and 1 (0 walks
+    with `+$28`, 1 stands with `+$22`); the projection's rounding
+    (each product is shifted before the add, CODE 4 @168–@250); the
+    catalog fields `+$3B`, `+$4E`, `+$56`, `+$58`, `+$5A` (missile
+    fields); respawn (one weighted pick, exactly R cells out, no cap
+    of 12); the level 24 waves ((14,16) is skipped but counted); the
+    wake (it runs before every cull, so an unseen Invisible Wraith
+    wakes); the window layout (20 pixels lower on the main screen,
+    for the menu bar); the statistics (after every ending, not only a
+    win); `dpin` 128's writes (four, the file is 258,340 bytes);
+    TURBO (it doubles the whole world tick); and the `-$1BCA` rows
+    (CODE 4 @4348 tests `-$1BCC`).
+  - New: the order of the world tick and of entering a cell; the key
+    order in one VBL; door end conditions; items a trigger makes
+    (flags 7, cell centre, taken on a later entry); the missile
+    record and its delayed hit on the player; attack gates; pain,
+    death and the death splash; damage depth; the five hitscan
+    modes; the empty-gun path; promotion; the bars, rows and
+    Progress text; the clock; the Labyrinth's pass 2 (it reproduces
+    all 1,984 edge words of the shipped L13).

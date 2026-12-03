@@ -149,3 +149,21 @@ shows the statistics dialog at any time.
       jambs down both sides, as the column reading gives. All walls go
       through the same drawer, so the bricks stand on end in the game
       too.
+
+## From port gaps 34–63 (3 December 2026)
+
+- [ ] **The Nuclear Device** (L17 (29,11)). Stepping on the cell
+      posts “You see the Nuclear Device.” but should **not** take it.
+      It is taken when you step off and back on, or by Search
+      (FORMAT **Entering a cell (JT 250)**).
+- [ ] **Invisible Wraiths wake unseen.** Without the Infra-Red
+      Goggles, a Wraith within reach of your light (3 cells, 5 with
+      the flashlight) should still wake and come for you, even behind
+      a closed door (FORMAT **Wake by drawing**).
+- [ ] **After any ending**, won or lost, the statistics dialog should
+      show, then the Saved Games screen, with no save prompt and no
+      death alert (FORMAT **Escape and the six endings**).
+- [ ] **Creatures stand when blocked.** A creature that can't move
+      toward you (a wall or another creature in the way) should show
+      its standing frame, facing you, and attack twice as often as
+      one that is walking (FORMAT **States 0 and 1**).

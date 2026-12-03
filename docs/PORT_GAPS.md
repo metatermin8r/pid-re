@@ -5,9 +5,10 @@ would have to guess. The port (`Pathways-Into-Darkness-Source`) may
 not use decompiled code, so each of these is settled here, against
 the original's code, and then written into FORMAT.
 
-**Status (3 December 2026).** Items 1–33 are settled against the
+**Status (3 December 2026).** All 63 items are settled against the
 code and written into FORMAT; each ends with an arrow naming the
-FORMAT section. Items 34–63 are open.
+FORMAT section. Items 34–63 were settled by reading the code; most
+are not yet checked by running it.
 
 Sources: the port session's list (marked **port**), and a read of
 all of FORMAT on 3 December 2026. Line numbers are FORMAT's at commit
@@ -237,15 +238,18 @@ simple once the code is read.
     then tests the step from the old position (`+$56`). Both facts
     are only in the Helper index. Also missing: how often JT 248 runs
     per VBL. **Blocks.**
+   → Settled: **When the step is tested** under **Player movement**. The VBL moves the player and tests nothing; JT 248 tests one move per tick, covering 2 to 14 VBL steps.
 35. **Key order within one VBL.** L3164–3165. The order of all 26
     key-table entries; turn before or after the move; same action on
     two keys; forward plus back; whether forward and strafe are
     separate JT 145 calls. Cites CODE 1 @998, @1070–@1606, A5
     `-$1B98`. **Blocks.**
+   → Settled: **One VBL’s keys** and the key table under **Player movement** (checked by `check_claims.py keys`).
 36. **45° corner keep-out.** L3239–3242. When it applies, how the
     point is moved (which axis, rounding), the line forms for
     north-east and south-west. Also "the step moves closer" in the
     @3242 revert (L3247): strict comparison? **Blocks.**
+   → Settled: **Void keep-out** and **Creature revert** under **Player movement**. FORMAT had the north-east and south-west lines as `x + y`; they are `x − y = 615` and `y − x = 615`.
 
 ## 4. The world tick, doors and triggers
 
@@ -257,24 +261,30 @@ simple once the code is read.
     - Whether the tick runs when JT 8 returns 0.
 
     Cite CODE 7 @9242. **Blocks** every system.
+   → Settled: **The world tick (JT 248)**. TURBO doubles the whole tick, not only the fire rate.
 38. **Order of steps on entering a cell** (JT 250, CODE 7 @9670).
     L611, L3639–3641, L3895–3896. The order of the automap mark, the
     trigger, the level change, auto-pickup, creature range, respawn
     and first-time alerts. It decides the order of the messages, and
     whether an item a trigger creates is taken on the same step.
     **Blocks.**
+   → Settled: **Entering a cell (JT 250)**. A trigger's item is not taken on the step that makes it; trigger 130 has no case.
 39. **Door ticker end conditions.** L505–507. Does command 1 clamp at
     0? Does the command reset to 0 on arrival? Cites CODE 7 @15230,
     @15270–@15280. **Blocks.**
+   → Settled: the ticker paragraph under **Doors**.
 40. **Key doors.** L555–559. Is the key looked for only at the top of
     the inventory or inside bags too? Does @14142 check that a
     neighbour is a door before passing its `type_addl`? **Blocks.**
+   → Settled: mechanism 1 under **Doors**. Keys count inside closed containers; L18 (8,9) and (14,13) each open two doors.
 41. **Items a trigger creates.** L3413–3415, L3529–3531,
     L3596–3599: the object flags and in-cell position JT 168 (CODE 4
     @5570) gives the Nuclear Device, the Alien Gemstone and the Violet
     Crystal. The flags decide auto-pickup or Search-only. **Blocks.**
+   → Settled: **Items the game makes** under **Pickup, drop and Search**. Flags `$0007`, cell centre: auto-pickup, on a later entry.
 42. **Object flags `$2000` and bits 4–7** (L1552). Tested, never
     explained. **Blocks** if a reachable path reads them.
+   → Settled: the flags row of the object table, and **Projectiles** (`$2000` delays a missile's hit on the player).
 
 ## 5. Creatures
 
@@ -289,6 +299,7 @@ simple once the code is read.
     - What `+$3B`, `+$4E` and `+$56` do.
 
     **Blocks.**
+   → Settled: **States 0 and 1**, **Gates**, **Sight ray** under **Creature AI**. FORMAT had states 0 and 1 swapped: 0 walks (`+$28`), 1 stands (`+$22`).
 44. **Pain and death.** L4327–4334, L4432–4441, L4599.
     - The pain timer's start value.
     - When the pain roll happens.
@@ -298,9 +309,11 @@ simple once the code is read.
       frame shows.
 
     **Blocks.**
+   → Settled: **Pain**, **Death** and **Class `$20`** under **Death and respawn**.
 45. **Death-proximity splash** (L4330, `+$12`, JT 237). What triggers
     it (distance metric, threshold), what `+$12` is, when it fires.
     It damages the player. **Blocks.**
+   → Settled: **Death splash**. It fires at the killing hit, within 768 octile.
 46. **Creature projectiles.** L4237–4243.
     - Is damage rolled at launch or at impact?
     - The 16-byte record layout.
@@ -309,6 +322,7 @@ simple once the code is read.
     - How the step (CODE 7 @354) applies the void and pillar stop.
 
     **Blocks.**
+   → Settled: **Projectiles**. Damage is rolled at impact.
 47. **Respawn.** L4605–4610.
     - One RNG draw per slot or per call.
     - Slot order, and whether more than one slot can spawn per call.
@@ -318,6 +332,7 @@ simple once the code is read.
     - How flag 0 and flag 1 differ.
 
     Runs on every step. **Blocks.**
+   → Settled: the respawn paragraph. One roll, a weighted pick of one slot, placed exactly R cells out; 12 is the active list, not a respawn cap.
 48. **Level 24 waves.** L3503–3505, L3520–3521.
     - Which of the 29 cells get the 10–19 creatures, in what order,
       and at which point.
@@ -325,9 +340,11 @@ simple once the code is read.
     - What "fewer than two remain" counts.
 
     **Blocks.**
+   → Settled: the level 24 waves. (14,16) is skipped but counted, so waves of 13 or more place one fewer.
 49. **Draw wake order** (L3382, JT 242). Before or after the object
     mask, the near clip and the screen cull? It decides whether an
     Invisible Wraith wakes without the goggles. **Minor.**
+   → Settled: **Wake by drawing**. JT 242 runs before every cull, so an unseen Invisible Wraith wakes.
 
 ## 6. Weapons
 
@@ -335,10 +352,12 @@ simple once the code is read.
     distance >> 10`. Which distance (span depth, Euclidean, octile),
     measured from where (`+$56` or the shaken view)? The same applies
     to the knife's 853 reach. **Blocks.**
+   → Settled: **Depth** under **Damage**. The distance is the target's span depth from the last frame drawn; FORMAT's projection rounding was wrong (each product is shifted before the add).
 51. **Crystal hitscan modes.** L4131–4147. The crystal table uses
     modes 1 and 3; `shot_mode` (L5581) defines only 0, 2 and 4.
     Missing: the Violet crystal's column width, and what "a discharge
     that does nothing" means. **Blocks.**
+   → Settled: **Hitscan modes** under **Fire path**.
 52. **Empty gun.** L4072–4082.
     - Does the rest of the fire step run on a click?
     - Can a later press retry autoload?
@@ -346,8 +365,10 @@ simple once the code is read.
     - What does "end the animation" write?
 
     **Blocks.**
+   → Settled: **Empty gun** under **Fire path**.
 53. **Proficiency promotion** (L1951–1956). `>=` or `>`, and the rank a
     first hit below the lower threshold writes. **Minor.**
+   → Settled: **Promotion** under **Weapon proficiencies**.
 
 ## 7. Interface and endgame
 
@@ -360,6 +381,7 @@ simple once the code is read.
     - Which row holds what: L1946 and L5390 disagree.
 
     **Blocks.**
+   → Settled: **Bars**, **Rows** and **Progress sentence** under the player window. Power draws no text; rows 6 and up are the proficiencies.
 55. **Statistics screen.** L5042–5049.
     - The Accuracy box's rows and format.
     - How overall accuracy is computed.
@@ -367,22 +389,29 @@ simple once the code is read.
     - Whether the Carnage count includes types 8, 9 and 14.
 
     **Blocks.**
+   → Settled: **Statistics (DLOG 2004)**. Types 8, 9 and 14 are left out of the Carnage total.
 56. **After an ending.** L3437–3451. What follows each ending (does
     the game go on, close, or show the death alert; where JT 143
     comes in), and whether the time comparisons are strict.
     **Blocks.**
+   → Settled: **Escape and the six endings**. Every ending closes the game, shows the statistics and opens Saved Games; nothing is saved.
 57. **Default window rectangles** (L4682–4696, L4859–4864). Only the
     640 × 480 result is given; the formula from the screen size and
     the `cmpi.l #$200` width test are not. **Minor.**
+   → Settled: the window layout. FORMAT's 640 × 480 table left out the menu bar (20 pixels on the main screen).
 58. **Messages clock** (L4736–4739, L4839). The 12-hour conversion and
     the day-name index. **Minor.**
+   → Settled: the clock paragraph. It shows only while the Digital Watch is worn.
 59. **Messages ring** (L4791–4793). Are lines over 79 characters cut?
     Does an append scroll to the newest line? **Minor.**
+   → Settled: the Messages ring paragraph.
 60. **Labyrinth pass 2** (L3574–3586, "not modelled"). Cell order and
     range; the tables at A5 `-$1A7E` and `-$1832` are not listed.
     **Minor.**
+   → Settled: step 3 of **The Labyrinth generator**. Pass 2 rewrites only edge words; it reproduces all 1,984 edge words of the shipped L13.
 61. **Corpse word matching** (L900–905). Which run wins when two
     common runs are equally long. **Minor.**
+   → Settled: step 4 of **Matching what the player types (op 3)**. The earliest equal run wins.
 
 ## 8. Data files and saves
 
@@ -392,7 +421,9 @@ simple once the code is read.
     fresh bytes; 14- and 21-bit values are big-endian. Tables FORMAT
     never lists can only come from this expander. Cites CODE 11 @94,
     @190. **Blocks.**
+   → Settled: **Packing format**. The skip is `(byte & $F0) >> 3`; `tools/expand_datainit.py` was right.
 63. **A new Saved Games file** (L766–777). Where the three writes
     land, the source of the second, and the initial header; the sizes
     add up to 259,436, not 258,340. Cite CODE 2 @9262. **Minor** for
     play; **blocks** a byte-compatible save.
+   → Settled: **`dpin` 128**. Four writes; the file is 258,340 bytes.

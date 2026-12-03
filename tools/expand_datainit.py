@@ -91,7 +91,7 @@ def uncompress(src: bytes, dest_size: int) -> tuple[bytearray, dict]:
 
     Control byte:
       low nibble  = copy count; 0 → get_rl (0 terminates); else nibble*2
-      high nibble = skip count; 0 → get_rl; else nibble>>3
+      high nibble = skip count; 0 → get_rl; else (byte & $F0) >> 3, twice the nibble
     Then: A1 += skip; copy `count` literals; repeat that pair d3 times.
     d3 starts at 1 each control (`76 01` @106) and is replaced only by
     a $F0..$FF get_rl. Gaps stay zero from the prior ZEROBUFFER.
