@@ -1284,3 +1284,27 @@ were run. Reports live under `reference/docs/`.
     modes; the empty-gun path; promotion; the bars, rows and
     Progress text; the clock; the Labyrinth's pass 2 (it reproduces
     all 1,984 edge words of the shipped L13).
+- **2026-12-05 (port gaps 64–70)** — The port found seven more
+  places it could not write from FORMAT; all were settled by reading
+  the code and written in as rules (`docs/PORT_GAPS.md` §9). Nothing
+  was run in the emulator; the parts only play can show are in
+  `docs/PLAYTEST.md` under “From port gaps 64–69”.
+  - FORMAT was wrong on: the dialog banner (JT 73 draws a 30-pixel
+    band and the wordmark on every dialog that uses the standard
+    filter, except Saved Games, which clears the callback); sound
+    10245 (once per level change, for teleport types 2 and 3 only,
+    not twice); the swarm timer (`+$142` is kept on arrival at 16 and
+    17); digits (only main-row digits go to JT 259; keypad keys are
+    skipped); typed codes (the matcher sees only control characters,
+    so codes are typed with Control held); and the rest dialog's
+    palette (JT 187 copies 15 fade entries into 106–120).
+  - New: crystal charging (`+$194` grows by the raw delta, by ring);
+    Rest end to end (refusals, DITL 2000, the striped bar, JT 249's
+    wake, respawn, 420 sub-steps and heal of `(max HP + 3) / 6` per
+    full step); **Changing level** (JT 80's two paths, messages,
+    facing, save and read order); the message beep (only Search's
+    nothing-found line); the six New Game lines; the Speak picture
+    (the first corpse in the player's cell, fitted into DITL 2002
+    item 3); and the Labyrinth's creature step, which runs before
+    decoration — the stored level 13 has its decoration but not its
+    creatures, as the port's generator test found.

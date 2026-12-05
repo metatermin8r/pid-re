@@ -6,7 +6,8 @@ note what you saw instead, and the docs will be updated. Section
 names refer to `docs/FORMAT.md`.
 
 Two typed codes make most of this quick to reach (type them in the
-game; see **Typed codes**). **ANYWHERE** lets you save anywhere but
+View with the Control key held, the code reads only control
+characters; see **Typed codes**). **ANYWHERE** lets you save anywhere but
 levels 13 and 24, so you can set up a test and reload it. **CARNAGE**
 shows the statistics dialog at any time.
 
@@ -167,3 +168,44 @@ shows the statistics dialog at any time.
       toward you (a wall or another creature in the way) should show
       its standing frame, facing you, and attack twice as often as
       one that is walking (FORMAT **States 0 and 1**).
+
+## From port gaps 64–69 (5 December 2026)
+
+- [ ] **Typed codes need Control.** In the View, hold Control and type
+      CARNAGE: the statistics dialog opens. Typed without Control,
+      the R opens Rest instead (FORMAT **Typed codes**).
+- [ ] **Crystal charge.** Ready a crystal: the Power bar fills steadily
+      and the crystal's name turns from grey to its colour when full.
+      The **Ruby Ring** makes it fill twice as fast, the **Amethyst
+      Ring** half as fast; the Red Cloak and the Bubbling Red Potion
+      make no difference. Resting empties it (FORMAT **The
+      timed-effects pulse**).
+- [ ] **Rest.** About once a second the watch jumps 7 minutes and
+      Health rises by about a sixth of its maximum; the rest stops by
+      itself at full health. With the Red Cloak each step heals half
+      as much. A monster that hits you ends it. Return, Enter or S
+      stops it like the Stop button (FORMAT **Rest**).
+- [ ] **The rest bar.** The strip in the rest dialog is pale blue and
+      dark grey diagonal stripes that drift sideways in small jerky
+      steps. Which way they drift (the code says left, from
+      QuickDraw's pattern rule) is worth noting.
+- [ ] **The dialog banner.** Every dialog and alert during play (Rest,
+      Speak, Search, Examine, the map, the statistics, alerts) has a
+      black band across the top with the PATHWAYS INTO DARKNESS
+      wordmark on it. The **Saved Games** screen has none (FORMAT
+      **The banner**).
+- [ ] **The Speak picture.** Talking to a body with the Yellow Crystal
+      shows that body's picture, as large as fits, in a black box at
+      the dialog's left (FORMAT **Running a conversation**).
+- [ ] **Level changes.** Taking stairs posts “Ascending to …” or
+      “Descending to …”; a secret exit posts “Teleporting to …” and
+      plays a sound on arrival. The teleporters inside levels 20–23
+      play the sounds but post nothing. On arrival you face down the
+      open corridor (FORMAT **Changing level**).
+- [ ] **The message beep.** A Search that finds nothing beeps with
+      its message; no other message beeps. In the View, H, J and K
+      beep in the left speaker, both, and the right speaker (FORMAT
+      **Typed codes**).
+- [ ] **New game lines.** A new game's Messages window shows the
+      title, two copyright lines, two credit lines and a blank line
+      (FORMAT **Starting a game**).

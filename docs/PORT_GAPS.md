@@ -5,10 +5,11 @@ would have to guess. The port (`Pathways-Into-Darkness-Source`) may
 not use decompiled code, so each of these is settled here, against
 the original's code, and then written into FORMAT.
 
-**Status (3 December 2026).** All 63 items are settled against the
+**Status (5 December 2026).** All 70 items are settled against the
 code and written into FORMAT; each ends with an arrow naming the
-FORMAT section. Items 34–63 were settled by reading the code; most
-are not yet checked by running it.
+FORMAT section. Items 34–70 were settled by reading the code; most
+are not yet checked by running it. Items 64–70 came from the port on
+5 December 2026 (FORMAT line numbers there are at commit `3806dbf`).
 
 Sources: the port session's list (marked **port**), and a read of
 all of FORMAT on 3 December 2026. Line numbers are FORMAT's at commit
@@ -427,3 +428,76 @@ simple once the code is read.
     add up to 259,436, not 258,340. Cite CODE 2 @9262. **Minor** for
     play; **blocks** a byte-compatible save.
    → Settled: **`dpin` 128**. Four writes; the file is 258,340 bytes.
+
+## 9. Port blockers (5 December 2026)
+
+The port could not guess these, so each feature was missing until
+FORMAT gave the rule. **port**
+
+64. **How a readied crystal charges.** L2054 names crystal charge as a
+    job of the timed-effects pulse (CODE 7 @12696); **Timed hazards**
+    (L4175) had no row for it. Missing: how much `+$194` grows per call
+    and from which delta, whether it stops at word 2, whether it needs
+    `+$192`, whether it runs on a rest, when JT 108 redraws. **Blocks**
+    (crystals, and so the Yellow Crystal's conversations).
+   → Settled: **The timed-effects pulse**, block 6, and the `+$194` row
+   of **Timed hazards**. The raw delta (not JT 248's), halved by the
+   Amethyst Ring and doubled by the Ruby Ring; it stops at word 2; only
+   with a crystal readied and never on a rest; JT 108 on every charging
+   call, JT 105 when it fills.
+65. **Rest.** L2042–2062. Missing: how much JT 249 heals and from
+    what; what player `+$12E` is and whether the clock moves; what
+    DITL 2000's item 1 draws with `ppat` 128; what ends a rest besides
+    Stop and what keys do; the pulse with flag 1 in full. **Blocks**
+    (the Rest dialog).
+   → Settled: **Rest** and **The timed-effects pulse**. Each step
+   heals `((max + 3) / 6) × q / 25200` in the pulse (q 12,600 with the
+   Red Cloak), moves the clock 25,200 ticks, and adds 25,200 to
+   `+$12E`, a rest-time total nothing reads. Item 1 is a scrolling
+   striped bar. A rest ends on Stop (Return, Enter, Command-period,
+   S), a hit, full health or a timed death. JT 187's rest-dialog
+   palette was wrong in FORMAT (Disproven).
+66. **The new-game lines.** L6282: offsets, encoding, beep or not,
+    other posters. **Blocks** (the new game's Messages).
+   → Settled: step 4 of **New Game** under **Starting a game**. Six
+   posts through JT 112: CODE 2 @7696, @7652, @7612, @7576, @7552
+   and the empty string at CODE 2 @7550, NUL-terminated Mac Roman;
+   only New Game posts them.
+67. **The Speak dialog's picture** (DLOG 2001, DITL 2002 item 3).
+    L6674 and Open question 3. Missing: what JT 92 writes at A5
+    `-$1ABE` `+4`, and how it is drawn. **Blocks** (the picture in
+    conversations).
+   → Settled: **The picture** under **Running a conversation**. The
+   descriptor of the first corpse object (tag 6, selector 28, 32, 33
+   or 37) in the player's cell, else `$C000`; drawn by CODE 2 @14010
+   on black, fitted and centred in the item inset by 5, srcCopy, no
+   shading table.
+68. **The level change's arrival, and the message beep.** L3752–3758,
+    L3559. Missing: when 10245 plays and what "twice" means; the
+    arrival message; the facing; which posts beep; when CODE 3 @14266
+    plays 10040. **Blocks** (the level change's sound and message, and
+    the beep).
+   → Settled: **Changing level** (new), the 10040 and 10245 rows of
+   **Which sound plays when**, **The beep** under **Messages window**,
+   and **Typed codes**. 10245 once, for types 2 and 3; STR# 2005[15],
+   [16] or [17] by type, posted only on a change to another level;
+   facing from the arrival-facing table; only Search's nothing-found
+   line beeps; H, J, K in the View are a left/centre/right speaker
+   test. Also found: the typed codes take Control-letters, and the
+   main-row digits (not the keypad's) go to JT 259 (Disproven).
+69. **The Saved Games screen's band** (L6263, L6635). Missing: colour,
+    width, position, CopyBits mode and colours with no level loaded.
+    **Blocks** (the band and wordmark).
+   → Settled: **The banner** under **Dialogs and alerts**. FORMAT was
+   wrong: Saved Games has no band. JT 73 is every other dialog's
+   banner: black, the portRect grown by 4, 30 tall (the top 26 rows
+   of content), the wordmark srcCopy at (6, 1), no shading table.
+70. **Labyrinth step 7 against the stored level 13.** The stored level
+    13 has no creatures and its decoration follows the wall pass's
+    draws directly, but FORMAT runs step 7 (20 Shocking Spheres) before
+    step 8. Also how step 7 picks a cell. **Minor.** **port**
+   → Settled: step 7 and **The stored level 13 does not include step
+   7** under **The Labyrinth generator**. The code runs step 7 then
+   step 8 (CODE 4 @4368, @4372), both from JT 150, so the stored level
+   was made without step 7. The cell is two draws mod 32, redrawn
+   until it is empty floor; the sphere goes at the cell's centre.
