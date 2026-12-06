@@ -1308,3 +1308,40 @@ were run. Reports live under `reference/docs/`.
     item 3); and the Labyrinth's creature step, which runs before
     decoration — the stored level 13 has its decoration but not its
     creatures, as the port's generator test found.
+- **2026-12-05 (port questions sorted)** — The port's `CLAUDE.md` lists
+  142 questions for pid-re where it made its own choice. Each was
+  checked against FORMAT (not the code) and sorted into
+  `docs/PORT_GAPS.md` §10 as items 71–212: 15 blocks, 13 already
+  answered, 11 FORMAT fixes, 4 port-only, 99 minor.
+  - FORMAT contradicts itself in five places the sort found: the
+    Pale Violet shield and class 1 hits (palette section against the
+    `+$140` row of **Timed hazards**), the About box's frame, the
+    script decode's wording, the JT 185 index row's tag 6, and the
+    Red Velvet Bag's selected weight.
+  - Two answered items differ from the port: `clut` 128 at 106–120
+    under every dialog through JT 137, and grey group frames in the
+    Save and statistics dialogs.
+- **2026-12-05 (port's blocking questions)** — Settled the 15 blocking
+  items of `docs/PORT_GAPS.md` §10, and minor items 170 and 173, by
+  reading the code; nothing was run. The checks for play are in
+  `docs/PLAYTEST.md` under “From the port's blocking questions”.
+  - The port was wrong on: Search's take (JT 216 posts “%s taken.”
+    itself), the inventory fill test (CODE 6 @616 runs before the
+    unlink, so a record already in the container counts twice), the
+    Player window's weapon line (the bare name), the winning
+    sequence's palette (resource 187 alone; resource 128 is freed),
+    the Save dialog's edited flag (any click in a name sets it),
+    Revert and the last-save tick (Revert does not set it), and
+    Saved Games' first selection after a game is closed.
+  - FORMAT was wrong or silent on: Sentinel hits (every non-class-1
+    hit, bumps included, plays its pain sound; the panel shows only
+    when pain starts); the shield's 10610 (only when the caller passed
+    a sound); ALRT 1001 (close without saving, No or Yes, and Quit
+    asks too); New Game setting the slot (so Revert is always
+    enabled); the fade to white (entries 1–101, not 1–255); four
+    helper rows that said “inventory line” for bare names; a dead
+    Flashlight still flipping its state bit; CODE 6 @6098, a record
+    mover rather than an unlink (renamed `move_inventory_records`);
+    and the Cedar Box skipping the w7 and fill tests.
+  - Open: whether anything writes player `+$338`, which decides the
+    grey of a readied weapon with no magazine.

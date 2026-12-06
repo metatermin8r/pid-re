@@ -209,3 +209,48 @@ shows the statistics dialog at any time.
 - [ ] **New game lines.** A new game's Messages window shows the
       title, two copyright lines, two credit lines and a blank line
       (FORMAT **Starting a game**).
+
+## From the port's blocking questions (5 December 2026)
+
+- [ ] **Sentinel hits** (L16–L18). Shoot a Sentinel with the Walther:
+      the shot stops at it (a creature behind it is not hit), it makes
+      its pain sound, flinches and lights its shield panel, and the
+      statistics count a hit. Walking into it and holding the key
+      repeats the sound (FORMAT **Immunity**, **Blocked cells**).
+- [ ] **The reload sound.** Empty the Walther with a spare magazine in
+      the pack: the reload sound comes when the last shot's timer runs
+      out. With no spare there is none, and dragging a magazine into an
+      empty gun is silent (FORMAT **Reload**).
+- [ ] **Silent ticks.** Poison (the Thick Brown Potion) or the Alien
+      Gemstone out of its box takes HP a point at a time with no sound
+      and no flash (FORMAT **The timed-effects pulse**).
+- [ ] **First takes.** Taking a magazine or a potion for the first time
+      plays no chime and leaves the points as they were; the first take
+      of an item worth points chimes (FORMAT **Points raise max
+      health**).
+- [ ] **Search's Take** posts “… taken.” in Messages, with the bare name
+      (no round count) and no pickup sound (FORMAT **Search**).
+- [ ] **A gun refuses its own magazine.** Drag the magazine inside the
+      Walther onto the pistol's own name: “Sorry, … won't fit …”.
+      Dropping an item on a closed container's row, right of its name,
+      puts it above that container, not inside (FORMAT **Moving (JT
+      212)**).
+- [ ] **Bare names.** Switching the Flashlight on posts “Flashlight
+      turned on.” with no “(on)”; the Player window shows the readied
+      weapon's name with no “(in hand)”; the Search list has no round
+      counts (FORMAT **Inventory line (JT 209)**).
+- [ ] **The winning sequence.** The ending picture shows in its own
+      colours on black, and the picture and the black around it fade to
+      white together (FORMAT **Fades**).
+- [ ] **The Save dialog** opens on the game's own slot with Save dimmed;
+      one click in another named slot makes Save active with no typing
+      (FORMAT **Saving**).
+- [ ] **Closing.** Quit with an unsaved game asks to close “…” without
+      saving, with No outlined; Return keeps playing and cancels the
+      quit. Save, wait a few seconds, Revert, then Close at once: it
+      still asks (FORMAT **Closing a live game**).
+- [ ] **New Game, then Revert** goes back to the start and posts
+      “Reverting to “Untitled Game”.” (FORMAT **Death and Revert**).
+- [ ] **Labyrinth exits.** Of the four corner exits on level 13, only
+      the one at (30, 1) shows the up picture (FORMAT **The Labyrinth
+      generator**, step 5).
