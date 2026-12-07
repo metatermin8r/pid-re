@@ -1530,7 +1530,7 @@ into / from A5 `-$1A8A`. The save blob is a raw dump of that
 live player buffer. Mapping: `mem+d = file k*2876+0x06F4+d`
 throughout — there is no separate serialisation. Inventory is
 at live `+$33C` = file `+0x0A30`. File `+0x0A00` is live
-`+$30C` (48 bytes of zeros), not the tree.
+`+$30C` (46 bytes, zeros on the captures), not the tree.
 
 | Rel | Type | Field |
 |---|---|---|
@@ -1558,9 +1558,10 @@ at live `+$33C` = file `+0x0A30`. File `+0x0A00` is live
 | +0x0838 / +0x083A / +0x083C | u16be | player `+$144` / `+$146` / `+$148`: Cedar Box clone timer (armed to 3600), remembered item id, remembered word 2. See Cedar Box. |
 | +0x0886 | u16be | player `+$192` ready-crystal slot (`$FFFF` = none). Yellow crystal is id 64. |
 | +0x088C / +0x088E | u16be | player `+$198` ready-weapon inventory slot / `+$19A` rate-of-fire timer (ticks). See Weapon fire |
-| +0x090C | u16be | level 0..24. **INERT** (confirmed in game: writing does nothing) |
-| +0x0918 / +0x091A | u16be | integer X / Y 0..31. **INERT** (confirmed in game: writing does nothing) |
-| +0x091C | u16be | holds 0, 1, 2, 12 across the nine captured records. **UNTESTED** — earlier text called this confirmed inert; it had never been edited. |
+| +0x090A | u16be | player `+$216`, the number of active creatures (0–12). |
+| +0x090C | u16be | player `+$218`, word 0 of active creature slot 0: that creature's t0 index (CODE 7 @5996). Not the level: writing it does not change the level (confirmed in game). |
+| +0x0918 / +0x091A | u16be | player `+$224` / `+$226`, slot 0's `+$C` / `+$E`: the cell of its current waypoint (see **When a creature re-paths**). Not the player's position: writing them does not move the player (confirmed in game). |
+| +0x091C | u16be | player `+$228`, word 0 of slot 1: its t0 index. The nine captured records hold 0, 1, 2, 12. |
 | +0x0A00 | 46 bytes | player `+$30C` through `+$339`: the last 46 bytes of the creature projectile list (`+$2DA`, 6 × 16). Zeros on the captured saves. **Not** the inventory. |
 | +0x0A2E | u16be | player `+$33A`, inventory walk head (0 on all nine captured records — slot 0 is the Map). |
 | +0x0A30 | 256 × 8 | player `+$33C`, inventory records. Same four-word tree as the live A5 array. First-word `$FFFF` ends a linear scan; the other six terminator bytes are leftover, not a record. |
@@ -1615,14 +1616,11 @@ measurement that put wall height at 1,080 raw units (pillar
 capital flush with the ceiling) is superseded: the 3D path
 stores −614 and +409, span 1,023.
 
-`+0x074A >> 10` does **not** match the inert X mirror on all nine
-records, and `+0x074E >> 10` does not match the inert Y mirror
-on all nine. Both live words are sector (6, 2) on every capture
-because dungeon `+0x0748` is 0. The inert mirrors on r16 hold
-the other-level display ((6,5) and (8,6)). AAA’s inert X is 7
-while live X is still sector 6. Axis assignment is X then Y from
-the CODE 2 store order (same as the object table) and the
-in-game `+0x074A` edit, not from a perfect mirror match.
+`+0x0918` / `+0x091A` are not mirrors of the live position: they are
+active creature slot 0's waypoint cell (player `+$224` / `+$226`), so
+they match the player's cell only by chance. The live position's axes,
+X then Y, come from the CODE 2 store order (the same as the object
+table) and the in-game `+0x074A` edit.
 
 File offset **`0x06C2`** (not a player-record relative) is
 `table[9][0]`, level 0’s entry in the live row 9. CODE 2 @8436
@@ -1670,15 +1668,19 @@ Map / Watch / Flashlight / Walther ammo / Walther / sack / Colt /
 space. Longest zero run = 598. This is one populated save, not
 two near-identical slots. Home blocks 0–24 match `dpin` 128.
 
-Two-name files (`Saved Games AAA-AAB`, `Saved Games r14`): names
-`AAA` at byte 0, `AAB` at byte 128. Live X at `0x074A` and `0x074A+2876`. r14
-X 6808 vs 6963 (both sector 6). Player-island AAA vs AAB differs
-in the live X/Y longs, `u16@0x0752`, inventory append, knife
-sibling slot, plus flag bytes **`0x0840`** and **`0x0864`**. Pickup
-persistence as sparse player-island flag bits is still observed;
-it is not the only world-state mechanism (see the 9,112-byte
-blocks). The 32×32 explored-bitmap for Ground Floor sits in the
-260-byte tail (156 tiles in the captured save, including (6, 2)).
+Two-name files (`Saved Games AAA-AAB`, `Saved Games r14`): names `AAA`
+at byte 0, `AAB` at byte 128. Live X at `0x074A` and `0x074A+2876`.
+r14 X 6808 vs 6963 (both sector 6). Player-island AAA vs AAB differs
+in the live X/Y longs, `u16@0x0752`, inventory append, knife sibling
+slot, plus bytes `0x0840` and `0x0864`. By file = live + `$6F4` those
+are player `+$14C`, the once-bits of triggers with `type_addl` 16–23
+(byte `+$14A + (type_addl >> 3)`, bit `type_addl & 7`; see **Trigger
+values**), and player `+$170`, the once-per-item points bits of item
+ids 48–55 (byte `+$16A + (id >> 3)`, bit `id & 7`, CODE 6 @8284–@8324;
+see **Score**). They are not a pickup map: the items on the ground are
+kept in the 9,112-byte world blocks. The 32×32 explored-bitmap for
+Ground Floor sits in the 260-byte tail (156 tiles in the captured
+save, including (6, 2)).
 
 #### Per-level world state (9,112-byte blocks)
 
@@ -1690,9 +1692,8 @@ row, and CODE 2 @8436 writes a fresh block index into
 `table[9][level]` when it stores a level’s block. It is not the
 block-index authority. On level 24 CODE 2 @8436 stores nothing
 (@8446), so that level’s changes are not kept when the player leaves
-it or saves. `+0x090C` is an
-INERT display mirror (confirmed in game). Load-path dungeon is
-`+0x0748`.
+it or saves. `+0x090C` is not the level but active creature slot
+0's t0 index (see the table). The level loaded is `+0x0748`.
 
 - CODE 4 @1466 (jump table entry 152) does `NewPtr $2398` (9,112)
   into A5 `-$1A86` (and `$41C2` into `-$1A82`, `$0B3C` into
@@ -8287,14 +8288,14 @@ pixel pointer. `tools/doc_coverage.py` counts neither as a global.
 | The 25 blocks of live world state begin at file offset 39,392 | The **claim** (live world state, 25 × 9,112) is correct. The **offset** is not: homes start at 30,540 (`index * $2398 + $774C`). 39,392 is 8,852 bytes late. |
 | `dpin` 128’s purpose is unknown / Semmler’s item-template guess / “2,876 records of 80 bytes” | CODE 2 @9262 writes it into a new save (FSWrite 28,760 at 1,780, 2,876 at record 8 = 24,788, 227,800 from offset 2,876 at 30,540) and releases the handle. Layout is a 2,876-byte header plus 25 world-state blocks. |
 | The 2,876-byte player stride is inferred and suspect | **Confirmed**, not inferred. Player record `k` is at `k*2876`. 2,876 is the player-record stride; 9,112 is per-save file growth. They are unrelated. |
-| `+0x090C` is the level the game loads | **INERT.** Confirmed in game: writing it does nothing. Load-path dungeon is `+0x0748` → A5 `-$1AD8`. |
-| `+0x0918` / `+0x091A` are the position the game loads | **INERT.** Confirmed in game. Live X/Y are `+0x074A` / `+0x074E`. |
+| `+0x090C` is the level the game loads | It is player `+$218`, active creature slot 0's t0 index (CODE 7 @5996); writing it does not change the level (confirmed in game). The level loaded is `+0x0748` → A5 `-$1AD8`. |
+| `+0x0918` / `+0x091A` are the position the game loads | They are player `+$224` / `+$226`, slot 0's waypoint cell; writing them does not move the player (confirmed in game). Live X/Y are `+0x074A` / `+0x074E`. |
 | File `0x06C2` is the block-index authority that selects the world block | It is `table[9][0]`, level 0 in the live row, which loading overwrites from the slot’s row (CODE 2 @10356). CODE 2 @8436 writes a fresh block index into `table[9][level]`, not `-$1AD8`. It is a sink. |
 | `+0x074A` is a game clock (u32be, 60ths of a second) | It is live player X, 10-bit fixed point. In-game edit teleports. CODE 2 @8762–@8830 writes object-style `<<10 + $200` into player+0x56 = file `+0x074A`. |
 | `height10` gives the world’s vertical scale | The 3D path never reads level-record offset `0x084`. CODE 3 @8762 is a HUD text formatter (`DIVS.W #10`, `_DrawString`). |
 | The eye sits at half wall height | CODE 3 @13656 / @13664 store −614 and +409 on the view record at `-$1542(A5)`. Eye = 614/1023 ≈ 60% of the 1,023-unit wall. |
-| `+0x091C` is confirmed inert | It was **never tested**. Values 0, 1, 2, 12 on the nine captured records. Mark UNTESTED. |
-| PID does not persist world state | The engine `FSWrite`s the 9,112-byte block on level exit. Player-island flag bits (`0x0840` / `0x0864`) are an additional pickup map, not the only mechanism. |
+| `+0x091C` is confirmed inert | It was never edited in game, and it is not a flag: it is player `+$228`, active creature slot 1's t0 index. Values 0, 1, 2, 12 on the nine captured records. |
+| PID does not persist world state | The engine `FSWrite`s the 9,112-byte block on level exit. The bytes at `0x0840` / `0x0864` that change with a pickup are player `+$14C` (trigger once-bits) and `+$170` (once-per-item points bits), not a pickup map. |
 | Pillars are solid map geometry filling the sector | They are objects with continuous 10-bit positions, drawn through CODE 5 @1454, not the wall path @1618. In game they stand at the sector centre and block movement. |
 | Wall type and texture are two independent bytes | They are one 16-bit descriptor: bits 0–6 s1 index, 7–12 selector, 13–15 tag. |
 | WallList corners (indices 2–5) are barriers | Only edges 0 and 1 isolate regions. Corners never cut a flood. `CutoffCorner` (160) is corner-only. |
@@ -8505,9 +8506,9 @@ unread bucket. The function inventory makes the rest searchable:
 
 Also unsolved, lower impact (do not treat as closed):
 
-- Player-island flag bits (`0x0840` / `0x0864`); `unknown1`
-  (0x86–0x8D); Carlos `TypeAddl=200` (no conversation, since Talk
-  needs `< $80`, and its own map tile 25; why it exists is open).
+- `unknown1` (0x86–0x8D); Carlos `TypeAddl=200` (no conversation,
+  since Talk needs `< $80`, and its own map tile 25; why it exists is
+  open).
 - `type_addl` 134 and 135 (L15 (8,27), (4,20)): the trigger
   routine has no case for them, and nothing else reads them.
 - STR# 2001 types 8, 9 and 13 have no name in the game. Placed:

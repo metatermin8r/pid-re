@@ -28,9 +28,9 @@ Do not re-open a closed item without new bytes.
 Since December 2026 the port is a new C# / .NET project with SDL3
 and a software renderer, `Pathways-Into-Darkness-Source`, written
 from FORMAT alone (no decompiled code). `docs/PORT_GAPS.md` lists
-what FORMAT still leaves it to guess; items 1–33 (contradictions and
-the renderer) are settled. The rest of this section is the retired
-Unity port.
+what FORMAT left it to guess. All 212 items (71–212 are the port's
+own questions) are now answered in FORMAT, most of them settled
+from the code. The rest of this section is the retired Unity port.
 
 The 1993 interface is built. Four panels laid out from the
 measured rectangles (view 384×288 at (4, 23), messages 384×119
@@ -97,13 +97,13 @@ counts, which are unique per colour and therefore unambiguous.
 | Wall texture mapping is affine per column | It is perspective-correct: CODE 5 @5708 divides per column (`u = u0 + du × num / den`, 64-bit). `check_claims.py wall_texture` draws five walls with the game's code; within one texel of true perspective, up to 81 texels from affine. |
 | Eye height and FOV were fitted to screenshots | Both are derived from the code arithmetic. |
 | The two authored viewports are portrait / differ in FOV | `_SetRect` high word is the bottom, not the right. The windows are already 4:3 (272×204 / 384×288). The portrait reading was the transpose. |
-| The player walk step is 24 | 24 is run-backward and run-strafe. Walk forward is 17. |
+| The player walk step is 24 | 24 is backward and strafe with TURBO (there is no run key). Walk forward is 17. |
 | player `+$134` is an unidentified dt modifier | It is the Red Cloak (id 14). Doubles dt on JT 248 door/creature/projectile; does not scale JT 145. |
 | The sector carries only two wall words | Six: two edges, four corners. South/east are the neighbour’s slot 0/1. |
 | Tag 5 is the door slab | It is the corner chamfer (dirs 4–7, CODE 5 @13550). Door thickness is @16202. |
 | Chamfer UV is world-pinned like a tag span | Both CODE 5 @14006 branches emit 0..`$10000` (65536) for every face; the tile is stretched. |
 | The white blocks in Ground Floor walls are a decoder bug | They are index-2 placeholder regions filled by an unconditional overlay blit at CODE 5 @2030. RLE is correct. |
-| `door_rates` +0 is the per-tick rate | The rate is at `+$A` (10), duplicated at `+$C` (12). +0 is UNKNOWN (0,0,2,2,2,1). |
+| `door_rates` +0 is the per-tick rate | The rate is at `+$A` (10), duplicated at `+$C` (12). +0 is the collection selector of the door's art (FORMAT **Doors**). |
 | The player has a collision radius | He is a point; `$199` (409) / `$266` (614) is a clamp against nibble-0 faces only. |
 | The billboard pitches to face the camera | Yaw-only. |
 | Sprites are uniformly floor-anchored | Bottom = −614 + per-shape lift. |
@@ -223,8 +223,7 @@ the code can answer. `docs/PLAYTEST.md` lists what to look for.
 | Original chrome run | Settled in code: the remap (CODE 5 @3196) runs before the plant (@3214), so the chrome keeps indices 106–120 and shows the level’s fade colours, nearly black on Ground Floor; dialogs show it blue (`clut` 128). Not yet seen in game; see `docs/PLAYTEST.md`. |
 | Emulator tick rate | A port / emulator question, not a code one: port fire rates match the table, an emulator looked slower. |
 
-Smaller unknowns that stay open in `docs/FORMAT.md`: the
-player-island flag bits (`0x0840` / `0x0864`); the level header’s
-`unknown1`; why Carlos’s corpse has `type_addl` 200 (no
-conversation, its own map tile 25); untabulated view fields such
-as `+$38`.
+Smaller unknowns that stay open in `docs/FORMAT.md`: the level
+header’s `unknown1`; why Carlos’s corpse has `type_addl` 200 (no
+conversation, its own map tile 25); untabulated view fields such as
+`+$38`.
