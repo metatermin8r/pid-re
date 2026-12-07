@@ -26,6 +26,9 @@ SHAPEDIR = ROOT / "reference/shapes"
 LEVEL_BASE = 39392
 STRIDE = 9112
 SLOT = 2876
+# Round-13 names. FORMAT (Saved Games) now reads these as: 0x074A live X
+# (not a clock), 0x090C creature slot 0's t0 index, 0x0918 / 0x091A its
+# waypoint cell, 0x091C slot 1's t0 index. Not the level, position or facing.
 TIME_OFF = 0x074A
 HP_OFF = 0x0754
 LEVEL_OFF = 0x090C

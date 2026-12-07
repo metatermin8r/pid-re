@@ -57,8 +57,11 @@ RUNTIME = {11, 15}
 TOKEN = re.compile(
     r"CODE\s+(?P<seg>\d+)(?:\s+(?:@|\+|file offset\s+)(?P<segoff>\d+))?"
     r"|JT\s+(?P<jt>\d+)"
+    r"|WDEF\s+(?P<rsrc>\d+)(?:\s+@\d+)?"
     r"|(?<!\w)@(?P<off>\d{1,5})(?:\s*[–-]\s*@?(?P<off2>\d{1,5}))?")
 HEADING = re.compile(r"^#{1,6}\s")
+# After `WDEF 128` the bare offsets are into that resource, not a CODE segment.
+RSRC = "rsrc"
 # A bare offset that continues a list after `CODE n @off` ("CODE 5 @7998, @8230
 # and @8470", "CODE 3 @8740 / @8750") takes that segment as stated, not inferred.
 LIST_GAP = re.compile(r"[\s,/;]*(?:\b(?:and|or)\b)?[\s,/;]*")
@@ -195,6 +198,9 @@ def collect(texts: dict[str, str]):
                         o = int(m.group("segoff"))
                         sites.append(("explicit", s, o, o, name, lineno))
                         list_end, list_seg = m.end(), s
+                elif m.group("rsrc"):
+                    para_seg = section_seg = RSRC
+                    list_end, list_seg = -1, None
                 elif m.group("jt"):
                     j = int(m.group("jt"))
                     list_end, list_seg = -1, None
@@ -219,6 +225,8 @@ def collect(texts: dict[str, str]):
                         seg, conf = section_seg, "section"
                     else:
                         seg, conf = None, None
+                    if seg == RSRC:
+                        continue
                     if seg is not None and (seg not in FUNCS or hi > SEG_END[seg]
                                             or lo not in INSN[seg]):
                         seg, conf = None, None

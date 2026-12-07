@@ -73,12 +73,12 @@ def main() -> None:
     # player fields at +0 and +2876
     lines.append("\n== player fields base vs +2876 ==")
     for label, off in (
-        ("time", 0x074A),
+        ("x_live", 0x074A),
         ("hp", 0x0754),
-        ("level", 0x090C),
-        ("x", 0x0918),
-        ("y", 0x091A),
-        ("facing", 0x091C),
+        ("slot0_t0", 0x090C),
+        ("slot0_waypoint_x", 0x0918),
+        ("slot0_waypoint_y", 0x091A),
+        ("slot1_t0", 0x091C),
     ):
         a = data[off : off + 4]
         b = data[off + SLOT : off + SLOT + 4]

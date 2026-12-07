@@ -35,9 +35,11 @@ WARN_UNVERIFIED = (
 
 WARN_CONFIRMED = (
     "Current HP and max HP are confirmed to take effect in the game. "
-    "Live position is +0x074A / +0x074E (10-bit fixed X/Y), not a clock. "
-    "+0x090C Level, +0x0918 X, +0x091A Y, and +0x091C facing are INERT "
-    "(confirmed in game: writing them does nothing). "
+    "The level loaded is +0x0748 and the live position +0x074A / +0x074E "
+    "(10-bit fixed X/Y, not a clock); writing them warps the player "
+    "(confirmed in game). Facing is +0x0752. "
+    "+0x090C / +0x0918 / +0x091A / +0x091C are creature-list words, not the "
+    "level, position or facing; this editor never writes them. "
     "0x06C2 is a sink written FROM -$1AD8, not a block-index authority."
 )
 
@@ -104,7 +106,9 @@ class SaveEditorApp:
         )
         warn.grid(row=1, column=0, columnspan=2, sticky="ew", **pad)
 
-        meta = ttk.LabelFrame(main, text="Live player slots in this file", padding=8)
+        meta = ttk.LabelFrame(
+            main, text="Used saved-game records (named slot, first word 12)", padding=8
+        )
         meta.grid(row=2, column=0, columnspan=2, sticky="ew", **pad)
         meta.columnconfigure(0, weight=1)
         slot_cols = ("base", "name", "level", "xy", "sector", "hp", "xy_live")
@@ -112,13 +116,13 @@ class SaveEditorApp:
             meta, columns=slot_cols, show="headings", height=4, selectmode="browse"
         )
         slot_head = {
-            "base": ("Base offset", 110),
+            "base": ("Record base", 110),
             "name": ("Name", 140),
-            "level": ("Level +0x090C INERT", 220),
-            "xy": ("(x,y)", 70),
+            "level": ("Level +0x0748", 220),
+            "xy": ("Cell", 70),
             "sector": ("Sector", 120),
             "hp": ("HP", 80),
-            "xy_live": ("Live X/Y +0x074A/+0x074E", 180),
+            "xy_live": ("Raw X/Y +0x074A/+0x074E", 180),
         }
         for key, (title, width) in slot_head.items():
             self.slot_tree.heading(key, text=title)
@@ -163,19 +167,19 @@ class SaveEditorApp:
             row=3, column=0, columnspan=2, sticky="w", pady=(0, 6)
         )
 
-        self.facing = self._entry(player, "Facing (u16 at +0x091C)", 5)
-        self.facing_note = tk.StringVar(value="width UNKNOWN; observed values live in +0x091D")
-        ttk.Label(player, textvariable=self.facing_note, foreground="#555").grid(
+        self.yaw = self._entry(player, "Facing +0x0752 (0–511)", 5)
+        self.yaw_note = tk.StringVar(value="512 units a turn: 0 east, 128 south, 256 west, 384 north")
+        ttk.Label(player, textvariable=self.yaw_note, foreground="#555").grid(
             row=6, column=0, columnspan=2, sticky="w", pady=(0, 8)
         )
 
         ttk.Separator(player).grid(row=7, column=0, columnspan=2, sticky="ew", pady=6)
         ttk.Label(
             player,
-            text="Position (+0x090C / +0x0918 / +0x091A INERT — confirmed in game)",
+            text="Level and position (+0x0748, +0x074A / +0x074E): changing them warps the player",
         ).grid(row=8, column=0, columnspan=2, sticky="w")
 
-        ttk.Label(player, text="Level +0x090C INERT").grid(row=9, column=0, sticky="w", pady=2)
+        ttk.Label(player, text="Level loaded +0x0748").grid(row=9, column=0, sticky="w", pady=2)
         self.level_var = tk.StringVar()
         self.level_combo = ttk.Combobox(
             player, textvariable=self.level_var, state="disabled", width=36
@@ -184,8 +188,8 @@ class SaveEditorApp:
         self.level_combo.bind("<<ComboboxSelected>>", lambda _e: self._refresh_sector())
         self.level_combo.bind("<KeyRelease>", lambda _e: self._refresh_sector())
 
-        self.x = self._entry(player, "X +0x0918 INERT (0–31)", 10)
-        self.y = self._entry(player, "Y +0x091A INERT (0–31)", 11)
+        self.x = self._entry(player, "Cell x, live X >> 10 (0–31)", 10)
+        self.y = self._entry(player, "Cell y, live Y >> 10 (0–31)", 11)
         self.x.bind("<KeyRelease>", lambda _e: self._refresh_sector())
         self.y.bind("<KeyRelease>", lambda _e: self._refresh_sector())
 
@@ -286,7 +290,7 @@ class SaveEditorApp:
             text="--centred (raw-$200)>>10 compare only",
             variable=self.centred_var,
         ).pack(side="left", padx=6)
-        self.io_word_var = tk.StringVar(value="0x06C2 = — (block-index authority, UNTESTED)")
+        self.io_word_var = tk.StringVar(value="0x06C2 = — (live row, level 0; a sink)")
         ttk.Label(world_bar, textvariable=self.io_word_var, foreground="#8a0000").pack(
             side="left", padx=8
         )
@@ -400,15 +404,15 @@ class SaveEditorApp:
         self.root.config(cursor="watch")
         self.root.update_idletasks()
         try:
-            scan = se.scan_bases(data, self.levels)
+            scan = se.scan_records(data, self.levels)
         finally:
             self.root.config(cursor="")
 
-        live = [d for d in scan["all6"] if not se.in_world_region(d["base"])]
+        live = scan["valid"]
         if not live:
             messagebox.showerror(
                 "Not a usable 2.0 save",
-                "No player record outside the world-state region passed all six gates.\n"
+                "No slot is named with a record whose first word is 12.\n"
                 "This editor only accepts Pathways Into Darkness 2.0 Saved Games "
                 "(not version 1.1 or demo saves).",
             )
@@ -419,17 +423,17 @@ class SaveEditorApp:
         if len(data) > se.IO_FILE_OFF + 1:
             io_word = se.u16(data, se.IO_FILE_OFF)
             self.io_word_var.set(
-                f"0x06C2 = {io_word} (block-index authority, UNTESTED)"
+                f"0x06C2 = {io_word} (live row, level 0; a sink)"
             )
-        self.live = [se.enrich(d, self.levels) for d in live]
+        self.live = list(live)
         self.names = se.list_save_names(data)
         self.path_var.set(f"{path}  ({len(data)} bytes, {len(self.live)} live slot(s))")
         labels = []
         for d in self.live:
             name = self._name_for_base(d["base"])
             labels.append(
-                f"B={d['base']}  {name}  L{d['level']} {d.get('level_name') or ''} "
-                f"({d['x']},{d['y']})  HP {d['hp']}/{d['max_hp']}"
+                f"B={d['base']}  {name}  L{d['dungeon']} {d.get('level_name') or ''} "
+                f"({d['x_live']},{d['y_live']})  HP {d['hp']}/{d['max_hp']}"
             )
         self.slot_combo.configure(values=labels, state="readonly")
         self.slot_combo.current(0)
@@ -452,9 +456,9 @@ class SaveEditorApp:
             return
         for i, d in enumerate(self.live):
             name = self._name_for_base(d["base"])
-            lv = d["level"]
-            lname = d.get("level_name") or self.levels.names[lv]
-            st, sn = self.levels.sector(lv, d["x"], d["y"])
+            lv = d["dungeon"]
+            lname = d.get("level_name") or "(not 0–24)"
+            st, sn = d.get("sector_type"), d.get("sector_type_name")
             self.slot_tree.insert(
                 "",
                 "end",
@@ -463,10 +467,10 @@ class SaveEditorApp:
                     f"{d['base']} (0x{d['base']:X})",
                     name,
                     f"L{lv} {lname}",
-                    f"({d['x']},{d['y']})",
-                    f"{st} {sn}",
+                    f"({d['x_live']},{d['y_live']})",
+                    f"{st} {sn}" if st is not None else "—",
                     f"{d['hp']}/{d['max_hp']}",
-                    f"({d.get('x_live')},{d.get('y_live')}) raw={d.get('x_fp')},{d.get('y_fp')}",
+                    f"{d.get('x_fp')}, {d.get('y_fp')}",
                 ),
             )
         if self.live:
@@ -513,40 +517,35 @@ class SaveEditorApp:
         self._filling = True
         try:
             self.qty_edits.clear()
-            flags, _ = se.gate_flags(self.data, decoded["base"], self.levels)
-            names = ("G1 level", "G2 X", "G3 Y", "G4 standable", "G5 HP", "G6 live XY")
+            flags, _ = se.record_checks(self.data, decoded["base"], self.levels)
             self.gates_var.set(
                 "  ".join(
-                    f"{n}={'PASS' if ok else 'FAIL'}" for n, ok in zip(names, flags)
+                    f"{n}={'PASS' if ok else 'FAIL'}" for n, ok in zip(se.CHECK_NAMES, flags)
                 )
             )
             self.unknown_var.set(
-                f"u16@+0x0752={decoded['u752']}  "
-                f"(+0x0750 is the low 16 bits of live Y; not a separate field)"
+                f"slot k={decoded['slot']}  header {decoded['magic']}, "
+                f"{decoded['len_word']}, {decoded['slot_word']}  "
+                f"active creatures (+0x090A) = {decoded['active_creatures']}"
             )
             self._set(self.hp, decoded["hp"])
             self._set(self.maxhp, decoded["max_hp"])
             self.live_xy_var.set(
                 f"live X/Y +0x074A/+0x074E: raw {decoded.get('x_fp')} / {decoded.get('y_fp')}  "
                 f">>10 = ({decoded.get('x_live')},{decoded.get('y_live')}). "
-                f"Use set-position to write these; this window does not."
+                f"Changing the cell below writes its centre."
             )
-            self._set(self.facing, decoded["facing"])
-            b091d = self.data[decoded["base"] + se.OFF_FACING + 1]
-            self.facing_note.set(
-                f"width UNKNOWN; +0x091D byte is {b091d} (0x{b091d:02X}). "
-                f"Export writes a u16be at +0x091C."
-            )
-            lv = decoded["level"]
-            self.level_var.set(f"{lv}  {self.levels.names[lv]}")
-            self._set(self.x, decoded["x"])
-            self._set(self.y, decoded["y"])
+            self._set(self.yaw, decoded["u752"])
+            lv = decoded["dungeon"]
+            self.level_var.set(f"{lv}  {decoded.get('level_name') or '(not 0–24)'}")
+            self._set(self.x, decoded["x_live"])
+            self._set(self.y, decoded["y_live"])
             self.world_level.configure(state="normal")
-            self.world_level_var.set(str(decoded["level"]))
-            self._refresh_sector()
+            self.world_level_var.set(str(lv if 0 <= lv < se.N_LEVELS else 0))
             self._fill_inventory(decoded)
         finally:
             self._filling = False
+        self._refresh_sector()
 
     def _fill_inventory(self, decoded: dict) -> None:
         assert self.data is not None
@@ -814,18 +813,18 @@ class SaveEditorApp:
         if maxhp != decoded["max_hp"]:
             kwargs["max_hp"] = maxhp
 
-        facing = parse_int("facing", self._val(self.facing))
-        if facing != decoded["facing"]:
-            kwargs["facing"] = facing
+        yaw = parse_int("facing", self._val(self.yaw))
+        if yaw != decoded["u752"]:
+            kwargs["yaw"] = yaw
 
         level = parse_int("level", self.level_var.get().split()[0])
         x = parse_int("x", self._val(self.x))
         y = parse_int("y", self._val(self.y))
-        if level != decoded["level"]:
+        if level != decoded["dungeon"]:
             kwargs["level"] = level
-        if x != decoded["x"]:
+        if x != decoded["x_live"]:
             kwargs["x"] = x
-        if y != decoded["y"]:
+        if y != decoded["y_live"]:
             kwargs["y"] = y
 
         if self.qty_edits:

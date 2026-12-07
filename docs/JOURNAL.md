@@ -1392,3 +1392,36 @@ were run. Reports live under `reference/docs/`.
     timing; and the “stretched” View, which the game never makes.
   - Open: whether the Colt is refused in play, and the Toolbox details
     in PLAYTEST.
+- **2026-12-07 (last code questions)** — Read the code for the four
+  small questions left in FORMAT. The level header's `unknown1`
+  (0x86–0x8D) and the view record's `+$38`–`+$3F` are never read or
+  written. Nothing in play writes the M-16's proficiency slot: JT 235
+  is called only with the weapon table's `+2`, which is never 4, so
+  the slot keeps the new game's rank 3; a readied Colt (edited saves
+  only) would take that rank. t0 word 2 is always 0 and never read. An
+  agent read WDEF 128, the Saved Games dialog's frame on System 6; its
+  frame, title bar, stripes and hit parts were checked again in the
+  disassembly (the agent's own emulator for the WDEF failed on the
+  first FrameRect and was not fixed). `doc_coverage.py` no longer
+  counts offsets after `WDEF 128` as CODE citations. Closed in
+  FORMAT's open lists: t0 / t1 fields, text and dialog rendering, the
+  chrome run, the crystal classes and the STR# 2005 feeds, which
+  FORMAT already covered. The save editor and the round-13 / round-15
+  scripts now name `+0x090C`, `+0x0918`, `+0x091A` and `+0x091C` as
+  creature slot words; the editor's base scan still reads slot 0's
+  words as a level and cell.
+- **2026-12-07 (save editor on the record layout)** — `save_editor.py`
+  no longer scans every even offset with gates that read creature slot
+  0's words as a level and cell. It takes the 8 slot records at
+  `k*2876`, used when the slot is named and the record's first word is
+  12, the test `load_game` makes (CODE 2 @6746); record 8, the
+  new-game template, is never a target. The header's length and slot
+  words, the level loaded (`+0x0748`), HP and the live cell are
+  cross-checks, and an edit may not break one that held. Every
+  captured save gives the same records as the old scan. `warp` now
+  writes the level loaded and the live X/Y, as `set-position` does;
+  `set --facing` is refused in favour of `--yaw`; the GUI edits the
+  level, cell and facing. No command writes `+0x090C`, `+0x0918`,
+  `+0x091A` or `+0x091C`. `set-position`'s yaw note said 0 was west;
+  it now says 0 = east, 128 = south. The GUI's Sector label now fills
+  when a save is loaded.

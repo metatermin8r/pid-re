@@ -1,11 +1,19 @@
 # -*- coding: utf-8 -*-
 """Inspect and edit Pathways Into Darkness 2.0 Saved Games files.
 
-Player-region base B is found by scanning, not assumed. Relative field
-offsets are the live island (dungeon, fixed-point X/Y, HP) plus the
-inert integer mirrors (level, X, Y, facing) and inventory. They are
-accepted only when a candidate B passes all six validation gates
-against the v2.0 level JSON.
+Records sit at fixed offsets (FORMAT, Saved Games - file layout). The
+Saved Games screen has 8 slots: slot k's name is the Pascal string at
+k*128 and its player record starts at file k*2876 + 0x06F4 (CODE 2
+@10300), so record base B = k*2876 and the field offsets below are
+relative to B. A slot is used when it is named and its record's first
+word is 12, the test load_game makes (CODE 2 @6746). Record 8 is the
+new-game template. The header's length and slot words, the level loaded
+(+0x0748), HP and the live X/Y (+0x074A / +0x074E) are cross-checked;
+an edit may not break a check that held before it.
+
++0x090C, +0x0918 / +0x091A and +0x091C are words of the active-creature
+list (count at +0x090A; FORMAT, Saved Games), not the level, position or
+facing. No command writes them.
 
 Usage:
   python tools/save_editor.py inspect <savefile>
@@ -26,10 +34,11 @@ Usage:
       # dungeon + arrival cell-centre. NEVER in place.
   python tools/save_editor.py objects <savefile> --block N --level M [--fixed]
   python tools/save_editor.py warp <savefile> --level N --arrival -o <out>
-      # +0x090C / +0x0918 / +0x091A are INERT (confirmed in game).
+      # writes the level loaded (+0x0748) and live X/Y (+0x074A / +0x074E)
+      # at the arrival cell's centre, as set-position --arrival does.
   python tools/save_editor.py warp <savefile> --x X --y Y -o <out>
   python tools/save_editor.py warp <savefile> --level N --arrival-from M -o <out>
-  python tools/save_editor.py set <savefile> [--hp N] [--maxhp N] [--facing N] -o <out>
+  python tools/save_editor.py set <savefile> [--hp N] [--maxhp N] [--yaw N] -o <out>
   python tools/save_editor.py item <savefile> --list [--base B]
   python tools/save_editor.py item <savefile> --slot N --value Q -o <out>
   python tools/save_editor.py give <savefile> --id N [--into SLOT] [--count N] -o <out>
@@ -55,22 +64,32 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 EXPORT_DIR = ROOT / "reference" / "export"
 
-# Relative offsets inside a player region. Not file offsets until B is found.
+# Offsets relative to a record base B = k*2876 (slot k). File offset = B + offset.
 OFF_DUNGEON = 0x0748  # player+0x54 in the I/O blob (k*2876 + 0x0748)
 OFF_X_FP = 0x074A  # live X, u32be 10-bit fixed. NOT a clock (disproven).
 OFF_Y_FP = 0x074E  # live Y, u32be 10-bit fixed
 OFF_U752 = 0x0752  # live facing / yaw; 512-unit binary angle (0..511)
 OFF_HP = 0x0754
 OFF_MAXHP = 0x0756
-OFF_LEVEL = 0x090C
-OFF_X = 0x0918
-OFF_Y = 0x091A
-OFF_FACING = 0x091C
+# Active-creature list (player +$216 count, +$218 slots of 16 bytes; FORMAT,
+# Saved Games). Not the level, position or facing; no command writes them.
+OFF_ACTIVE_CREATURES = 0x090A  # player +$216, 0..12
+OFF_SLOT0_T0 = 0x090C  # player +$218, slot 0's t0 index (CODE 7 @5996)
+OFF_SLOT0_WX = 0x0918  # player +$224, slot 0's waypoint cell x
+OFF_SLOT0_WY = 0x091A  # player +$226, slot 0's waypoint cell y
+OFF_SLOT1_T0 = 0x091C  # player +$228, slot 1's t0 index
 # Player I/O blob starts at B+0x06F4 (A5 -$1A8A). mem+d = B+0x06F4+d.
 # +0x0A00 is player+$30C — 48 bytes BEFORE the inventory array.
 # The live tree is at player+$33C = B+0x0A30. There is no separate
 # packed serialisation; the save is a raw dump of the A5 blob.
 OFF_PLAYER = 0x06F4
+# Record header (FORMAT, Saved Games - file layout).
+OFF_REC_MAGIC = 0x06F4  # player +0: 12; load_game refuses anything else (CODE 2 @6746)
+OFF_REC_LEN = 0x06F6  # player +2: 2876
+OFF_REC_SLOT = 0x06F8  # player +4: slot k, set by save_game (CODE 2 @7720)
+RECORD_MAGIC = 12
+RECORD_SLOTS = 8  # the Saved Games screen's 8 named slots (JT 81)
+TEMPLATE_SLOT = 8  # record 8: the new-game template (CODE 2 @9262)
 OFF_POINTS = 0x06FE  # player+$0A, u16be
 OFF_TREASURE = 0x0700  # player+$0C, u32be
 OFF_READY_CRYSTAL = 0x0886  # player+$192
@@ -79,7 +98,6 @@ OFF_SHOT_COUNTER = 0x088E  # player+$19A
 OFF_INV_HEAD = 0x0A2E  # player+$33A, start slot (0 on captured saves)
 OFF_INV = 0x0A30  # player+$33C, 256 x 8
 INV_MAX = 256
-SCAN_NEED = 0x0A08
 
 GRID = 32
 N_LEVELS = 25
@@ -146,16 +164,20 @@ NAME_SLOTS = 8
 PLAYER_STRIDE = 2876  # confirmed: record k is at k*2876
 
 KNOWN_FIELDS = (
+    (OFF_REC_MAGIC, 2, "record_magic"),
+    (OFF_REC_LEN, 2, "record_len"),
+    (OFF_REC_SLOT, 2, "record_slot"),
     (OFF_DUNGEON, 2, "dungeon_load_path"),
     (OFF_X_FP, 4, "x_live"),
     (OFF_Y_FP, 4, "y_live"),
-    (OFF_U752, 2, "unknown_0x0752"),
+    (OFF_U752, 2, "yaw_live"),
     (OFF_HP, 2, "hp"),
     (OFF_MAXHP, 2, "max_hp"),
-    (OFF_LEVEL, 2, "level_INERT"),
-    (OFF_X, 2, "x_INERT"),
-    (OFF_Y, 2, "y_INERT"),
-    (OFF_FACING, 2, "facing"),
+    (OFF_ACTIVE_CREATURES, 2, "active_creatures"),
+    (OFF_SLOT0_T0, 2, "slot0_t0"),
+    (OFF_SLOT0_WX, 2, "slot0_waypoint_x"),
+    (OFF_SLOT0_WY, 2, "slot0_waypoint_y"),
+    (OFF_SLOT1_T0, 2, "slot1_t0"),
     (OFF_POINTS, 2, "points"),
     (OFF_TREASURE, 4, "treasure"),
     (OFF_READY_CRYSTAL, 2, "ready_crystal"),
@@ -342,33 +364,48 @@ def in_template_region(offset: int) -> bool:
     return in_world_region(offset)
 
 
-def gate_flags(data: bytes, base: int, levels: LevelIndex) -> tuple[list[bool], dict]:
-    """Return (6 bools, decoded fields). Decoded values are raw even on fail."""
-    n = len(data)
-    decoded = {
+CHECK_NAMES = ("named", "magic_12", "len_2876", "slot_word", "level_0_24", "hp", "xy_0_31")
+REQUIRED_CHECKS = 2  # named and magic_12: the two the game itself makes
+
+
+def failed_checks(flags: list[bool]) -> list[str]:
+    return [name for name, ok in zip(CHECK_NAMES, flags) if not ok]
+
+
+def record_checks(data: bytes, base: int, levels: LevelIndex) -> tuple[list[bool], dict]:
+    """Check the saved-game record at B = k*2876. Return (flags, decoded).
+
+    flags follow CHECK_NAMES. The game makes only the first two: the
+    Saved Games screen lists named slots, and load_game (CODE 2 @6746)
+    refuses a first word other than 12. The rest are cross-checks on real
+    fields. Decoded values are raw even when a check fails.
+    """
+    slot = base // PLAYER_STRIDE if base >= 0 and base % PLAYER_STRIDE == 0 else None
+    decoded: dict = {
         "base": base,
-        "level": None,
-        "x": None,
-        "y": None,
-        "type": None,
-        "type_name": None,
+        "slot": slot,
+        "name": None,
+        "magic": None,
+        "len_word": None,
+        "slot_word": None,
+        "dungeon": None,
+        "level_name": None,
         "hp": None,
         "max_hp": None,
         "x_fp": None,
         "y_fp": None,
         "x_live": None,
         "y_live": None,
-        "dungeon": None,
         "u752": None,
-        "facing": None,
+        "active_creatures": None,
+        "sector_type": None,
+        "sector_type_name": None,
     }
-    flags = [False] * 6
-    if base < 0 or base + SCAN_NEED > n:
+    flags = [False] * len(CHECK_NAMES)
+    if base < 0 or base + OFF_PLAYER + PLAYER_STRIDE > len(data):
         return flags, decoded
-
-    level = u16(data, base + OFF_LEVEL)
-    x = u16(data, base + OFF_X)
-    y = u16(data, base + OFF_Y)
+    name = pascal_name(data, slot * NAME_SLOT) if slot is not None else None
+    dungeon = u16(data, base + OFF_DUNGEON)
     hp = u16(data, base + OFF_HP)
     max_hp = u16(data, base + OFF_MAXHP)
     x_fp = u32(data, base + OFF_X_FP)
@@ -376,65 +413,51 @@ def gate_flags(data: bytes, base: int, levels: LevelIndex) -> tuple[list[bool], 
     x_live = sector_of(x_fp)
     y_live = sector_of(y_fp)
     decoded.update(
-        level=level,
-        x=x,
-        y=y,
+        name=name,
+        magic=u16(data, base + OFF_REC_MAGIC),
+        len_word=u16(data, base + OFF_REC_LEN),
+        slot_word=u16(data, base + OFF_REC_SLOT),
+        dungeon=dungeon,
         hp=hp,
         max_hp=max_hp,
         x_fp=x_fp,
         y_fp=y_fp,
         x_live=x_live,
         y_live=y_live,
-        dungeon=u16(data, base + OFF_DUNGEON),
         u752=u16(data, base + OFF_U752),
-        facing=u16(data, base + OFF_FACING),
+        active_creatures=u16(data, base + OFF_ACTIVE_CREATURES),
     )
-    flags[0] = 0 <= level <= 24
-    flags[1] = 0 <= x <= 31
-    flags[2] = 0 <= y <= 31
-    if flags[0] and flags[1] and flags[2]:
-        st, sn = levels.sector(level, x, y)
-        decoded["type"] = st
-        decoded["type_name"] = sn
-        flags[3] = st not in (0, 7)
-    flags[4] = 0 < hp <= max_hp < 10000
-    flags[5] = 0 <= x_live <= 31 and 0 <= y_live <= 31
+    flags[0] = bool(name)
+    flags[1] = decoded["magic"] == RECORD_MAGIC
+    flags[2] = decoded["len_word"] == PLAYER_STRIDE
+    flags[3] = decoded["slot_word"] == slot
+    flags[4] = 0 <= dungeon < N_LEVELS
+    flags[5] = 0 < hp <= max_hp < 10000
+    flags[6] = 0 <= x_live < GRID and 0 <= y_live < GRID
+    if flags[4]:
+        decoded["level_name"] = levels.names[dungeon]
+        if flags[6]:
+            st, sn = levels.sector(dungeon, x_live, y_live)
+            decoded["sector_type"] = st
+            decoded["sector_type_name"] = sn
     return flags, decoded
 
 
-def scan_bases(data: bytes, levels: LevelIndex) -> dict:
-    n = len(data)
-    last = n - SCAN_NEED
-    out = {
-        "size": n,
-        "too_small": last < 0,
-        "n_candidates": 0,
-        "gate_pass": [0] * 6,
-        "n_gates_hist": [0] * 7,
-        "all6": [],
-        "best10": [],
-    }
-    if last < 0:
-        return out
-    out["n_candidates"] = last // 2 + 1
-    best: list[tuple] = []
-    for base in range(0, last + 1, 2):
-        flags, decoded = gate_flags(data, base, levels)
-        for i, ok in enumerate(flags):
-            if ok:
-                out["gate_pass"][i] += 1
-        score = sum(flags)
-        out["n_gates_hist"][score] += 1
-        rec = (score, -base, base, tuple(flags), decoded)
-        if score == 6:
-            out["all6"].append(decoded)
-        if len(best) < 10:
-            best.append(rec)
-            best.sort(reverse=True)
-        elif rec > best[-1]:
-            best[-1] = rec
-            best.sort(reverse=True)
-    out["best10"] = best
+def scan_records(data: bytes, levels: LevelIndex) -> dict:
+    """Check the 8 slot records and the new-game template (record 8).
+
+    "valid" holds the used records: named, first word 12.
+    """
+    out: dict = {"size": len(data), "records": [], "valid": [], "template": None}
+    for k in range(RECORD_SLOTS + 1):
+        flags, decoded = record_checks(data, k * PLAYER_STRIDE, levels)
+        decoded["flags"] = flags
+        if k == TEMPLATE_SLOT:
+            out["template"] = decoded
+            continue
+        out["records"].append(decoded)
+        if all(flags[:REQUIRED_CHECKS]):
+            out["valid"].append(decoded)
     return out
 
 
@@ -1097,33 +1120,38 @@ def field_name_at(file_off: int, bases: list[int]) -> str:
 
 
 def select_targets(scan: dict, base_arg: int | None) -> list[dict]:
-    live = [d for d in scan["all6"] if not in_world_region(d["base"])]
-    ghost = [d for d in scan["all6"] if in_world_region(d["base"])]
-    print(f"all6_count={len(scan['all6'])} pre_world={len(live)} in_world={len(ghost)}")
-    for d in scan["all6"]:
+    valid = scan["valid"]
+    print(
+        f"records_used={len(valid)} of {RECORD_SLOTS} "
+        f"(named, first word {RECORD_MAGIC}; B = k*{PLAYER_STRIDE})"
+    )
+    for d in valid:
+        failed = failed_checks(d["flags"])
         print(
-            f"  hit B={d['base']} (0x{d['base']:X}) in_world={in_world_region(d['base'])} "
-            f"L{d['level']} ({d['x']},{d['y']})"
+            f"  record k={d['slot']} B={d['base']} (0x{d['base']:X}) name={d['name']!r} "
+            f"L{d['dungeon']} live=({d['x_live']},{d['y_live']}) "
+            f"hp={d['hp']}/{d['max_hp']}"
+            + (f" WARNING failed_cross_checks={failed}" if failed else "")
         )
+    listing = " ".join(f"B={d['base']}" for d in valid) or "none"
     if base_arg is not None:
-        chosen = [d for d in scan["all6"] if d["base"] == base_arg]
+        chosen = [d for d in valid if d["base"] == base_arg]
         if not chosen:
-            raise SystemExit(f"error: --base {base_arg} did not pass all 6 gates")
-        if in_world_region(base_arg):
             raise SystemExit(
-                f"error: --base {base_arg} is inside the per-level world-state region "
-                f">={WORLD_BASE}; refuse to write a world block as a player base"
+                f"error: --base {base_arg} is not a used record "
+                f"(a named slot whose first word is {RECORD_MAGIC}); used: {listing}"
             )
         return chosen
-    if len(live) == 0:
-        raise SystemExit("error: no pre-world-region base passed all 6 gates")
-    if len(live) > 1:
-        listing = " ".join(f"B={d['base']}" for d in live)
+    if not valid:
         raise SystemExit(
-            f"error: {len(live)} pre-world-region bases passed the gate ({listing}); "
+            f"error: no used record (a named slot whose first word is {RECORD_MAGIC})"
+        )
+    if len(valid) > 1:
+        raise SystemExit(
+            f"error: {len(valid)} used records ({listing}); "
             f"pass --base B to choose one. Named saves in one file are different games."
         )
-    return live
+    return valid
 
 
 def record_bytes(
@@ -1200,14 +1228,18 @@ def commit_output(
     expect: dict | None = None,
     dry_run: bool = False,
 ) -> int:
+    """Refuse output that breaks a record check that held before the edit."""
     out_bytes = bytes(buf)
-    out_scan = scan_bases(out_bytes, levels)
     for decoded in targets:
-        flags, after = gate_flags(out_bytes, decoded["base"], levels)
-        failed = [i + 1 for i, ok in enumerate(flags) if not ok]
+        base = decoded["base"]
+        before, _ = record_checks(data, base, levels)
+        flags, after = record_checks(out_bytes, base, levels)
+        broken = [
+            CHECK_NAMES[i] for i, (was, now) in enumerate(zip(before, flags)) if was and not now
+        ]
         overheal_only = (
             allow_overheal
-            and failed == [5]
+            and broken == ["hp"]
             and after["hp"] is not None
             and after["max_hp"] is not None
             and after["hp"] > after["max_hp"]
@@ -1216,24 +1248,26 @@ def commit_output(
         )
         if overheal_only:
             print(
-                f"WARNING: output B={decoded['base']} fails G5 "
+                f"WARNING: output B={base} fails the hp check "
                 f"(hp={after['hp']} > max_hp={after['max_hp']}); "
                 f"writing anyway because --allow-overheal. "
                 f"Game behaviour with cur > max is UNTESTED."
             )
-        elif not all(flags):
+        elif broken:
             raise SystemExit(
-                f"error: output fails gate at B={decoded['base']} failed={failed}; not writing"
+                f"error: output record B={base} breaks check(s) {broken}; not writing"
+            )
+        if not all(flags[:REQUIRED_CHECKS]):
+            raise SystemExit(
+                f"error: output record B={base} is no longer a used record; not writing"
             )
         if expect is not None:
             for key, want in expect.items():
                 if after.get(key) != want:
                     raise SystemExit(
-                        f"error: output B={decoded['base']} decoded {key}="
+                        f"error: output B={base} decoded {key}="
                         f"{after.get(key)} != requested {want}; not writing"
                     )
-    if not out_scan["all6"] and not allow_overheal:
-        raise SystemExit("error: output has zero all-6 bases; not writing")
     if dry_run:
         print(f"DRY-RUN would write {out_path} bytes={len(out_bytes)} changes={len(changes)}")
         print("DRY-RUN no write")
@@ -1260,7 +1294,6 @@ def apply_player_edits(
     *,
     hp: int | None = None,
     max_hp: int | None = None,
-    facing: int | None = None,
     yaw: int | None = None,
     level: int | None = None,
     x: int | None = None,
@@ -1297,21 +1330,19 @@ def apply_player_edits(
             f"Game behaviour with cur > max is UNTESTED."
         )
 
-    if facing is not None:
-        check_u16("facing", facing)
     if yaw is not None:
         check_u16("yaw", yaw)
 
-    new_level = decoded["level"] if level is None else level
-    new_x = decoded["x"] if x is None else x
-    new_y = decoded["y"] if y is None else y
+    new_level = decoded["dungeon"] if level is None else level
+    new_x = decoded["x_live"] if x is None else x
+    new_y = decoded["y_live"] if y is None else y
     if level is not None or x is not None or y is not None:
-        if not (0 <= new_level <= 24):
-            raise EditRefused(f"level={new_level} not in 0..24")
-        if not (0 <= new_x <= 31 and 0 <= new_y <= 31):
-            raise EditRefused(f"x/y out of 0..31 ({new_x},{new_y})")
+        if not (0 <= new_level < N_LEVELS):
+            raise EditRefused(f"level={new_level} not in 0..{N_LEVELS - 1}")
+        if not (0 <= new_x < GRID and 0 <= new_y < GRID):
+            raise EditRefused(f"x/y out of 0..{GRID - 1} ({new_x},{new_y})")
         st, sn = levels.sector(new_level, new_x, new_y)
-        if st in (0, 7):
+        if not is_standable(st):
             raise EditRefused(
                 f"refuse warp to L{new_level} ({new_x},{new_y}) type={st} {sn} "
                 f"(not standable: Void or Pillar)"
@@ -1334,54 +1365,28 @@ def apply_player_edits(
         expect["max_hp"] = new_max
     if yaw is not None:
         print(
-            "yaw writes live facing at +0x0752 (player+0x5E). "
-            "512-unit binary angle; CODE 4 @4 wraps to 0..511. "
-            "+0x091C is a different field."
+            "yaw writes the live facing at +0x0752 (player +$5E): 512 units a "
+            "turn, 0 = east, 128 = south; CODE 4 @4 wraps to 0..511."
         )
         write_u16_field(data, buf, base + OFF_U752, yaw, "yaw_live", changes)
         expect["u752"] = yaw
-    if facing is not None:
-        print(
-            "facing_width=UNKNOWN corpus_+0x091C_not_always_0 "
-            "(nine live records hold 0,1,2,12). "
-            "This writes the INERT +0x091C word, not +0x0752."
-        )
-        old_b0 = data[base + OFF_FACING]
-        old_b1 = data[base + OFF_FACING + 1]
-        print(
-            f"facing_before u16be={u16(data, base + OFF_FACING)} "
-            f"b+0x091C={old_b0} (0x{old_b0:02X}) "
-            f"b+0x091D={old_b1} (0x{old_b1:02X})"
-        )
-        if facing > 255:
-            warnings.append(
-                f"--facing {facing} sets +0x091C nonzero; "
-                f"nine live records hold 0,1,2,12 at +0x091C. Width UNTESTED."
-            )
-        write_u16_field(data, buf, base + OFF_FACING, facing, "facing", changes)
-        new_b0 = buf[base + OFF_FACING]
-        new_b1 = buf[base + OFF_FACING + 1]
-        print(
-            f"facing_after u16be={u16(bytes(buf), base + OFF_FACING)} "
-            f"b+0x091C={new_b0} (0x{new_b0:02X}) "
-            f"b+0x091D={new_b1} (0x{new_b1:02X})"
-        )
-        expect["facing"] = facing
     if level is not None or x is not None or y is not None:
         print(
-            "INERT +0x090C/+0x0918/+0x091A confirmed in game: writing these "
-            "fields does nothing. 0x06C2 (set-block) is table[9][0], which "
-            "loading overwrites from the slot's row."
+            "level writes +0x0748, the level loaded; x / y write live X / Y "
+            "(+0x074A / +0x074E) at the cell's centre. Together they warp the "
+            "player (confirmed in game)."
         )
     if level is not None:
-        write_u16_field(data, buf, base + OFF_LEVEL, new_level, "level_INERT", changes)
-        expect["level"] = new_level
+        write_u16_field(data, buf, base + OFF_DUNGEON, new_level, "dungeon_load_path", changes)
+        expect["dungeon"] = new_level
     if x is not None:
-        write_u16_field(data, buf, base + OFF_X, new_x, "x_INERT", changes)
-        expect["x"] = new_x
+        x_raw = encode_fixed(new_x)
+        write_u32_field(data, buf, base + OFF_X_FP, x_raw, "x_live", changes)
+        expect["x_fp"] = x_raw
     if y is not None:
-        write_u16_field(data, buf, base + OFF_Y, new_y, "y_INERT", changes)
-        expect["y"] = new_y
+        y_raw = encode_fixed(new_y)
+        write_u32_field(data, buf, base + OFF_Y_FP, y_raw, "y_live", changes)
+        expect["y_fp"] = y_raw
 
     if points is not None:
         check_u16("points", points)
@@ -1423,35 +1428,32 @@ def apply_player_edits(
 
 def print_decoded(decoded: dict, data: bytes, prefix: str = "") -> None:
     base = decoded["base"]
-    in_world = in_world_region(base)
     io_word = None
     if len(data) > IO_FILE_OFF + 1:
         io_word = u16(data, IO_FILE_OFF)
-    x_fp = decoded.get("x_fp")
-    y_fp = decoded.get("y_fp")
+    flags = decoded.get("flags")
+    failed = failed_checks(flags) if flags is not None else []
     print(
-        f"{prefix}B={base} (0x{base:X}) in_world_region={in_world} "
-        f"level_INERT(+0x090C)={decoded['level']} name={decoded.get('level_name', '')!r} "
-        f"x_INERT(+0x0918)={decoded['x']} y_INERT(+0x091A)={decoded['y']} "
-        f"sector_type={decoded['type']} sector_type_name={decoded['type_name']} "
-        f"hp={decoded['hp']} max_hp={decoded['max_hp']} "
-        f"dungeon_load_path(+0x0748)={decoded.get('dungeon')} "
-        f"x_live(+0x074A)={x_fp} >>10={decoded.get('x_live')} "
-        f"y_live(+0x074E)={y_fp} >>10={decoded.get('y_live')} "
-        f"facing_INERT(+0x091C)={decoded['facing']} "
+        f"{prefix}record k={decoded['slot']} B={base} (0x{base:X}) name={decoded['name']!r} "
+        f"header(+0x06F4)={decoded['magic']},{decoded['len_word']},{decoded['slot_word']} "
+        f"level(+0x0748)={decoded['dungeon']} {decoded['level_name']!r} "
+        f"x_live(+0x074A)={decoded['x_fp']} >>10={decoded['x_live']} "
+        f"y_live(+0x074E)={decoded['y_fp']} >>10={decoded['y_live']} "
+        f"sector_type={decoded['sector_type']} {decoded['sector_type_name']} "
         f"yaw_live(+0x0752)={decoded['u752']} "
-        f"block_index_authority_SINK(+0x06C2)={io_word}"
+        f"hp={decoded['hp']} max_hp={decoded['max_hp']} "
+        f"active_creatures(+0x090A)={decoded['active_creatures']} "
+        f"failed_cross_checks={failed or 'none'} "
+        f"live_row_level0_SINK(+0x06C2)={io_word}"
     )
     print_inventory_tree(data, base, prefix=prefix)
 
 
 def enrich(decoded: dict, levels: LevelIndex) -> dict:
+    """Kept for callers: record_checks already names the level."""
     out = dict(decoded)
-    lv = decoded.get("level")
-    if lv is not None and 0 <= lv <= 24:
-        out["level_name"] = levels.names[lv]
-    else:
-        out["level_name"] = None
+    lv = decoded.get("dungeon")
+    out["level_name"] = levels.names[lv] if lv is not None and 0 <= lv < N_LEVELS else None
     return out
 
 
@@ -2375,7 +2377,7 @@ def cmd_set_block(path: Path, levels: LevelIndex, args: argparse.Namespace) -> i
             f"{WORLD_BASE + (args.index + 1) * WORLD_STRIDE}))"
         )
     out_path = require_write_output(path, args)
-    scan = scan_bases(data, levels)
+    scan = scan_records(data, levels)
     targets = select_targets(scan, getattr(args, "base", None))
     off = blockmap_file_off(slot, col)
     buf = bytearray(data)
@@ -2385,8 +2387,7 @@ def cmd_set_block(path: Path, levels: LevelIndex, args: argparse.Namespace) -> i
         f"old={u16(data, off)} new={args.index} "
         f"file_pos_new={WORLD_BASE + args.index * WORLD_STRIDE} "
         f"0x06C2 (slot=9 col=0) is the live row; loading overwrites it from the slot's row. "
-        f"+0x090C / +0x0918 / +0x091A are INERT (confirmed in game). "
-        f"0x06C2 is UNTESTED in game."
+        f"The level loaded is +0x0748 (set-dungeon). 0x06C2 is UNTESTED in game."
     )
     write_u16_field(
         data, buf, off, args.index, f"blockmap[{slot}][{col}]", changes
@@ -2407,7 +2408,7 @@ def cmd_set_dungeon(path: Path, levels: LevelIndex, args: argparse.Namespace) ->
     require_u16("--level", args.level)
     data = path.read_bytes()
     out_path = require_write_output(path, args)
-    scan = scan_bases(data, levels)
+    scan = scan_records(data, levels)
     targets = select_targets(scan, getattr(args, "base", None))
     buf = bytearray(data)
     changes: list[tuple[int, int, int, str]] = []
@@ -2415,15 +2416,14 @@ def cmd_set_dungeon(path: Path, levels: LevelIndex, args: argparse.Namespace) ->
         f"set-dungeon writes u16be at B+0x{OFF_DUNGEON:04X} "
         f"(player+0x54 / k*2876+0x0748). "
         f"NOT B+0x0054 (stride prefix / name table). "
-        f"+0x090C is INERT. 0x06C2 is a sink: loading overwrites row 9."
+        f"0x06C2 is a sink: loading overwrites row 9."
     )
     for decoded in targets:
         base = decoded["base"]
         off = base + OFF_DUNGEON
         print(
             f"  target B={base} (0x{base:X}) file_off={off} (0x{off:X}) "
-            f"old={u16(data, off)} new={args.level} "
-            f"inert_+0x090C={u16(data, base + OFF_LEVEL)}"
+            f"old={u16(data, off)} new={args.level}"
         )
         write_u16_field(data, buf, off, args.level, "dungeon_load_path", changes)
     if not changes:
@@ -2486,23 +2486,21 @@ def cmd_set_position(path: Path, levels: LevelIndex, args: argparse.Namespace) -
 
     data = path.read_bytes()
     out_path = require_write_output(path, args)
-    scan = scan_bases(data, levels)
+    scan = scan_records(data, levels)
     targets = select_targets(scan, getattr(args, "base", None))
     buf = bytearray(data)
     changes: list[tuple[int, int, int, str]] = []
     print(
         "set-position writes u32be at B+0x074A (X) and B+0x074E (Y). "
         "These are the live load-path fields (player+0x56 / +0x5A). "
-        "+0x0918 / +0x091A are INERT. +0x074A is NOT a clock."
+        "+0x074A is NOT a clock."
     )
     for decoded in targets:
         base = decoded["base"]
         print(
             f"  target B={base} (0x{base:X}) "
             f"old_x={u32(data, base + OFF_X_FP)} old_y={u32(data, base + OFF_Y_FP)} "
-            f"new_x={x_raw} new_y={y_raw} "
-            f"inert=({u16(data, base + OFF_X)},{u16(data, base + OFF_Y)}) "
-            f"inert_L={u16(data, base + OFF_LEVEL)}"
+            f"new_x={x_raw} new_y={y_raw}"
         )
         write_u32_field(data, buf, base + OFF_X_FP, x_raw, "x_live", changes)
         write_u32_field(data, buf, base + OFF_Y_FP, y_raw, "y_live", changes)
@@ -2515,8 +2513,7 @@ def cmd_set_position(path: Path, levels: LevelIndex, args: argparse.Namespace) -
             print(
                 "yaw writes live facing at +0x0752 (player+0x5E). "
                 "512-unit binary angle; CODE 4 @4 wraps to 0..511. "
-                "0=west (decreasing X), 128=north (decreasing Y), 256=east, 384=south. "
-                "+0x091C is not this field."
+                "0=east (+X), 128=south (+Y), 256=west, 384=north."
             )
             write_u16_field(data, buf, base + OFF_U752, yaw, "yaw_live", changes)
         new_hp = decoded["hp"] if getattr(args, "hp", None) is None else args.hp
@@ -2776,39 +2773,32 @@ def cmd_inspect(path: Path, levels: LevelIndex) -> int:
         print(line)
     names = list_save_names(data)
     print("name_slots=" + " ".join(f"{off}:{name!r}" for off, name in names))
-    scan = scan_bases(data, levels)
-    print(f"candidates={scan['n_candidates']} too_small={scan['too_small']}")
+    scan = scan_records(data, levels)
+    used = [d["base"] for d in scan["valid"]]
     print(
-        "gate_pass G1_level={0} G2_x={1} G3_y={2} G4_standable={3} "
-        "G5_hp={4} G6_xy_live={5}".format(*scan["gate_pass"])
+        f"records_used={len(used)} of {RECORD_SLOTS} bases={used} "
+        f"(named, first word {RECORD_MAGIC}; B = k*{PLAYER_STRIDE})"
     )
-    print("n_gates_hist=" + " ".join(f"{i}:{n}" for i, n in enumerate(scan["n_gates_hist"])))
-    print(f"all6_count={len(scan['all6'])}")
-    if not scan["all6"]:
-        print("all6=NONE -- best10:")
-        for score, _neg, base, flags, decoded in scan["best10"]:
-            failed = [i + 1 for i, ok in enumerate(flags) if not ok]
-            raw_l = data[base + OFF_LEVEL : base + OFF_LEVEL + 2].hex()
-            raw_x = data[base + OFF_X : base + OFF_X + 2].hex()
-            raw_y = data[base + OFF_Y : base + OFF_Y + 2].hex()
-            raw_hp = data[base + OFF_HP : base + OFF_HP + 2].hex()
-            raw_mx = data[base + OFF_MAXHP : base + OFF_MAXHP + 2].hex()
-            raw_xfp = data[base + OFF_X_FP : base + OFF_X_FP + 4].hex()
-            raw_yfp = data[base + OFF_Y_FP : base + OFF_Y_FP + 4].hex()
-            print(
-                f"  B={base} (0x{base:X}) score={score}/6 failed_gates={failed} "
-                f"lv={decoded['level']} x={decoded['x']} y={decoded['y']} "
-                f"hp={decoded['hp']} max_hp={decoded['max_hp']} "
-                f"x_fp={decoded.get('x_fp')} y_fp={decoded.get('y_fp')} "
-                f"raw L={raw_l} X={raw_x} Y={raw_y} HP={raw_hp} MX={raw_mx} "
-                f"XFP={raw_xfp} YFP={raw_yfp}"
-            )
-        print("REFUSED no all-6 player base")
+    if not scan["valid"]:
+        for d in scan["records"]:
+            emit_record(d, "  ")
+        print(f"REFUSED no used record (a named slot whose first word is {RECORD_MAGIC})")
         return 1
-    for decoded in scan["all6"]:
-        print_decoded(enrich(decoded, levels), data)
+    for decoded in scan["valid"]:
+        print_decoded(decoded, data)
     print("OK inspect")
     return 0
+
+
+def emit_record(d: dict, prefix: str) -> None:
+    flags = d["flags"]
+    parts = " ".join(f"{n}={'PASS' if ok else 'FAIL'}" for n, ok in zip(CHECK_NAMES, flags))
+    print(
+        f"{prefix}k={d['slot']} B={d['base']} (0x{d['base']:X}) name={d['name']!r} "
+        f"header={d['magic']},{d['len_word']},{d['slot_word']} {parts} "
+        f"level={d['dungeon']} live=({d['x_live']},{d['y_live']}) "
+        f"hp={d['hp']}/{d['max_hp']}"
+    )
 
 
 def resolve_warp_target(
@@ -2849,65 +2839,70 @@ def cmd_warp(path: Path, levels: LevelIndex, args: argparse.Namespace) -> int:
     dry = bool(args.dry_run)
 
     print(
-        "warp writes INERT fields +0x090C / +0x0918 / +0x091A "
-        "(confirmed in game: no effect). Use set-block for 0x06C2 "
-        "block-index authority (UNTESTED)."
+        "warp writes the level loaded (+0x0748) and live X/Y (+0x074A / +0x074E) "
+        "at the cell's centre, as set-position does. It never writes "
+        "+0x090C / +0x0918 / +0x091A (creature slot 0's words)."
     )
     level, x, y, write_level = resolve_warp_target(args, levels)
-    scan = scan_bases(data, levels)
+    scan = scan_records(data, levels)
     targets = select_targets(scan, args.base)
 
-    if write_level:
-        assert level is not None
-        st, sn = levels.sector(level, x, y)
+    for decoded in targets:
+        lv = level if write_level else decoded["dungeon"]
+        assert lv is not None
+        if not (0 <= lv < N_LEVELS):
+            raise SystemExit(
+                f"error: B={decoded['base']} level (+0x0748)={lv} not in 0..{N_LEVELS - 1}; "
+                f"pass --level"
+            )
+        st, sn = levels.sector(lv, x, y)
         if not is_standable(st):
             raise SystemExit(
-                f"error: refuse warp to L{level} ({x},{y}) type={st} {sn} "
+                f"error: refuse warp to L{lv} ({x},{y}) type={st} {sn} "
                 f"(not standable: Void or Pillar)"
             )
-    else:
-        for decoded in targets:
-            cur_lv = decoded["level"]
-            st, sn = levels.sector(cur_lv, x, y)
-            if not is_standable(st):
-                raise SystemExit(
-                    f"error: refuse warp to L{cur_lv} ({x},{y}) type={st} {sn} "
-                    f"(not standable: Void or Pillar)"
-                )
 
+    x_raw = encode_fixed(x)
+    y_raw = encode_fixed(y)
     buf = bytearray(data)
     changes: list[tuple[int, int, int, str]] = []
     for decoded in targets:
         base = decoded["base"]
         if write_level:
             assert level is not None
-            write_u16_field(data, buf, base + OFF_LEVEL, level, "level_INERT", changes)
-        write_u16_field(data, buf, base + OFF_X, x, "x_INERT", changes)
-        write_u16_field(data, buf, base + OFF_Y, y, "y_INERT", changes)
+            write_u16_field(data, buf, base + OFF_DUNGEON, level, "dungeon_load_path", changes)
+        write_u32_field(data, buf, base + OFF_X_FP, x_raw, "x_live", changes)
+        write_u32_field(data, buf, base + OFF_Y_FP, y_raw, "y_live", changes)
+    if not changes:
+        raise SystemExit("error: no fields changed")
 
-    expect: dict = {"x": x, "y": y}
+    expect: dict = {"x_fp": x_raw, "y_fp": y_raw}
     if write_level:
-        expect["level"] = level
+        expect["dungeon"] = level
     return commit_output(
         out_path, data, buf, targets, levels, changes, expect=expect, dry_run=dry
     )
 
 
 def cmd_set(path: Path, levels: LevelIndex, args: argparse.Namespace) -> int:
-    if args.hp is None and args.maxhp is None and args.facing is None and getattr(args, "yaw", None) is None:
-        raise SystemExit("error: set requires at least one of --hp --maxhp --facing --yaw")
+    if args.facing is not None:
+        raise SystemExit(
+            "error: --facing is retired: it wrote +0x091C, creature slot 1's t0 index, "
+            "not the facing. Use --yaw N for the live facing at +0x0752 "
+            "(512 units a turn; 0 = east, 128 = south)"
+        )
+    if args.hp is None and args.maxhp is None and getattr(args, "yaw", None) is None:
+        raise SystemExit("error: set requires at least one of --hp --maxhp --yaw")
     data = path.read_bytes()
     out_path = require_write_output(path, args)
 
-    scan = scan_bases(data, levels)
+    scan = scan_records(data, levels)
     targets = select_targets(scan, args.base)
 
     if args.hp is not None:
         require_u16("--hp", args.hp)
     if args.maxhp is not None:
         require_u16("--maxhp", args.maxhp)
-    if args.facing is not None:
-        require_u16("--facing", args.facing)
     if getattr(args, "yaw", None) is not None:
         require_u16("--yaw", args.yaw)
 
@@ -2938,39 +2933,12 @@ def cmd_set(path: Path, levels: LevelIndex, args: argparse.Namespace) -> int:
             write_u16_field(data, buf, base + OFF_MAXHP, new_max, "max_hp", changes)
         if getattr(args, "yaw", None) is not None:
             print(
-                "yaw writes live facing at +0x0752 (player+0x5E). "
-                "512-unit binary angle; CODE 4 @4 wraps to 0..511. "
-                "+0x091C is not this field."
+                "yaw writes the live facing at +0x0752 (player +$5E): 512 units a "
+                "turn, 0 = east, 128 = south; CODE 4 @4 wraps to 0..511."
             )
             write_u16_field(data, buf, base + OFF_U752, args.yaw, "yaw_live", changes)
-        if args.facing is not None:
-            # +0x091C is a separate word. Nine live records hold 0,1,2,12.
-            # Writing N as u16be at +0x091C. This is NOT the live yaw.
-            old_b0 = data[base + OFF_FACING]
-            old_b1 = data[base + OFF_FACING + 1]
-            old_u16 = u16(data, base + OFF_FACING)
-            print(
-                "facing_width=UNKNOWN corpus_+0x091C_not_always_0 "
-                "nine_live=0,1,2,12. Writes INERT +0x091C, not +0x0752."
-            )
-            print(
-                f"facing_before u16be={old_u16} "
-                f"b+0x091C={old_b0} (0x{old_b0:02X}) "
-                f"b+0x091D={old_b1} (0x{old_b1:02X})"
-            )
-            if args.facing > 255:
-                print(
-                    f"WARNING: --facing {args.facing} sets +0x091C nonzero; "
-                    f"nine live records hold 0,1,2,12. Width UNTESTED."
-                )
-            write_u16_field(data, buf, base + OFF_FACING, args.facing, "facing", changes)
-            new_b0 = buf[base + OFF_FACING]
-            new_b1 = buf[base + OFF_FACING + 1]
-            print(
-                f"facing_after u16be={u16(bytes(buf), base + OFF_FACING)} "
-                f"b+0x091C={new_b0} (0x{new_b0:02X}) "
-                f"b+0x091D={new_b1} (0x{new_b1:02X})"
-            )
+    if not changes:
+        raise SystemExit("error: no fields changed")
 
     expect = {}
     if args.hp is not None:
@@ -2995,22 +2963,23 @@ def cmd_set(path: Path, levels: LevelIndex, args: argparse.Namespace) -> int:
 def cmd_item(path: Path, levels: LevelIndex, args: argparse.Namespace) -> int:
     load_item_catalog()
     data = path.read_bytes()
-    scan = scan_bases(data, levels)
+    scan = scan_records(data, levels)
 
     if args.list and args.slot is None and not getattr(args, "wipe", False):
         if args.base is not None:
             targets = select_targets(scan, args.base)
         else:
-            live = [d for d in scan["all6"] if not in_world_region(d["base"])]
-            if not live:
-                raise SystemExit("error: no pre-world-region base passed all 6 gates")
+            targets = scan["valid"]
+            if not targets:
+                raise SystemExit(
+                    f"error: no used record (a named slot whose first word is {RECORD_MAGIC})"
+                )
             print(
-                f"all6_count={len(scan['all6'])} pre_world={len(live)} "
-                f"(listing all live bases; pass --base to restrict)"
+                f"records_used={len(targets)} "
+                f"(listing every used record; pass --base to restrict)"
             )
-            targets = live
         for decoded in targets:
-            print_decoded(enrich(decoded, levels), data)
+            print_decoded(decoded, data)
         print("OK item-list")
         return 0
 
@@ -3073,7 +3042,7 @@ def cmd_give(path: Path, levels: LevelIndex, args: argparse.Namespace) -> int:
     load_item_catalog()
     data = path.read_bytes()
     out_path = require_write_output(path, args)
-    scan = scan_bases(data, levels)
+    scan = scan_records(data, levels)
     targets = select_targets(scan, args.base)
     buf = bytearray(data)
     changes: list[tuple[int, int, int, str]] = []
@@ -3100,7 +3069,7 @@ def cmd_equip(path: Path, levels: LevelIndex, args: argparse.Namespace) -> int:
     load_item_catalog()
     data = path.read_bytes()
     out_path = require_write_output(path, args)
-    scan = scan_bases(data, levels)
+    scan = scan_records(data, levels)
     targets = select_targets(scan, args.base)
     buf = bytearray(data)
     changes: list[tuple[int, int, int, str]] = []
@@ -3129,58 +3098,35 @@ def cmd_verify(path: Path, levels: LevelIndex) -> int:
     data = path.read_bytes()
     print(f"file={path}")
     print(f"size={len(data)}")
-    scan = scan_bases(data, levels)
-    print(f"candidates={scan['n_candidates']} too_small={scan['too_small']}")
+    scan = scan_records(data, levels)
     print(
-        "gate_pass G1_level={0} G2_x={1} G3_y={2} G4_standable={3} "
-        "G5_hp={4} G6_xy_live={5}".format(*scan["gate_pass"])
+        f"records: slot k at B = k*{PLAYER_STRIDE}, k = 0..{RECORD_SLOTS - 1}; "
+        f"used = named and first word {RECORD_MAGIC} (CODE 2 @6746); "
+        f"record {TEMPLATE_SLOT} is the new-game template"
     )
-    print("n_gates_hist=" + " ".join(f"{i}:{n}" for i, n in enumerate(scan["n_gates_hist"])))
-    print(f"all6_count={len(scan['all6'])}")
-    names = ("G1_level", "G2_x", "G3_y", "G4_standable", "G5_hp", "G6_xy_live")
-
-    def emit(base: int, tag: str) -> None:
-        flags, decoded = gate_flags(data, base, levels)
-        parts = " ".join(
-            f"{name}={'PASS' if ok else 'FAIL'}" for name, ok in zip(names, flags)
-        )
-        print(
-            f"{tag} B={base} (0x{base:X}) score={sum(flags)}/6 {parts} "
-            f"lv={decoded['level']} x={decoded['x']} y={decoded['y']} "
-            f"hp={decoded['hp']} max_hp={decoded['max_hp']} "
-            f"x_live={decoded.get('x_live')} y_live={decoded.get('y_live')}"
-        )
-
-    print("stride_k*2876:")
-    for k in range(NAME_SLOTS):
-        base = k * PLAYER_STRIDE
-        if base + SCAN_NEED > len(data):
-            print(f"  k={k} B={base} SKIP too_short")
-            continue
-        emit(base, f"  k={k}")
-    print("all6_hits:")
-    if not scan["all6"]:
-        print("  NONE")
-        print("best10:")
-        for score, _neg, base, flags, decoded in scan["best10"]:
-            emit(base, "  best")
-    else:
-        for decoded in scan["all6"]:
-            emit(decoded["base"], "  hit")
-    if scan["all6"]:
-        print("OK verify")
-        return 0
-    print("REFUSED no all-6 player base")
-    return 1
+    used = {d["base"] for d in scan["valid"]}
+    for d in scan["records"]:
+        emit_record(d, f"  {'used  ' if d['base'] in used else 'unused'} ")
+    emit_record(scan["template"], "  templ  ")
+    print(f"used_bases={sorted(used)}")
+    if not scan["valid"]:
+        print(f"REFUSED no used record (a named slot whose first word is {RECORD_MAGIC})")
+        return 1
+    for d in scan["valid"]:
+        failed = failed_checks(d["flags"])
+        if failed:
+            print(f"WARNING: record B={d['base']} fails cross-check(s) {failed}")
+    print("OK verify")
+    return 0
 
 
 def cmd_diff(path_a: Path, path_b: Path, levels: LevelIndex) -> int:
     a = path_a.read_bytes()
     b = path_b.read_bytes()
-    scan_a = scan_bases(a, levels)
-    bases = [d["base"] for d in scan_a["all6"]]
-    print(f"a={path_a} size={len(a)} all6_bases={[d['base'] for d in scan_a['all6']]}")
-    print(f"b={path_b} size={len(b)} all6_bases={[d['base'] for d in scan_bases(b, levels)['all6']]}")
+    bases = [d["base"] for d in scan_records(a, levels)["valid"]]
+    bases_b = [d["base"] for d in scan_records(b, levels)["valid"]]
+    print(f"a={path_a} size={len(a)} record_bases={bases}")
+    print(f"b={path_b} size={len(b)} record_bases={bases_b}")
     n = min(len(a), len(b))
     diffs = 0
     for i in range(n):
@@ -3211,7 +3157,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    inspect = sub.add_parser("inspect", help="scan and print every all-6 player base")
+    inspect = sub.add_parser("inspect", help="print every used saved-game record")
     inspect.add_argument("savefile", type=Path)
 
     world = sub.add_parser(
@@ -3299,7 +3245,7 @@ def build_parser() -> argparse.ArgumentParser:
         "set-block",
         help=(
             "write the block-index authority (default file 0x06C2 = slot 9 col 0). "
-            "UNTESTED in game. NOT +0x090C (INERT)."
+            "UNTESTED in game. NOT +0x090C (creature slot 0's t0 index)."
         ),
     )
     set_block.add_argument("savefile", type=Path)
@@ -3318,8 +3264,9 @@ def build_parser() -> argparse.ArgumentParser:
     warp = sub.add_parser(
         "warp",
         help=(
-            "write INERT +0x090C/+0x0918/+0x091A (confirmed no effect in game). "
-            "For the live block index use set-block (0x06C2, UNTESTED)."
+            "move the player: write the level loaded (+0x0748, with --level) and "
+            "live X/Y (+0x074A / +0x074E) at a cell's centre. Never writes "
+            "+0x090C/+0x0918/+0x091A (creature slot 0's words)."
         ),
     )
     warp.add_argument("savefile", type=Path)
@@ -3334,7 +3281,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="arrival_from",
         help="pick the arrival whose from_level is N (still standable-gated)",
     )
-    warp.add_argument("--base", type=int, default=None, help="player-region base if several pass")
+    warp.add_argument("--base", type=int, default=None, help="record base B = k*2876 if several slots are used")
     warp.add_argument("-o", "--output", type=Path, default=None)
     warp.add_argument("--dry-run", action="store_true", help="print changes and do not write")
 
@@ -3347,7 +3294,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     dungeon.add_argument("savefile", type=Path)
     dungeon.add_argument("--level", type=int, required=True, help="dungeon index written as u16be")
-    dungeon.add_argument("--base", type=int, default=None, help="player-region base if several pass")
+    dungeon.add_argument("--base", type=int, default=None, help="record base B = k*2876 if several slots are used")
     dungeon.add_argument("-o", "--output", type=Path, default=None)
     dungeon.add_argument("--dry-run", action="store_true", help="print changes and do not write")
 
@@ -3382,7 +3329,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--yaw",
         type=int,
         default=None,
-        help="live facing u16be at +0x0752; 512-unit circle, 128=north",
+        help="live facing u16be at +0x0752; 512-unit circle, 0=east, 128=south",
     )
     pos.add_argument("--hp", type=int, default=None, help="current HP u16be at +0x0754")
     pos.add_argument("--maxhp", type=int, default=None, help="max HP u16be at +0x0756")
@@ -3395,12 +3342,12 @@ def build_parser() -> argparse.ArgumentParser:
     pos.add_argument("-o", "--output", type=Path, default=None)
     pos.add_argument("--dry-run", action="store_true", help="print changes and do not write")
 
-    s = sub.add_parser("set", help="write hp / maxhp / facing on one player base")
+    s = sub.add_parser("set", help="write hp / maxhp / yaw on one record")
     s.add_argument("savefile", type=Path)
     s.add_argument("--hp", type=int, default=None)
     s.add_argument("--maxhp", type=int, default=None)
-    s.add_argument("--facing", type=int, default=None, help="written as u16be at +0x091C; INERT, not live yaw")
-    s.add_argument("--yaw", type=int, default=None, help="live facing u16be at +0x0752; 512-unit circle")
+    s.add_argument("--facing", type=int, default=None, help="retired: it wrote +0x091C, a creature-list word; use --yaw")
+    s.add_argument("--yaw", type=int, default=None, help="live facing u16be at +0x0752; 512-unit circle, 0=east, 128=south")
     s.add_argument(
         "--allow-overheal",
         action="store_true",
@@ -3460,7 +3407,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="decompress CODE 11 and write reference/export/item_catalog.json",
     )
 
-    ver = sub.add_parser("verify", help="re-run the six-gate scan; print pass/fail per base")
+    ver = sub.add_parser("verify", help="check every slot record; print pass/fail per check")
     ver.add_argument("savefile", type=Path)
 
     diff = sub.add_parser("diff", help="byte-level greppable save diff")

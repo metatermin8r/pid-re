@@ -197,9 +197,9 @@ Kept for the record; do not re-open without new bytes.
 | Corpse conversations (`scri`) | **CLOSED.** Bytecode for a six-instruction interpreter (JT 21); keyword match by Ratcliff/Obershelp score above 80 on the last typed word; per-corpse state word at player `+$1B2`; `dark` / `lock` tests. `check_claims.py scri_interpreter`. FORMAT `scri` 128–157. |
 | State word bits 2–15 | **CLOSED** as unused: no reader anywhere. |
 | Item id 9 (Red Velvet Bag) | **CLOSED.** A bag of holding: capacity 12,000, and the weight walk (CODE 6 @5634) skips id 9 and its contents. One on L16 at (11, 11), holding a Clear Blue Potion. |
-| WDEF 128 | **CLOSED.** The Saved Games dialog’s frame on System 6: JT 139 passes procID `$805` unless System 7 or later (then 5). |
+| WDEF 128 | **CLOSED**, its code read (Dec 7). The Saved Games dialog’s frame on System 6: JT 139 passes procID `$805` unless System 7 or later (then 5). Variant 5 is an 8-pixel dialog frame (black outline, 2 white, 2 black or gray when inactive, 3 white) under a 19-pixel title bar with a centred system-font title and, when active, six 1-pixel stripes; the bar is inDrag, the rest inContent; no close, zoom or grow box. The other variants are System 6's standard ones and unused. FORMAT **Layout**. |
 | Message-ring STR# remainder | **Closed.** JT 112 feeds: STR# 2002, 2005[0–19], 2015, 2018, and JT 78 C-strings. 1000/1002/1003 are `_ParamText`. 2000/2001 only as `%s` inside 2005. `out/PANEL_STRINGS.md`. |
-| STR# 2006[4] M-16 | **CLOSED** as absent: a proficiency row and thresholds, no weapon. Not a Colt-style crash. |
+| STR# 2006[4] M-16 | **CLOSED** as absent: a proficiency row and thresholds, no weapon. Nothing in play writes its `+$66` slot (JT 235 is called only with the weapon table's `+2`, never 4), so it keeps the new game's rank 3. Not a Colt-style crash. |
 | JT 225 / 218 / 226 | **CLOSED.** First fitting magazine with rounds in inventory order, descending into containers and weapons (a spare loaded gun gives up its magazine). `check_claims.py autoload_pick`. |
 | Gap sweep (Dec 1) | **CLOSED.** Body naming (CODE 7 @3358), Labyrinth pass-2 classes (CODE 4 @7204), the Sentinel shield panel (CODE 7 @4214, CODE 5 @16648; `type_addl` 136–139), death and Revert (CODE 2 @5832, @6976, @3906), mouse steering (CODE 1 @1618), inventory keys (CODE 3 @2190), the swarm mover (JT 22/23). `check_claims.py mouse_steering`. |
 | Port gaps 1–33 (Dec 3) | **CLOSED.** The contradictions and the renderer gaps in `docs/PORT_GAPS.md`, settled against the code and written into FORMAT: the level palette build, each tile's colour table, the weapon's colours, trig and tangent tables, clipping, the `$200` bias, wall u / v / shade stepping, span header and sort keys (V7 `qsort` read, not yet run), occlusion, the walk's diagonal, door art, secret doors (one face), tint spans, billboards, sprites, translucency, the `$2000` floor-decal bit, the weapon overlay, floor dither, the LFSR, low detail, the swarm. Found and fixed: walls are stored column by column, and `extract_256.py` now draws them that way (its wall images were transposed; a game screenshot confirms the new reading); `export_256_indices.py` now cuts the shade LUTs from the level palette (47 of the 51 pairs other than resource 128 changed; 128 gets one per level). |
@@ -221,9 +221,7 @@ the code can answer. `docs/PLAYTEST.md` lists what to look for.
 | STR# 2001 types 8, 9, 13 | No in-game names. Masks settled (see Corrections). Not seen in game for this project; see `docs/PLAYTEST.md`. |
 | Long-range shots healing | Settled in code (CODE 7 @2536 subtracts a negative amount); not yet seen in game. See `docs/PLAYTEST.md`. |
 | Original chrome run | Settled in code: the remap (CODE 5 @3196) runs before the plant (@3214), so the chrome keeps indices 106–120 and shows the level’s fade colours, nearly black on Ground Floor; dialogs show it blue (`clut` 128). Not yet seen in game; see `docs/PLAYTEST.md`. |
-| Emulator tick rate | A port / emulator question, not a code one: port fire rates match the table, an emulator looked slower. |
+| Emulator tick rate | A host question, not a code one: port fire rates match the table and an emulator looked slower. The game drops a VBL that arrives while its accumulator is full (FORMAT **Player movement**), so a host that delivers VBLs in bursts runs it slow. |
 
-Smaller unknowns that stay open in `docs/FORMAT.md`: the level
-header’s `unknown1`; why Carlos’s corpse has `type_addl` 200 (no
-conversation, its own map tile 25); untabulated view fields such as
-`+$38`.
+The smaller unknown that stays open in `docs/FORMAT.md`: why Carlos’s
+corpse has `type_addl` 200 (no conversation, its own map tile 25).

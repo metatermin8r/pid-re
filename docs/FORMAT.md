@@ -303,7 +303,7 @@ all 25 levels, 4 px/sector, origin 16, pitch 144).
 | 0x00 | u8 + 127 payload | Pascal name in a 128-byte slot. Unused tail is leftover text (record 0 still has `o Darkness…`). |
 | 0x80 | i32be | `level_number` (0..24, matches file order) |
 | 0x84 | i16be | `height10` (metres × 10). HUD depth readout only. All 25 match Hex reps_notes **by name**. Record 24 is −32768. The 3D path never reads this word. |
-| 0x86 | i32be × 2 | `unknown1`. High words are 0; low words vary. Unknown. No runtime effect observed (Semmler / Torch). Not any tested checksum (u16 sum / XOR / byte-sum / CRC-16 CCITT / CRC-16 IBM). Deprioritised. |
+| 0x86 | i32be × 2 | `unknown1`. High words are 0; low words vary with the level. **Never read or written by the game**: none of the 19 functions that load the level record (A5 `-$1A82`) uses `$86`–`$8D`, and no other code does. Not any tested checksum (u16 sum / XOR / byte-sum / CRC-16 CCITT / CRC-16 IBM). Safe to ignore. |
 | 0x8E | i16be × 8 | `texture_list`. −1 = none. Low 12 bits + 128 = `.256` id (loader `ADD.W #$0080` confirms). High 4 bits = variation 0–3 (all four occur). Slot 0 is always walls (192/193/194). Slots 5–7 are often −1. Slot 7 is **never** set. No slot maps to floor/ceiling resources 195–202. |
 | 0x9E | 15 × 8 | `door_list`: i16 x, y, direction (0–3), texture |
 | 0x116 | 20 × 8 | `level_change_list`: i16 type, dest level, dest x, y. `x,y` is the drop tile on the dest level, not the departure. |
@@ -324,7 +324,7 @@ player-Z field; no isolated writer of `+$84`. Not the world’s
 vertical scale.
 
 `unknown1` is **not** uncleared name-slot garbage: the values change
-with the level.
+with the level. Whatever wrote them, the game itself never reads them.
 
 Level-change `type` 4 appears (But Wait → Ground Floor). The ksy enum
 stores it as `undocumented_4`; meaning is unknown. Unused slots are
@@ -1731,7 +1731,10 @@ Internal layout, from the sentinel initialiser (jump table entry
 | 0x2318 | 128 | the automap’s seen bitmap, 32 × 32 bits (see **The automap**); zero in `dpin` 128, cleared by JT 164 and JT 169 |
 | **total** | **9112** | `$2398` |
 
-t0 / t1 field meanings beyond the columns above are still thin.
+t0 words: 0 the creature type (CODE 7 @2630 tests 11, the Sentinel), 1
+its HP (damage is subtracted at @2822), 2 always 0 (`place_creature`
+clears it, CODE 7 @162, and nothing reads it), 3 its object. t1 words:
+0 the item’s object, 1 its t2 slot (CODE 2 @13708).
 t3 command/position are under **Doors**. t2 is the world-item tree,
 not an OPEN blob.
 
@@ -2256,7 +2259,10 @@ Colt .45 (id 47) and M-16 are **not** in the 5-entry fire
 table (no record has STR# index 1 or 4). The catalog has no
 working M-16 rifle — only Broken M-16 (id 25) and M-16
 Magazine (id 56). Those two panel rows have `+$66` slots and
-thresholds; the decoded fire path never writes them.
+thresholds, but nothing writes them in play: JT 235 (CODE 6 @8402),
+the only writer of `+$66`, is called only from CODE 7 @16980 with the
+readied weapon record’s `+2` (@16972), which is 0, 2, 3, 5 or 6. Slots
+1 and 4 keep the new game’s rank 3 with zero experience.
 
 ### Vertical geometry
 
@@ -2430,6 +2436,7 @@ left to right on screen, whichever side it is seen from.
 | `+$2C` (44) | the view triangle’s reach, `round(light × 1024 / cos(atan 0.8))` |
 | `+$30` (48) | side-plane slope, `1024 × +$1A / +$20` (1280) |
 | `+$34` (52) | `+$14 * $400` (1024) |
+| `+$38`–`+$3F` (56–63) | unused: nothing reads or writes them. No A5 access falls in them, and no code handed the record’s address (JT 134, JT 193, JT 198) uses a `$38`–`$3F` displacement |
 | `+$40` (64) | eye XY |
 | `+$48` (72) | facing |
 
@@ -4272,7 +4279,10 @@ The run speeds apply only while TURBO is on: A5 `-$1BCE` (7118)
 see **Typed codes**). There is no run key. TURBO also caps the VBL
 accumulator at 7 instead of 14 and doubles JT 8’s delta before its
 `>= 2` test, so it is a fire-rate cheat as well as a move-speed one
-(see **Weapon fire**).
+(see **Weapon fire**). A VBL that arrives while the accumulator is
+full is lost, so a host that delivers VBLs in bursts runs the game
+slower than 60 ticks a second. At 60 the AK-47’s w9 = 6 is 600 rounds
+a minute, the real weapon’s rate.
 
 **Correction:** 24 is **not** the walk step. 24 is backward and strafe
 with TURBO.
@@ -6145,8 +6155,14 @@ unset.
 (t1 = 12000, t2 = 30000). No working weapon: catalog has only Broken
 M-16 (id 25) and M-16 Magazine (id 56). No entry in the 5-entry A5
 `-$810` (2064) table. Unlike the Colt (id 47, which Use refuses), the
-M-16 is simply **absent**. Known: the panel slot and the thresholds.
-Not known: any fire path that writes `+$66` (102) index 4.
+M-16 is simply **absent**. Nothing in play writes `+$66` (102) index
+4: JT 235 takes its index only from the weapon record’s `+2` (CODE 7
+@16972), which never holds 4, so the slot keeps the new game’s rank 3
+(Expert, experience 0) and the Progress panel always shows it. The one
+other reader is `weapon_damage` (CODE 7 @17570, @17780):
+`weapon_proficiency_slot` (@18992) returns 4 for an id not in the
+table, so a readied Colt, which only an edited save allows, would take
+the M-16’s rank.
 
 ---
 
@@ -6772,12 +6788,46 @@ level name from STR# 2018; inventory / messages STR#
 `+$04`, default STR# 2012[3] `Untitled Game`. STR# 2012[2] is
 `Pathways Into Darkness`.
 
-**WDEF 128** (2102 bytes) is the game’s own movable dialog frame for
-System 6. The windows use procID 0, 1 or 8, but the Saved Games
-dialog (JT 139, `_NewCDialog`) passes `$805` (WDEF 128, variant 5)
-and switches to the built-in movable modal (procID 5) only when
-`SysEnvirons` reports System 7 or later. System 6 had no movable
-modal frame of its own.
+**WDEF 128** (2,102 bytes) is the game’s own window definition, used
+only by the Saved Games dialog. JT 139 passes procID `$805` (WDEF 128,
+variant 5) to `_NewCDialog` (CODE 3 @21852) and switches to the
+built-in movable modal, procID 5, only when `SysEnvirons` succeeds and
+reports System 7 or later (@21864–@21882); System 6 had no movable
+modal frame of its own. The dialog’s content is DLOG 2008’s 482 × 326
+rect centred on the game screen (JT 275) and its title is STR#
+2012[2], `Pathways Into Darkness`, so on System 6 the window is 498 ×
+357. The WDEF reads no game globals and handles all seven messages.
+Variant 5 is a dialog-box frame with a title bar and no close, zoom or
+grow box (wNew clears goAwayFlag, WDEF 128 @360). With the content at
+x 0…W−1, y 0…H−1 and rects as (left, top)–(right, bottom), right and
+bottom exclusive:
+
+- Structure (−8, −23)–(W + 8, H + 8), no shadow, with a 1-pixel black
+  outline round all of it (WDEF 128 @506, wCalcRgns @1336–@1380).
+- Inside the outline on the sides and bottom (@570–@656): 2 pixels
+  white, 2 black (when the window is not active, the QuickDraw gray,
+  black where global x + y is even), then 3 white. The rings also
+  cross the top below the title bar: the 2-pixel ring on rows −5 and
+  −4 is the bar’s bottom edge, then 3 white rows.
+- Title bar: rows −22 to −6, x −7 to W + 6, erased white (@708). Title
+  in the system font (Chicago 12) in srcOr, clipped to the bar,
+  baseline y = −9, left x0 = −7 + max(2, (W + 14 − titleWidth) >> 1)
+  (@710–@832). Drawn active or not.
+- Active only (@868–@982): pattern `$FF00FF00FF00FF00` (@1934) aligned
+  to row −19, giving black lines on rows −19, −17, −15, −13, −11 and
+  −9 from x −5 to W + 4, but leaving 6 pixels clear each side of the
+  title (x0 − 6 to x0 + titleWidth + 5).
+- Hits (wHit @1052–@1162): the title bar (rows −23 to −5) is inDrag,
+  active or not; the rest, frame included, is inContent.
+
+On Color QuickDraw the black and white are the window colour table’s
+frame and content colours, the bar the title-bar colour, the text the
+text colour and the lines the hilite colour; `_NewCDialog` gives the
+default table, black on white (Toolbox behaviour). The bar height is
+max(19, (ascent + descent + 4) | 1) from the system font (@216–@248).
+The other variants are the System 6 standard ones (varCode & 3: 0
+document, 1 dialog box, 2 plain box, 3 plain box with a 2-pixel
+shadow; + 4 no grow box; + 8 zoom box), and the game never uses them.
 
 ### Player window — field to source
 
@@ -8139,6 +8189,15 @@ The maths library on SANE: `sqrt`, `tan`, `sin`, `cos` and `atan` (JT 350–354)
 | CODE 16 @90 | 353 | `cos` | Cos(x) through Elems68K FOCOSX (Pack5 $001A). |
 | CODE 16 @110 | 354 | `atan` | Atan(x) through Elems68K FOATANX (Pack5 $001E). |
 
+### WDEF 128
+
+The Saved Games dialog’s window definition on System 6 (see
+**Layout**). Offsets are into the 2,102-byte resource.
+
+| Where | JT | Name | What it does |
+|---|---|---|---|
+| WDEF 128 @0 |  | `wdef_128` | Window definition (varCode, window, message, param): all seven messages. Variant 5, the only one the game uses (procID `$805`, CODE 3 @21852), is an 8-pixel dialog-box frame (1 black, 2 white, 2 black or gray when inactive, 3 white) with a 19-pixel title bar on top: centred system-font title, six hilite lines with a 6-pixel gap round it when active, inDrag in the bar and inContent elsewhere; wNew clears goAwayFlag. Variants 0–3, + 4 and + 8 are the System 6 document, dialog, plain and shadowed boxes, no grow box and zoom box. Reads only QuickDraw and Window Manager low memory. |
+
 ### A5 globals
 
 The globals the sections above do not describe. A5 offsets are
@@ -8471,6 +8530,15 @@ switch, and the Alien Gemstone drop; the Nuclear Device, the
 respawn on every step; the “fifth bank” (it is `-$17FA`); creature
 pathing (JT 16, `check_claims.py creature_path`); corpse
 conversations (the `scri` interpreter, JT 21, `scri_interpreter`).
+Closed 2026-12-07: t0 / t1 fields (t0 word 2 is always 0 and never
+read; see **Saved Games — file layout**); text and dialog rendering
+(panel text in font 1 at size 10, `init_panel_record`; the Messages
+ring, **Messages window**; the Speak, Examine and Search dialogs, the
+About box and every alert, **Dialogs and alerts**); `unknown1` (never
+read); the view record’s `+$38`–`+$3F` (unused); the M-16’s
+proficiency slot (never written in play); `plant_clut` and resource
+128’s chrome run (settled from the code under **Distance shading**);
+WDEF 128 (**Layout**).
 
 Working-state list and methodology: `docs/PID_HANDOFF.md`.
 Port mapping: `docs/UNITY_PORT.md`.
@@ -8488,12 +8556,6 @@ What remains, ranked by engine impact — see also **Still open** in
    revert is still the best candidate: drawing a creature wakes it
    (JT 242), so player `+$216` being 0 in the save does not rule it
    out. Retry once; do not spend more.
-2. **t0 / t1 field details** inside the 9,112-byte block. t2 at
-   `+0x025C` is the world-item tree. t3 command/position are under
-   **Doors**.
-3. Text and dialog rendering in general. (The Speak dialog's two
-   display items are settled under **Running a conversation**, and the
-   banner every dialog draws under **Dialogs and alerts**.)
 
 The catalog, the inventory tree, pickup/drop accumulators, the
 weapon table, the fire path, the 640×480 window rectangles, door
@@ -8506,9 +8568,8 @@ unread bucket. The function inventory makes the rest searchable:
 
 Also unsolved, lower impact (do not treat as closed):
 
-- `unknown1` (0x86–0x8D); Carlos `TypeAddl=200` (no conversation,
-  since Talk needs `< $80`, and its own map tile 25; why it exists is
-  open).
+- Carlos `TypeAddl=200` (no conversation, since Talk needs `< $80`,
+  and its own map tile 25; why it exists is open).
 - `type_addl` 134 and 135 (L15 (8,27), (4,20)): the trigger
   routine has no case for them, and nothing else reads them.
 - STR# 2001 types 8, 9 and 13 have no name in the game. Placed:
@@ -8530,27 +8591,10 @@ Also unsolved, lower impact (do not treat as closed):
   row; CODE 7 @18620 would leave a4 = 47 as a pointer, but Use refuses
   to ready the Colt (its only magazine is empty; see **The Colt .45
   bug**). Unusable set dressing; a port should refuse to ready it.
-- **M-16 / STR# 2006[4].** Known: proficiency row; thresholds at A5
-  `-$A2C` t1 = 12000, t2 = 30000; catalog has only Broken M-16 (id 25)
-  and M-16 Magazine (id 56); no `-$810` row. Not known: any path that
-  writes `+$66` index 4. Unlike the Colt, the weapon is absent rather
-  than refused.
 - Inventory state word bits 2–15: no isolated reader.
 - Class 5’s suffix collides with class 8 on `(on wrist)`.
   Confirmed unreachable in play: no class 5 item is ever seen
   equipped.
-- Whether the emulator runs PID at the full tick rate. Fire rates in
-  the port match the table exactly and the AK’s w9 = 6 is 600 rounds a
-  minute at 60 Hz, the real weapon’s rate. The emulator looks slower.
-  The VBL accumulator is capped (14, or 7 with TURBO; see **Player
-  movement**), so VBLs that arrive while it is full are lost: a host
-  that delivers VBLs in bursts runs the game slow.
-- `plant_clut` not advancing its index is the Mac’s own rule at
-  CODE 5 @3214, so the original probably loses resource 128’s chrome run
-  for art drawn through the world palette. `export_256_indices.py`
-  now cuts resource 128's LUT per level, so its chrome run shows that
-  level's fade colours (see **Shade table generator**).
-- WDEF 128 (2102 bytes): the Saved Games dialog’s frame on System 6.
 
 `.256` 195–202 remain unreferenced by `texture_list`. They are not
 a missing floor/ceiling selector: PID does not render floors or
@@ -8570,10 +8614,7 @@ ceilings as geometry.
 
 ## TODO (gaps in the source prompt, not invented)
 
-- Untabulated view fields such as `+$38` are unnamed here (`+$16`,
-  `+$17`, `+$2C` and `+$30` are now in **View record fields**).
-- Texture 2 is absent from every level’s `door_list` (see
-  **Doors**).
-- Remaining combat / crystal STR# feeds; the
-  crystal-to-event-class mapping (`$01`..`$20`, see **Catalog
-  fields**).
+Nothing open. The view record’s `+$38`–`+$3F` are unused (**View
+record fields**); texture 2 is under **Doors**; each crystal’s event
+class is the crystal table’s class column (**Damage**); and each STR#
+2005 line is given with the code that posts it.
