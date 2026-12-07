@@ -1425,3 +1425,14 @@ were run. Reports live under `reference/docs/`.
   `+0x091A` or `+0x091C`. `set-position`'s yaw note said 0 was west;
   it now says 0 = east, 128 = south. The GUI's Sector label now fills
   when a save is loaded.
+- **2026-12-07 (state bits, stale lines)** — Inventory state bits 2–15
+  are always 0. Of the 86 stores to a `+2` word in the game code, the
+  item ones are JT 213's and JT 214's toggles of bits 1 and 0 and two
+  writes of 0 (the Cedar Box clone, `create_world_item`); the rest of
+  the item code copies whole 8-byte records (`drop_item`,
+  `move_inventory_records`, `copy_record_cb`). The four saves
+  (template inventory, 109 world blocks, 1,216 live world items) hold
+  only 0, 1 and 2. FORMAT's line counting 225 functions and 89 globals
+  as the unread remainder was a September count; every function is now
+  cited. PORT_GAPS item 170's answer now says what item 11 draws (the
+  group frame round the slot names).

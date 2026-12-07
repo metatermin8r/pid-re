@@ -5302,7 +5302,7 @@ The panel is not a List Manager LDEF. Flatten is CODE 6 @5590 /
 |---|---|---|---|
 | 0 | `$0001` (1) | equipped / on | JT 214 `eor.w #1` at CODE 6 @2430 (ready) and @2378 (unready the previous `+$198` (408)); for a crystal at CODE 6 @2216 (ready) and @2164 (the previous `+$192` (402)). JT 209 tests it with compare-to-1 / `bne` (suffix when the bit is **SET**), not with the flags from the preceding `and`. JT 212 via `btst #0`. |
 | 1 | `$0002` (2) | **OPEN / EXPANDED** — one flag, not two | JT 213 toggles with `eor.w #$2, $2(record)` at CODE 6 @1338 / @1354. JT 227’s clone writes `state = 0`, so clones ship **CLOSED**. The shipped save has Canvas Bag at `state = 2`, so bags ship **OPEN**. |
-| 2–15 | — | **UNKNOWN** — no isolated reader found | Fourteen unused bits is a lot of room; open question. |
+| 2–15 | — | **always 0** | Nothing sets them. The only writers are JT 213 (`eor` of bit 1, stores at CODE 6 @1340 / @1356), JT 214 (`eor` of bit 0, stores at @2174, @2222, @2388, @2438, @2552), the Cedar Box clone (`clr.w`, @5254) and `create_world_item` (JT 168, `clr.w`, CODE 4 @5638); the rest of the item code copies whole 8-byte records with two `move.l` (`drop_item` CODE 6 @3106, `move_inventory_records` @6198, `copy_record_cb` @5750). Every record in the shipped data holds 0, 1 or 2: the new-game template's inventory, and state 0 on all world items. A port can keep just the two flags. |
 
 ### Disclosure and the panel
 
@@ -8538,7 +8538,8 @@ About box and every alert, **Dialogs and alerts**); `unknown1` (never
 read); the view record’s `+$38`–`+$3F` (unused); the M-16’s
 proficiency slot (never written in play); `plant_clut` and resource
 128’s chrome run (settled from the code under **Distance shading**);
-WDEF 128 (**Layout**).
+WDEF 128 (**Layout**); inventory state bits 2–15 (always 0; **State
+word**).
 
 Working-state list and methodology: `docs/PID_HANDOFF.md`.
 Port mapping: `docs/UNITY_PORT.md`.
@@ -8557,14 +8558,12 @@ What remains, ranked by engine impact — see also **Still open** in
    (JT 242), so player `+$216` being 0 in the save does not rule it
    out. Retry once; do not spend more.
 
-The catalog, the inventory tree, pickup/drop accumulators, the
-weapon table, the fire path, the 640×480 window rectangles, door
-collision, door operation, the renderer (projection, shading,
-floors, door leaf, weapon overlay), use effects and potions,
-timed hazards, level 24 and the endgame are no longer in that
-unread bucket. The function inventory makes the rest searchable:
-**225** functions have zero traps and exceed 100 bytes, and
-**89** A5 globals are written in exactly one place.
+The catalog, the inventory tree, pickup/drop accumulators, the weapon
+table, the fire path, the 640×480 window rectangles, door collision,
+door operation, the renderer (projection, shading, floors, door leaf,
+weapon overlay), use effects and potions, timed hazards, level 24 and
+the endgame are covered, and so is every other game function:
+`tools/doc_coverage.py` reports none uncited.
 
 Also unsolved, lower impact (do not treat as closed):
 
@@ -8591,7 +8590,6 @@ Also unsolved, lower impact (do not treat as closed):
   row; CODE 7 @18620 would leave a4 = 47 as a pointer, but Use refuses
   to ready the Colt (its only magazine is empty; see **The Colt .45
   bug**). Unusable set dressing; a port should refuse to ready it.
-- Inventory state word bits 2–15: no isolated reader.
 - Class 5’s suffix collides with class 8 on `(on wrist)`.
   Confirmed unreachable in play: no class 5 item is ever seen
   equipped.

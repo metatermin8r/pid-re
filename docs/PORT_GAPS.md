@@ -1432,10 +1432,13 @@ or small differences few players would see.
   Unhandled keys reach JT 286, so Return/Enter press Begin (agrees).
   Item 11's drawing is still open. FORMAT: The level palette,
   L2610-2613; helpers CODE 3 @22852 L7152, CODE 3 @23368 L7155, JT 286 L7310.
-  → Settled (with item 167): Saved Games opens on slot player `+$04` and
-    moves to the first named slot only if that name is empty (CODE 3
-    @22852). After a game is closed it opens on that game's slot; the
-    port differs there.
+  → Settled (with item 167): Saved Games opens on slot player `+$04`
+    and moves to the first named slot only if that name is empty (CODE
+    3 @22852). After a game is closed it opens on that game's slot;
+    the port differs there. Item 11 is drawn as a group frame: a
+    1-pixel #555555 line round the eight name fields, open where its
+    label “Saved Games” (item 12) crosses the top edge (**Dialogs and
+    alerts**, Group frames, CODE 8 @4548).
 - **173. Does Revert reset the last-save tick.** Saves; port L788.
   FORMAT names A5 -$1BDE but not whether Revert sets it. Differs only
   when closing within 120 ticks of a Revert. FORMAT: Closing a live
