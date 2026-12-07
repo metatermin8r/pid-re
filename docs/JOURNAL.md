@@ -1366,3 +1366,29 @@ were run. Reports live under `reference/docs/`.
     steps (`keys player_step reference` pass, 16 s). The script
     decode's wording, JT 185's and JT 173's index rows, the
     statistics wrap and the About box's frame are fixed in FORMAT.
+- **2026-12-07 (port's minor questions)** — Settled the other 94 minor
+  items of `docs/PORT_GAPS.md` §10 by reading the code. Seven agents
+  read it in batches; every finding that the port is wrong was checked
+  again in the disassembly, and one agent merged the results. Play
+  checks are in `docs/PLAYTEST.md` under “From the port's minor
+  questions”.
+  - The port is wrong, at least in part, on 34. Among them: the arming
+    dialog checks the code before the delay; the armed Nuclear Device
+    is left as bare scenery, not dropped as an item; the About credits
+    sit 10 below their slot, move one pixel every 6 ticks and loop
+    only after `#E`; the game sets the View's zoom standard state
+    itself (4:3, 576 × 432 on 640 × 480); group frames are #555555;
+    after a win the statistics wait for sound 10710 to end; the violet
+    pod's death cause is 20; a creature's step is refused at exactly
+    425 from the player too.
+  - 15 cannot happen with the shipped code and data, among them a full
+    object table in the Labyrinth (steps 5–8 make 263 to 368 objects)
+    and an odd View height.
+  - FORMAT was wrong on: the object table (no free list; JT 157 takes
+    the lowest free slot); A5 `-$1BCE`, which is the TURBO toggle
+    (there is no run key); the Colt .45, which Use refuses to ready
+    because its only magazine is empty (the crash in player reports
+    needs an edited save); Check Map's columns (1–32); the credits'
+    timing; and the “stretched” View, which the game never makes.
+  - Open: whether the Colt is refused in play, and the Toolbox details
+    in PLAYTEST.

@@ -20,8 +20,12 @@ are settled by reading the code and written into FORMAT. On 6 December
 where FORMAT contradicted itself) were settled the same way, with the
 open part of item 123 (player `+$338`). Of these, only item 72's
 reference cases were run through the game's code (`check_claims.py
-keys player_step reference`). The other 94 minor items are not
-settled yet.
+keys player_step reference`). On 7 December 2026 the other 94 minor
+items were settled the same way: the port is wrong, at least in part,
+on 34 of them, 15 cannot happen with the shipped code and data, and 12
+leave a part to a play check (`docs/PLAYTEST.md`). The 13 items
+already answered in FORMAT and the 4 port-only choices needed no more
+reading.
 
 Sources: the port session's list (marked **port**), and a read of
 all of FORMAT on 3 December 2026. Line numbers are FORMAT's at commit
@@ -519,9 +523,9 @@ FORMAT gave the rule. **port**
 The port’s `CLAUDE.md` lists 142 questions for pid-re, each one a place
 where the port made its own choice (marked ACCOMMODATION in its code).
 They are numbered 71–212 here in the port’s order, and sorted by reading
-FORMAT only. The 15 blocking items, the 11 FORMAT fixes and minor items
-94, 118, 170, 173 and 196 were then settled against the code (each ends
-with an arrow naming the FORMAT section); the rest were not.
+FORMAT only. The 15 blocking items, the 11 FORMAT fixes and all 99
+minor items were then settled against the code; each ends with an
+arrow naming the FORMAT section and saying whether the port is right.
 Each gives the area, the line in the port’s `CLAUDE.md` that has the
 full question and the port’s choice, why it is in its class, and the
 FORMAT sections that bear on it (line numbers at commit `e9e8bad`).
@@ -859,46 +863,99 @@ or small differences few players would see.
   gives thirds but not how each boundary rounds; a zone shifts by a
   pixel at most, and only in Mouse movement mode. FORMAT: Player
   movement, Mouse steering, L4117–4121.
+  → Settled: **Mouse steering (CODE 1 @1618)** and the
+    `steering_cursor` row. tw and th are a third of the portRect's
+    width and height, truncated: left if h < tw, right if h > 2·tw,
+    forward if v < th or in the centre square, back if v ≥ 2·th, so in
+    the middle band the columns h = tw and h = 2·tw press nothing. The
+    port is wrong: replace its accommodation with this rule, exact to
+    the pixel.
 - **73. Door sound for an order mid-motion.** Doors and triggers; port
   L443. FORMAT names the open and close sounds but not what counts as
   closed or open; only a door already moving differs, and only by a
   sound. FORMAT: Doors, L540–542.
+  → Settled: the door sound table (A5 `-$8E0`) under **Doors**. JT 253
+    writes the new command over the old one; command 1 plays `+6` only
+    at position exactly `$400`, command 2 plays `+8` only at exactly
+    0, at the door cell's centre. Anywhere between, the door turns
+    round in silence. The port is right.
 - **74. Trigger 23 door timer's place in clock.** Doors and triggers;
   port L446. FORMAT orders god before bomb but does not place the door
   timer; the order matters only when two of them fire on one tick.
   FORMAT: Level 24 and the endgame, L4528–4530; Timed hazards, L4295.
+  → Settled: **Timed hazards** (the clock's steps, now one list) and
+    **Trigger 23 (L18)**. The clock runs the god, the bomb, the
+    `+$1AE` door timer, the watch, the shake and the swarm, in that
+    order, with no early return; the timer opens doors 4 and 5 of
+    whatever level is loaded. The port is right.
 - **78. Loop check reading outside the grid.** Labyrinth generator; port
   L458. Only a run cut short against the border on rows 1 or 30; the
   maze is new and random on every load. FORMAT: The Labyrinth generator,
   step 2, L4690–4693.
+  → Settled: **The Labyrinth generator**, step 2. CODE 4 @7470 carves
+    only when the next cell is not on the border, and only then reads
+    the cell beyond. Cannot happen: neither test reads outside the
+    grid, and the port's "outside is solid" gives the same mazes.
 - **79. Exit scan: floorless row, exit as floor.** Labyrinth generator;
   port L460. Edge case: FORMAT says the scans stop at the four corners
   in every seed checked, so a row with one or no floor cell is rare.
   FORMAT: Transition semantics, L483–490; Labyrinth step 5, L4748–4752.
+  → Settled: **The Labyrinth generator**, step 5, and **Transition
+    semantics**. The scans have no stop and count a placed exit
+    (nibble 3) as solid. Cannot happen: in all 65,536 mazes the four
+    corner cells are floor, so every scan stops there.
 - **83. Labyrinth steps 5–8 with full object table.** Labyrinth
   generator; port L473. Step 4 frees all 500 slots just before; filling
   the table would need an unusually dense maze. JT 241 already handles a
   refusal. FORMAT: Labyrinth steps 4–7, L4744–4765; CODE 7 helpers,
   L7250.
+  → Settled: **The Labyrinth generator**, step 8. Steps 5–8 make 263
+    to 368 objects whatever the JT 150 state, so JT 157 never refuses
+    there. Cannot happen: step 4 has just freed all 500 slots.
 - **85. JT 156 call sites and chain order.** Items; port L481. Chain
   membership is the same either way; only object order within a cell
   changes, e.g. the order of "You see" lines. The port matches every
   stored chain. FORMAT: Object table, L1742–1753; CODE 4 helpers, L7170.
+  → Settled: **Object table** and the `rebuild_object_chains` row. JT
+    156 rebuilds every chain from object 0 to 499, each put at the
+    head, so a chain runs from the highest index down; it runs only in
+    the level load (New Game, Open, Revert, another level, every load
+    of level 24). Between loads JT 157 and JT 159 put the object at
+    the head of its new cell's chain. The port is right for loads; it
+    is wrong if it re-sorts after an insert or a move within a level.
 - **86. JT 157 slot choice; full table.** Items; port L484. The slot
   index is not visible in play, and a full table is an edge case. JT
   241's row says the table can refuse, matching "makes nothing". FORMAT:
   Object table, L1767–1769; CODE 7 helpers, L7250.
+  → Settled: **Object table** and new Helper index rows for JT 157,
+    158 and 159. JT 157 takes the lowest free slot and, with all 500
+    in use, writes nothing and returns −1; JT 241 and Drop test for
+    it, the creature projectile and the armed device's drop do not.
+    The port is right.
 - **87. JT 216 copy's inventory slot order.** Items; port L486. Partly
   answered: a free slot is found by linear scan (lowest first),
   agreeing. Copy order changes only record indices, not the tree shown.
   FORMAT: Tree mutation, L5050–5055.
+  → Settled: **Tree mutation**. A copy goes depth-first in tree order,
+    each record taking the lowest free slot at that moment, and JT 229
+    links the copied root last in the top-level chain. The port is
+    right.
 - **90. JT 168 t1 overflow at 31.** Items; port L493. FORMAT states
   there is no count check (agrees); overflow needs 30 ground items when
   a trigger makes one, an edge case. FORMAT: Items the game makes,
   L5149–5156.
+  → Settled: **Items the game makes (JT 168, CODE 4 @5570)**. A 31st
+    t1 entry lands on t2 slot 0's id and word 1, since t1 ends where
+    t2 begins; it needs 30 ground items on L17 when trigger 22 fires,
+    or on L24 when wave 12 ends. The port is wrong, strictly: it
+    leaves the entry out, which avoids the corruption in a case a
+    player must build on purpose; keep that as a noted difference.
 - **93. Cause passed for the violet pod.** Items; port L500. Only the
   death message differs, and only when a pod's 20 damage kills the
   player. FORMAT: Trigger values, L697–701.
+  → Settled: **Trigger values** (the violet pod). The pod's JT 237
+    passes cause `$14` (20), so a pod that kills shows STR# 1003[20],
+    its own death message. The port is wrong: pass cause 20.
 - **94. JT 237 order, cause, dead hits, shield.** Creatures; port L505.
   Class 1 answered in the palette section (agrees; the Timed hazards row
   contradicts it). Damage taken counts living hits only. The rest are
@@ -919,75 +976,146 @@ or small differences few players would see.
   comes one tick sooner or later; with no east–west heading the creature
   is already near the waypoint's centre column, which passes either
   sub-cell test. FORMAT: Pathing and movement, L5950–5954.
+  → Settled: **Following the route.** The walk tests the waypoint on
+    the point just reached, in the same call, and a refused step tests
+    nothing; re-path aims at once (CODE 7 @7284). The axis test passes
+    either way for a cardinal heading. The port is wrong on timing:
+    advance and re-aim in the tick of the step, not the next one.
 - **96. Step refusal edges at 340, 425.** Creatures; port L516. Differs
   only at exactly octile 340 or 425. FORMAT: Pathing and movement,
   L5944–5948.
+  → Settled: **Following the route.** @7392 measures octile distance
+    from the point the step would reach: another creature under 340
+    refuses unless the step moves away from it, and the player refuses
+    at 425 or less (`< $1AA`; FORMAT's `$1A9` was wrong). The port is
+    right at 340 and wrong at 425: refuse at exactly 425 too.
 - **98. How CODE 7 @8280 closes the t0 gap.** Creatures; port L520.
   Partly answered: route freed, missile owners renumbered (CODE 7
   @9176), slots shift down in order. How t0 closes up only changes
   record order, invisible in play. FORMAT: Death and respawn,
   L6032–6037; The world tick, L3875–3879.
+  → Settled: **Death** and the projectile record's `+$E` row. CODE 7
+    @8280 frees the route, renumbers the slots naming later t0
+    records, counts the kill, renumbers missile owners (CODE 7 @9176),
+    then moves later t0 records and active slots down. The port is
+    right, provided it also renumbers missile owners.
 - **99. @6134 route free and owner renumbering.** Creatures; port L523.
   FORMAT gives only the mark and compaction; L5515 says @9176 renumbers
   when a slot goes, which may disagree. Matters only with a missile in
   flight. FORMAT's projectile record (`+$E`) says CODE 7 @9176 renumbers
   owners when a slot goes, which the port does not do here. FORMAT:
   Detection, L5884–5886; Projectiles, L5515.
+  → Settled: **Detection** (deactivation) and the projectile record's
+    `+$E` row. CODE 7 @6134 frees the route, marks the object asleep,
+    renumbers missile owners through CODE 7 @9176 (the same as a
+    death) and moves the later slots down; the t0 record stays. The
+    port is wrong: renumber missile owners here too, or a missile in
+    flight skips the wrong creature.
 - **102. Launch when object table is full.** Creatures; port L530. A
   full object table is an edge case; FORMAT gives JT 157 at launch but
   not its refusal. FORMAT: Projectiles, L5517–5522.
+  → Settled: **Projectiles** (Launch). CODE 7 @8964 does not test JT
+    157's −1: the missile is added with object `$FFFF`, and its steps
+    corrupt the 16 bytes before the object table and the cell chains.
+    The port differs on purpose by launching nothing; keep that as a
+    noted difference.
 - **103. Sight ray off grid; zero divisor.** Creatures; port L532. The
   ray runs between two cells on the grid, and a 0 catalog divisor is an
   edge case; both rarely if ever arise. FORMAT: Detection, L5839–5856;
   Catalog fields, L5677.
+  → Settled: **Detection** (the sight ray) and a new **Zero divisors**
+    paragraph. Both ends of the ray are always on the grid and every
+    step moves toward the end cell; no divisor reached is 0 (the
+    Sentinel and Stalker refuse every attack first). Cannot happen,
+    either of them.
 - **104. Why the knife never autoloads.** Weapons; port L538. FORMAT
   gives the pieces (word 2 is 0; JT 225 returns record 0) but not the
   step-1 test that skips it. The knife works every game; only the
   mechanism is open. FORMAT: Fire path L5261–5265; Reload L5594–5601;
   CODE 7 helpers `shot_mode` L7275.
+  → Settled: **Fire path**, step 1. For the knife, step 1 reads record
+    0's word 2 and may call autoload, which returns at once for item
+    45 before touching anything. The port is right: never autoloading
+    the knife gives the same result.
 - **107. Crystal ready sets state bit 0.** Weapons; port L545. Not
   stated. Class 4 maps to " (ready)", and @6486 posts ready/put away for
   classes 3–4. Both imply yes, which agrees with the port. FORMAT: Use
   effects L4234; Inventory line L4966–4975; CODE 6 helpers L7234.
+  → Settled: the bit 0 row of **State word**, and Use's refusals under
+    **Use effects (JT 214)**. Readying a crystal toggles its state bit
+    0 (and the old one's), as for a weapon. The port is right.
 - **108. Crystal roll: per creature or hit.** Weapons; port L547. FORMAT
   says "rolled again for each creature" but not whether a refusal uses
   up a roll. Only the random stream differs; the damage spread is the
   same. FORMAT: Accuracy ("Hitscan modes") L5469–5476.
+  → Settled: **Damage** (crystals) and **Hitscan modes**. One JT 150
+    draw per creature tried, before CODE 7 @2536 is asked, so a
+    refusal still uses one; mode 3 draws for every active slot, and
+    non-creatures draw nothing. The port is right.
 - **109. CODE 7 @17570 base: Colt, odd AK/M-79 child.** Weapons; port L549.
   FORMAT says d7 is left unset. The Colt is refused, and a wrong child
   in an AK or M-79 is rare. The port's 0 stands in for leftover data.
   FORMAT: Damage L5406–5421; The Colt .45 bug L5612–5624.
+  → Settled: **Damage** (the @17570 switch) and **The Colt .45 bug**.
+    The unset d7 is the caller's: the target's active slot. Cannot
+    happen: the Colt cannot be readied, and an AK-47 or M-79 takes
+    only its own cartridges.
 - **110. JT 198 span words and edge rules.** Weapons; port L551. FORMAT
   doesn't say whether the test reads +0/+2 or +4/+6. It differs only for
   wall-trimmed creatures in the wide window, or by one edge pixel.
   FORMAT: CODE 5 helpers `aim_target` L7218; Frame pipeline (Span
   record) L3305.
+  → Settled: the `aim_target` row. JT 198 reads the emitted ends `+0`
+    / `+2`, not the trimmed `+4` / `+6`, and every compare is strict,
+    the left edge too. The port is wrong: read `+0` / `+2` and use
+    strictly less than W/n.
 - **111. @4332 tint sign, one-colour run, overflow.** Weapons; port
   L555. The one-colour run is answered: it never fires. The sign is
   unstated, but only "toward the dark end" stays in the window. Entries
   past the count are unstated. FORMAT: Distance shading L2536–2548; CODE
   5 helpers `fill_shade_bank` L7209.
+  → Settled: the `fill_shade_bank` row and **Distance shading**. Each
+    band moves an entry toward origin + W − 1, the window's dark end.
+    The one-colour run and entries past d6 cannot happen: the shortest
+    run is 8 entries and no texel reads past d6. The port is right on
+    the sign.
 - **112. Typed code table layout at −$156C.** Weapons; port L558. FORMAT
   lists five codes but not the table layout. It matters only if the
   table holds other codes, and only someone typing cheat codes would
   notice. FORMAT: Typed codes L6830–6844; A5 globals `typed_letters`
   L7472.
+  → Settled: **Typed codes**. Six 6-byte records: the number CODE 3
+    @14360 switches on and a C string, tried in order against the last
+    letters; there are no other codes. The port is right.
 - **113. Hotkey "already readied": id or record.** Weapons; port L560.
   FORMAT says "unless that weapon is already readied (+$198)" without
   saying what is compared. It differs only when the player carries two
   of the same weapon. FORMAT: CODE 7 helpers `weapon_hotkey` L7273.
+  → Settled: the `weapon_hotkey` row. It compares the readied record's
+    item id, so with two Walthers the hotkey does nothing while either
+    is readied. The port is right.
 - **114. Guards for w9 0, w13 ≤ 1.** Weapons; port L561. No shipped
   weapon has these values, so neither guard ever runs. FORMAT: Fire path
   L5273–5274, L5287–5290.
+  → Settled: **Fire path**, steps 4 and 6. w9 is at least 6 on every
+    weapon, and only the MP-41 and AK-47 set w7, both with w13 = 3.
+    Cannot happen: neither guard ever runs.
 - **115. What enables MENU 131 and 132.** Interface; port L567. FORMAT
   gives @1282's per-item enables but not the menu titles. It only
   changes whether the two titles look grey with no game open. FORMAT:
   Menus L6881–6888.
+  → Settled: **Menus**. MENU 131 and 132 are stored with their titles
+    disabled; JT 76 enables them when a game opens and disables them
+    when it closes, and nothing else touches them. The port is right.
 - **116. Menu dispatch item mapping.** Interface; port L571. Answered
   and agreeing: Actions (L6875–6876; Rest item 3 L2020; Drop/Examine
   items 5/6 L6350), Windows 1–4 (L6121, L6319), Apple 1 About (L6886).
   Only File's Quit is unstated. FORMAT: Menus L6874–6888; Interface
   windows L6121.
+  → Settled: **Menus** (Dispatch). The File, Actions, Windows and
+    Apple items as given; Open… and Save As… and the Edit menu are
+    stored disabled and never enabled, and with the screen depth wrong
+    only desk accessories work. The port is right.
 - **118. Selected Red Velvet Bag's weight.** Interface; port L578. L1830
   supports the port (the record's w3 plus its children), but L1839 and
   L5043 say the bag weighs nothing. Display only, one item. The wording
@@ -1004,142 +1132,301 @@ or small differences few players would see.
   whole tree versus only the root, the toggle lines and a full table
   matter only when dropping equipped gear. FORMAT: Pickup, drop and
   Search ("Drop") L5133–5147.
+  → Settled: **Drop (JT 215, CODE 6 @3010)**. Drop runs Use on an
+    equipped root and ignores the result, so Use posts its own line
+    before “%s dropped.”; only the root is tested, which is
+    equivalent. With the object table full the item is lost, with no
+    refusal. The port is wrong on both: post the Use line, and lose
+    the item rather than refuse.
 - **122. Cedar Box clone, no free record.** Interface; port L590. FORMAT
   has JT 227 take a free slot and checks nothing else. All 256 records
   being full is an edge case. FORMAT: Item catalog (Cedar Box)
   L2096–2106.
+  → Settled: **Item catalog** (the Cedar Box). With no free record JT
+    227 makes nothing and that clone is lost; the next arming tries
+    again. The port is right.
 - **124. Panel numbers: double-click, repeat, buttons.** Interface; port
   L593. Two parts answered. Double-click uses the Mac's DoubleTime
   (L7470; the port fixes 30 ticks), and a zoomed panel stays on screen
   inset 3 (L7297). The rest is unstated and cosmetic. FORMAT: A5 globals
   L7470; CODE 8 helpers L7297; CODE 3 helpers L7146–7148; Interface
   windows L6146–6157.
+  → Settled: **Behaviour common to the panels** and the
+    `set_zoom_std_state` row. Double-click time is the user's
+    DoubleTime; arrows repeat with no delay of the game's own; buttons
+    end 2 pixels from the right edge, 2 apart, labels black up or
+    pressed. The port is wrong on the repeat throttle, the margin (2,
+    not 4) and the pressed label (black, not white). Playtest: how
+    fast a held scroll arrow repeats.
 - **125. Inventory arrows, no selection; drag below.** Interface; port
   L598. FORMAT states this only for the Search list (L5119–5120), not
   the Inventory. A drop below the last row is unstated. Keyboard-only or
   edge drags. FORMAT: Inventory window L6314–6322; CODE 3 helpers L7065.
+  → Settled: **Inventory window** (Keys, Clicks). With nothing
+    selected Up selects the first row and Down the last; a drag let go
+    below the last row moves the item to the end of the top level. The
+    port is wrong on the keys (it swaps them) and right on the drag;
+    it should ignore Up with no rows.
 - **126. Interface colour past entry 255.** Interface; port L601. Never
   reached: levels have 175 to 227 colours (d6), so the 26 interface
   colours end at entry 252 at most. FORMAT: The level palette
   L2592–2593, L2604.
+  → Settled: **The level palette**, step 5. d6 is at most 227 on the
+    shipped levels, so the interface colours end at entry 252 at most.
+    Cannot happen.
 - **127. Dialog auto-position arithmetic.** Search and Examine dialogs;
   port L606. FORMAT gives centre, or alert position ("a third of the way
   down", JT 275), but not the exact sums. A few pixels of dialog
   placement. FORMAT: CODE 8 helpers `position_rect` L7299,
   `auto_position_rect` L7317.
+  → Settled: the `position_rect` and `auto_position_rect` rows. The
+    game places dialogs only before System 7, with signed truncating
+    divides; on System 7 the Dialog Manager does it. The port is right
+    for one screen. Playtest: where System 7 puts an alert.
 - **128. Search filter: other keys, which frame.** Search and Examine
   dialogs; port L609. FORMAT sends keys to CODE 2 @12904 but doesn't say what
   happens to the rest or which frame is drawn. Affects only Return and
   the ring round Done. FORMAT: CODE 2 helpers L7024–7025; Dialogs and
   alerts ("Keys in dialogs") L6662–6671.
+  → Settled: the `search_dialog_filter` row. Keys @12904 does not take
+    go to JT 286, so Return, Enter and Command-period press Done; list
+    clicks go to LClick; the update frames the list and passes to JT
+    286, which rings Done. The port is right.
 - **129. Search list indent, highlight, empty click.** Search and
   Examine dialogs; port L612. Cosmetic List Manager details. FORMAT
   gives 13-pixel rows and a single selection only. FORMAT: CODE 2
   helpers `search_dialog` L7022; Pickup, drop and Search L5117–5121.
+  → Settled: the `search_dialog` and `search_dialog_filter` rows. The
+    game sets LDEF 0, rows 13 high with the baseline 10 down, and
+    `lOnlyOne`; the highlight and an empty click are the List
+    Manager's. The port is probably right. Playtest: the highlight, a
+    click below the last row, and a single click right after Take.
 - **130. JT 274 picture scaling pixel choice.** Search and Examine
   dialogs; port L615. FORMAT says CopyBits repeats or drops whole
   pixels, with no filtering. Which pixel it picks is up to QuickDraw, a
   pixel-level difference. FORMAT: Running a conversation L968–971; CODE
   8 helpers `fit_rect_centred` L7298.
+  → Settled: the `draw_dialog_picture` row. The whole image is the
+    source rect and the fitted rect the destination; which pixels
+    repeat or drop is QuickDraw's. Not settled. Playtest: an Examine
+    picture at a scale that is not a whole number.
 - **132. True palette switch for dialogs.** Search and Examine dialogs;
   port L623. FORMAT says the switch changes only entries 106–120, which
   supports the port. It differs only when a dialog opens during a flash.
   FORMAT: Flashes (JT 203) and the view shake L3626–3636.
+  → Settled: **Flashes (JT 203) and the view shake**. JT 187 stores
+    the flag, plants `clut` 128 (flag 0) at true entries 106–120 and
+    animates the whole true palette, so dialogs show untinted,
+    unflashed colours and the banner's chrome in blue. The port has
+    done this since its PR #27.
 - **133. Map flood off the grid.** Check Map; port L627. FORMAT: no
   range check; the flood relies on the void border round every level. No
   level reaches the edge. FORMAT: Check Map, What gets marked as seen
   L4846–4847.
+  → Settled: **What gets marked as seen** (the flood). Rows and
+    columns 0 and 31 are void on all 25 levels and in every Labyrinth,
+    and nothing changes them. Cannot happen: the flood marks those
+    cells at most and never leaves the grid; the port is right in
+    effect.
 - **134. Compass over map column 33.** Check Map; port L629. FORMAT's
   numbers imply the one-pixel overlap: the compass sits 9 pixels from
   the right and is drawn over the grid. Agrees. Only an in-game look
   remains. FORMAT: Check Map, Drawing L4866–4868, L4888–4890.
+  → Settled: **Drawing** (the automap), steps 2 and 4. Seen cells fill
+    columns 1–32 (not 33) and rows 0–31; the compass is drawn over the
+    grid and covers only the last pixel column of map column 33, which
+    is always blank. The port is right.
 - **137. Accuracy overall line's leading return.** Statistics; port
   L641. FORMAT doesn't say how the value pairs with STR# 2017[7]. It
   moves one line on the end screen; pid-re's `statistics` check probably
   holds the exact string. FORMAT: Statistics (DLOG 2004) L6700–6705.
+  → Settled: **Statistics (DLOG 2004)**, Accuracy. The labels are
+    `%s\r`; the overall line is STR# 2017[7] used as the format and
+    `\r%d%%\r`, so both columns get a blank line first and an empty
+    line after. The port is right.
 - **138. How statistics boxes are framed.** Statistics; port L644. Pen
   and colour unstated. Cosmetic, end screen only. FORMAT: Statistics
   (DLOG 2004) L6688–6694.
+  → Settled: **Statistics (DLOG 2004)** and **Group frames**. The
+    frames are JT 286's, drawn in grey `$5555` on the box's edges,
+    bottom and right included, broken for the title. The port is
+    wrong: draw them in `$5555`, not black, one pixel further right
+    and down.
 - **139. Stand-in for font 1 size 9.** Statistics; port L646. FORMAT
   gives font 1 at size 9. The stand-in font and line height are the
   port's choice. Cosmetic, end screen only. FORMAT: Statistics (DLOG
   2004) L6688–6689.
+  → Settled: **Statistics (DLOG 2004)**. The game asks only for font
+    1, size 9 (the application font); the line pitch is TextEdit's.
+    The stand-in font is the port's choice. Playtest: the line pitch
+    on the original and whether a 16-line Body Count fits.
 - **140. Alert icon item: cicn or ICON.** Alerts; port L653. FORMAT is
   silent. The port does what the Color Dialog Manager does (cicn first).
   Only the alert icon's colours could differ.
+  → Settled: **Dialogs and alerts** (Icon items). The game draws no
+    icon; the Dialog Manager draws icon 128 or 129, `cicn` before
+    `ICON`. The port is right if the Toolbox does that. Playtest:
+    whether ALRT 2000's icon is in colour.
 - **144. Bomb dialog: both wrong; code compare.** Nuclear Device; port
   L671. Alert order is not stated (delay CODE 2 @11474, code CODE 2 @11506 only). Both
   wrong at once is rare. On digits, IUCompString equals a character
   compare. FORMAT: The Nuclear Device, L4515-4518; helper JT 68, L6979.
+  → Settled: **The Nuclear Device** (the dialog) and **Bomb Code**.
+    Arm reads the delay only when the code is right, so with both
+    wrong only [10] shows; the code must match exactly. The port is
+    wrong on the order: test the code first. It is right on the
+    compare.
 - **145. How the armed device drops; bit 0.** Nuclear Device; port L675.
   FORMAT says it drops at the player, not how, or where bit 0 is set.
   Matters only on a later use or a full object table. FORMAT: Use
   effects, L4258-4261; The Nuclear Device, L4520-4521.
+  → Settled: **Use effects (JT 214)** and **The Nuclear Device**. The
+    armed device becomes a bare object at the player's point and its
+    record is freed: no t1 or t2 entry, no placement, score or
+    message, never offered again, and gone if the table is full. Bit 0
+    is never set, so STR# 1002[13] never shows. The port is wrong:
+    drop it this way, not through JT 215.
 - **147. Shift-Tab and disabled edit-text items.** Nuclear Device; port
   L683. FORMAT says it wraps to the last item, not whether disabled
   fields count. DLOG 2003 has only two fields. FORMAT: CODE 8 helpers
   @5178, L7322.
+  → Settled: the `select_previous_edit_text` row. Shift-Tab steps back
+    to the first enabled edit-text item, wrapping; back at the current
+    field it changes nothing. The disabled case cannot happen. The
+    port is right for DLOG 2003; in a one-field dialog Shift-Tab must
+    leave the selection alone.
 - **148. Mac edit-text behaviour in dialogs.** Nuclear Device; port
   L685. Mac Dialog Manager defaults (caret, selection, keys, I-beam).
   Only small look-and-feel differences. FORMAT: Dialogs and alerts,
   keys, L6662-6671 (JT 286 only).
+  → Settled: **Keys in dialogs**. The rest of text entry is the Dialog
+    Manager's; the filter shows the I-beam only over the current
+    field. The port is right on the field, Tab and blink, and wrong on
+    the pointer. Playtest: Command keys and control characters in a
+    field, and the highlight colour.
 - **150. Copy mode for ending picture and frames.** Endings; port L700.
   No texel of 187 is 0, so transparency is moot. JT 182's flag only
   moves white between entries 0 and 1. FORMAT: JT 182 row, L7197;
   Reserved indices, L1272.
+  → Settled: **The winning sequence's palette (JT 143)**. The picture
+    and frames are copied index for index; collection 59 is remapped
+    with flag 0, so its colour at entry 0 shows entry 1 (ANOMALY). The
+    port is right on the copy; it must also remap collection 59 with
+    flag 0.
 - **151. Ending steps' tick offsets.** Endings; port L702. FORMAT gives
   six 5-tick steps after 10710, but not whether step 1 comes at 0 or 5
   ticks. At most 5 ticks. FORMAT: Fades, L3598-3600.
+  → Settled: **Fade to white**. Step k comes 5 × (k − 1) ticks after
+    10710 starts; JT 143 then waits for 10710 to finish (about 234
+    ticks from its start) before it erases the window and shows the
+    statistics. The port is right on the steps and wrong on the
+    statistics: wait for 10710 to end.
 - **152. Backdrop behind statistics after white fade.** Endings; port
   L704. FORMAT is silent on the palette and backdrop behind DLOG 2004
   after the fade. Seen only after a win. Needs an in-game check. FORMAT:
   Statistics (DLOG 2004), L6687.
+  → Settled: **The winning sequence's palette (JT 143)**. The window
+    is erased to white, then resource 128 comes back, then the cursor
+    and the statistics; the menu bar stays hidden until OK. The port
+    is right. Playtest: the statistics after a win.
 - **153. JT 204's 8-tick phase.** Palette effects; port L710. FORMAT
   counts 8 ticks from the last step but not whether a new flash resets
   the count. Up to 8 ticks of timing. FORMAT: Flashes, L3617-3620.
+  → Settled: **Flashes**. A5 `-$1754` holds the tick of the last turn
+    and only JT 204 writes it, so after a quiet spell a new flash
+    takes its first step at once, and a replacing flash keeps the old
+    phase. The port is wrong on the phase: count from the last turn,
+    not on a free-running 8-tick clock.
 - **154. Blue ramp rounding.** Palette effects; port L714. FORMAT says
   linear between $4000 and $C000 but gives no rounding. One-step colour
   differences. FORMAT: Building the working palette, L3571-3572.
+  → Settled: **Building the working palette (JT 206)**.
+    `dark + ((v − $4000) × (light − dark) >> 15)` per channel, 32-bit,
+    truncated. The port is right.
 - **155. JT 237 odd classes; HP/sound/flash order.** Palette effects;
   port L716. Class -1 is answered (no flash; death fade if killed;
   agrees). No listed caller passes another class. The order within one
   hit is unstated and invisible. FORMAT: Flashes, L3659-3661,
   L3683-3687.
+  → Settled: **Who flashes what**. No caller passes a class outside
+    the switch, and nothing passes 128; a survived class −1 hit does
+    not touch a running flash. Odd classes cannot happen; the port is
+    right.
 - **156. Shake re-roll counter A5 -$8E6.** Palette effects; port L720.
   FORMAT: re-rolls every 6 ticks. Its start value, whether it counts
   when idle and its place in the clock are unstated. Jitter timing only.
   FORMAT: Flashes, the shake, L3638-3652.
+  → Settled: **The shake** and **Timed hazards**. JT 251 sets A5
+    `-$8E6` to 6 at each start; the clock counts it with the adjusted
+    delta m, after the god, bomb, door timer and watch. The port is
+    wrong: start at 6, not 0, and place the shake after the god and
+    bomb tests.
 - **158. World tick while dead, during the fade.** Palette effects; port
   L726. The main loop runs until the effects end; whether JT 248 and
   input run while dead is unstated. Under a second; the game then closes
   or reverts. FORMAT: Death and Revert, L4577; Player movement,
   L4007-4008.
+  → Settled: **Death and Revert**. Until the alert every pass is
+    ordinary: the dead player can move, fire, pick up and take
+    triggers, and creatures and the clock run. The port is right.
 - **159. Busy-wait fades: input and tick split.** Palette effects; port
   L729. FORMAT: fades busy-wait and nothing else runs. Queued clicks and
   keys, and the tick split at a level change, are unstated. Edge timing.
   FORMAT: Fades, L3586, L3590.
+  → Settled: **Fades (JT 199)**. The fade polls only TickCount; the
+    VBL fills to its cap, clicks and keys wait in the event queue, and
+    a level change's load resets the VBL position. The port is right
+    on the VBL with the 14 cap and wrong to drop clicks and keys:
+    queue them for after the fade.
 - **160. Animated entries; desktop colours.** Palette effects; port
   L734. FORMAT gives the window palette's layout but not its Palette
   Manager use. Only the desktop, frame and menu colours are affected.
   FORMAT: The level palette, L2591-2593.
+  → Settled: **The level palette**, step 5. Usage and tolerance per
+    entry; the palette is set on every game window, none on dialogs;
+    the Palette Manager reserves 1 to d6 − 1 (Toolbox). The port is
+    partly right: its matching pool leaves out the device's other
+    unreserved entries. Playtest: the desktop and menu colours on two
+    levels.
 - **161. View zoom box standard state.** View's grow and zoom; port
   L741. FORMAT has CODE 3 @15474 call _ZoomWindow but gives no standard state.
   The zoom box is rarely used. Needs an in-game check. FORMAT: The view
   window, L6457; JT 273 row, L7297.
+  → Settled: **The view window** (the zoom box). The game writes a 4:3
+    standard state when it makes the View, 576 × 432 at (32, 44) on
+    640 × 480, so the View is never stretched. The port is wrong: use
+    this standard state, not the Window Manager's default.
 - **162. Zoom in or out test.** View's grow and zoom; port L747. Window
   Manager behaviour, not stated. Only matters when the zoom box is used.
   FORMAT: The view window, L6457.
+  → Settled: **The view window** (the zoom box). The game passes
+    `_FindWindow`'s part straight to `_ZoomWindow` and keeps no zoom
+    flag; the Window Manager tells in from out. The port is right if
+    the Toolbox does that. Playtest: zoom out, grow one step, zoom
+    again.
 - **163. What the corner drags are measured from.** View's grow and
   zoom; port L750. FORMAT gives the averaging but not the origin. A few
   pixels, rounded to 16. FORMAT: The view window, L6446-6450.
+  → Settled: **Dragging the corner**. The drags are the content size
+    at the press plus the pointer's move; width
+    `(dx + dy × 16 / 12) / 2`, at least 128, at most the limit, then
+    down to 16. The port is right.
 - **164. Screen-edge limit on View growth.** View's grow and zoom; port
   L753. FORMAT says the screen edges limit it (rounded to 16 and 12) but
   gives no formula. Only the largest view size differs. FORMAT: The view
   window, L6453-6455.
+  → Settled: **The limit.** The room is measured from the content's
+    top-left to the screen's right and bottom edges; the frame and
+    shadow are not counted. The port is wrong: stop counting the frame
+    and shadow.
 - **169. Repair scope and error code.** Saves; port L771. L848-850
   implies only named slots' rows are read (agrees). The ID shown with
   STR# 128[15] is not stated. Only matters for a damaged file. FORMAT:
   Repair on open, L1682-1686; dpin L128, L848-850.
+  → Settled: **Repair on open** and the `repair_saved_games` row.
+    Only named slots are checked, and the alert's code is −1 (“ID=
+    -1”). The port is right on the scope and wrong on the code: show
+    −1, not 0.
 - **170. Saved Games screen details.** Saves; port L775. 188's colours
   are all in 128 (agrees). Empty focus moves to the first name (agrees).
   Unhandled keys reach JT 286, so Return/Enter press Begin (agrees).
@@ -1160,65 +1447,126 @@ or small differences few players would see.
   FORMAT says only "every 30 ticks (A5 −$8E8)". Start value and
   reset-versus-carry move the first check, or a later bite, by a few
   ticks. FORMAT: Timed hazards, L4291.
+  → Settled: the `+$142` row of **Timed hazards**. A5 `-$8E8` is 30 at
+    launch, counts only while `+$142` ≠ 0, is reset to 30 with the
+    excess lost, and is never reset or saved otherwise. The port is
+    wrong: start it at 30 once per launch, carry it across swarms and
+    games, and count only while the swarm runs.
 - **175. Flashlight test and swarm order in clock.** Swarm; port L797.
   FORMAT says level 9 without the flashlight clears it, not where in the
   clock. Differs only for same-tick events or a flashlight toggle under
   30 ticks. FORMAT: Timed hazards, L4291.
+  → Settled: **Timed hazards** (the clock's steps) and the `+$142`
+    row. The swarm is the clock's last step; level 9's flashlight test
+    runs only when the 30-tick count runs out, after the reset and
+    before the roll. The port is right on the order and wrong on the
+    flashlight: test it only at the check.
 - **176. Swarm roll draws random while swarm 0.** Swarm; port L800.
   Changes only the JT 150 sequence, which is seeded from the time; no
   outcome a player can see. FORMAT: Timed hazards, L4291.
+  → Settled: the `+$142` row. With `+$142` = 0 nothing is drawn; a
+    check that has just cleared the swarm on level 9 still draws one
+    number, and the roll is `(r >> 8) & 7`. The port is right for a
+    swarm already 0; the level 9 clearing check must still draw.
 - **177. Swarm frame timer: > or ≥ period.** Swarm; port L802. "Passes"
   is ambiguous. Kind 0's two frames flip every 10 or 11 ticks; kind 1
   has one frame, so nothing changes. FORMAT: Screen overlays (the
   swarm), L3050.
+  → Settled: **Screen overlays (the swarm)**, JT 23. The frame
+    advances when the timer is above the period (`>`), the excess
+    lost. The port is right.
 - **181. Door and arena-exit sound position.** Sound; port L818. Cell
   centre versus the door's edge changes loudness and pan by at most half
   a cell; few would hear it. FORMAT: Which sound plays when, L3798,
   L3808.
+  → Settled: **Which sound plays when** (the door and arena-exit
+    rows). Both play at the centre of a cell: the door's from
+    `door_list`, the exit's (14, 13). The port is right.
 - **182. Shared header rate, one sound on two channels.** Sound; port
   L820. Needs the same sound on two channels at once with pitch on;
   rare. FORMAT: Playing a sound, L3732–3739.
+  → Settled: **Playing a sound** (after step 6). The rate is patched
+    in the resource's own header and written back when the channel is
+    next used; no id plays on two channels at once. Cannot happen as
+    asked; the port is right.
 - **183. 22 kHz rate overflow when doubled twice.** Sound; port L824. An
   overflow: needs a 22 kHz sound on channel 1 or 2 with the Red Cloak
   and running at once. FORMAT: Playing a sound step 6, L3737–3742.
+  → Settled: **Playing a sound**, step 6. Halving and doubling are
+    `lsr.l` / `lsl.l` on 32 bits, so a 22 kHz sound doubled twice
+    wraps to 23,482 Hz. The port is wrong: keep only the low 32 bits.
 - **184. Pitch: channel asked for or used.** Sound; port L827. Matters
   only with the One Channel preference plus the Red Cloak or Bubbling
   Red Potion. FORMAT: Playing a sound, L3727, L3737–3741.
+  → Settled: **Playing a sound**, step 6. Pitch tests the channel
+    asked for, not the record used, so with one channel a sound asked
+    for on 1 or 2 is still pitched; TURBO doubles on every channel.
+    The port is wrong: use the channel asked for.
 - **185. How _Random picks a sound variant.** Sound; port L830. Random
   either way; only a biased original mapping would show. _Random is
   apart from JT 150. FORMAT: Playing a sound step 2, L3717–3718.
+  → Settled: **Playing a sound**, step 2, and **Global RNG**. One
+    `_Random` r per play that passes step 4, variant
+    `(r & $7FFF) mod count`; the game never seeds `randSeed`. The port
+    is right.
 - **186. Deadline death sound repeating after death.** Sound; port L832.
   Only the 132-hour and in-pyramid bomb deaths, both rare, and only in
   the ticks before the death alert. FORMAT: Timed hazards, L4296–4297;
   Level 24 and the endgame, L4522–4529.
+  → Settled: **Level 24 and the endgame**. Each world tick through the
+    death fade plays the deadline sound again, so it stutters, and the
+    death alert's deactivate silences it. The port is wrong: it plays
+    the sound once. Playtest: listen for the stutter.
 - **187. Chain's 10210 order within the pull.** Sound; port L836. Every
   step lands in the same tick after Yes; order against the door move and
   the message cannot be perceived. FORMAT: Trigger values, L682; Which
   sound plays when, L3794.
+  → Settled: **Trigger values**, rows 7 and 8. On Yes: sound 10210,
+    then door 0's position, then STR# 2005[6]. The port is right.
 - **188. Winning sequence's wait with sound off.** Sound; port L838.
   Only with sound off, once at the ending. FORMAT does not say what JT
   96 returns with no channels. FORMAT: Fade to white, L3596–3598; Which
   sound plays when, L3809.
+  → Settled: **Channels**. JT 96 reads the busy byte with no channel
+    check; switching sound off clears it, so the waits end at once;
+    off since launch it is undefined. The port is right (not busy).
 - **191. Text field after Speak.** Conversations; port L859. FORMAT is
   silent. Selected versus cleared is a small UI difference; only a caret
   left at the end would make new words append. FORMAT: Matching what the
   player types, L1006–1008.
+  → Settled: **Matching what the player types**, step 1. The field is
+    emptied when the prompt starts and after Speak, and Speak is
+    dimmed while it is empty. The port is wrong: empty the field and
+    dim Speak, rather than select the old text. Playtest: the field
+    and Speak after a line is spoken.
 - **192. Speak filter keys; line's colours.** Conversations; port L861.
   Keys answered: other events go to JT 286, so Return presses Speak and
   Command-period Bye; agrees. Colours unstated; dctb defaults suggest
   black on white. FORMAT: Running a conversation, L975–976; Keys in
   dialogs, L6662–6664; L6610–6612; index L7033.
+  → Settled: **Running a conversation** and the `speak_dialog_filter`
+    row. Every event goes to JT 286, so Return presses Speak only
+    while it is lit; the line is drawn black on white. The port is
+    right; it should also ignore Return while Speak is dimmed.
 - **193. _Random to one of n strings.** Conversations; port L864. 24
   says pick from 2 or 3; random either way, only a biased original
   mapping would differ. FORMAT: Instructions, L986.
+  → Settled: **Instructions** (op 2). The line is string
+    `ii + abs(r) mod nn`; every say draws one, and nn is 1, 2 or 3.
+    The port is right.
 - **194. Op 3's k in keyword and offset.** Conversations; port L866.
   Strings at ii + k stated, agrees. The offset entry is not, but k is 0
   in every script, so it never matters. FORMAT: Instructions, L987,
   L991.
+  → Settled: **Instructions** (op 3). Keyword j is string `ii + k + j`
+    and jumps through offset entry `k + j`. The port is right.
 - **195. Corpse state word ≥ 50 overlaps creatures.** Conversations;
   port L869. Unreachable: JT 92 gets only type_addl below $80, and the
   corpses are 0–27. FORMAT: Running a conversation, L933, L943;
   L884–887.
+  → Settled: **Running a conversation**, step 3. n is below `$80` and
+    0–27 in the shipped maps, so the words stop at `+$1E8`. Cannot
+    happen.
 - **196. About box window frame.** About box; port L880. FORMAT
   contradicts itself: **The About box** says borderless, the CODE 3 @342
   index row a dialog-frame window (procID 1). The port draws the dialog
@@ -1229,48 +1577,98 @@ or small differences few players would see.
 - **197. About box centring bounds.** About box; port L882. Counting the
   menu bar or not moves the box about 10 pixels; About box only. FORMAT:
   Index CODE 3 @342, L7048; JT 275, L7299.
+  → Settled: **The About box** and the `create_about_window` row. The
+    content is the logo's rect grown by 30 and 48 more at the bottom,
+    centred on the game screen's whole gdRect, menu bar included. The
+    port is right.
 - **198. Credits' first baseline; CR position.** About box; port L884.
   Data: each line starts with CR (section); index says CR-terminated.
   Baseline unstated. Shifts the credits 12 pixels, About box only.
   FORMAT: Palettes (clut), L1056–1060; index CODE 3 @1062, L7052.
+  → Settled: **The About box** and **Palettes (`clut`)**. Line 0 is
+    empty; line k's baseline is strip top + 12k − s + 10, so the
+    copyright starts 22 below the strip's top. The port is wrong:
+    baseline 10 below the slot's top, and keep the empty line 0.
 - **199. When the credits loop.** About box; port L888. About box only.
   FORMAT gives a 4-second pause at the start and each loop, not whether
   the last line scrolls off first. FORMAT: The About box, L6678–6679;
   index CODE 3 @836, L7051.
+  → Settled: **The About box** and the `about_box` and
+    `about_draw_credits` rows. One pixel every 6 ticks; the credits
+    loop when the `#E` line reaches the strip (s = 433), after the
+    last name has left the top, then wait 241 ticks. The port is
+    wrong: loop then, not when the last line comes in.
 - **200. About box erase and text colours.** About box; port L892. Not
   stated; About box only; cosmetic. FORMAT: Index CODE 3 @710, L7050.
+  → Settled: **The About box** and the `about_box_draw` row. The About
+    code sets no colours: erased white, text black. The port is right.
 - **202. Entries 106–120 past a level's colours.** About box; port L897.
   Cannot happen: resource 128 is always loaded, so d6 is at least 145
   (levels 175–227). FORMAT: The level palette, L2600–2604.
+  → Settled: **The level palette**, step 4. The plant always writes
+    entries 106–120; with d6 ≤ 106, which happens in the winning
+    sequence (d6 = 102), they reach no table. The port is right.
 - **203. Default value at preferences +$3C.** Preferences; port L902.
   Protection is patched out and nothing reads +$3C; only the preferences
   file's bytes differ. FORMAT: Preferences (DLOG 130), L6744–6746; Copy
   protection, L6797–6799.
+  → Settled: **Preferences (DLOG 130)**. `+$3C` is a long, 0 by
+    default. The port is right.
 - **204. Grey group frames in three dialogs.** Preferences; port L904.
   JT 286 runs @4548 on each update (grey $5555). Save and statistics
   reach JT 286, so grey, disagreeing; Saved Games unclear. Cosmetic.
   FORMAT implies grey frames for Save and the statistics; **the port
   differs**. FORMAT: The banner, L6602; index L7318, L7154–7155.
+  → Settled: **Group frames** and the `draw_dialog_group_frames` row.
+    Preferences, Save, Saved Games and the statistics get #555555
+    frames that include the bottom and right edges. The port is wrong:
+    draw them in #555555, not black.
 - **205. Preferences OK reruns JT 138.** Preferences; port L907. The
   port sets the view up at the next frame; at most one frame differs.
   FORMAT: The view window, L6459–6462; Preferences, L6736.
+  → Settled: **Preferences (DLOG 130)**. OK writes the record and runs
+    JT 138 at once, changed or not. The port is right in effect.
 - **206. Title-bar extent in saved-rect check.** Preferences; port L909.
   Decides only whether a saved window near the screen edge is accepted.
   FORMAT: Game windows, L6136–6138; index CODE 3 @13054, L7109.
+  → Settled: **Interface windows** and the `validated_window_rect`
+    row. The View must lie on the game screen's gdRect; the others,
+    with 20 pixels added above the content, in GrayRgn. The port is
+    wrong by one: 20 above, not 19.
 - **207. Game windows' front-to-back order.** Preferences; port L912.
   Creation order is given, not stacking. The default panels do not
   overlap, so it shows only with windows the player moved. FORMAT: Index
   CODE 3 @11162, L7093.
+  → Settled: the `open_game_windows` row. Each window is made in front
+    of all others, so they stack View, Player, Messages, Inventory.
+    The port is right.
 - **208. Odd-height row in Low Resolution.** Preferences; port L915.
   Only the zoom box gives odd heights (zoomed View 435); one row.
   FORMAT: Low detail, L3461–3465; The view window, L6457–6458.
+  → Settled: **Low detail (Low Resolution)** and **The view window**.
+    An odd height would leave the offscreen's last row unwritten, but
+    every View height the game makes is a multiple of 12, the zoom
+    box's standard state included. Cannot happen: only an edited
+    preferences file gives an odd height.
 - **210. Gemstone 10-tick count not saved.** Gaps 64–70; port L969.
   Moves the first gemstone tick after a load by up to 10 ticks. FORMAT:
   Timed hazards, L4287; The timed-effects pulse, L4315–4316.
+  → Settled: the Alien Gemstone step under **Timed hazards**. A5
+    `-$8EA` is 10 at launch and is neither saved nor reset; a new
+    game, a load and Revert continue it. The port is wrong in letter:
+    keep the count for the whole run and set 10 only at start-up.
 - **211. Arrival facing: off-grid neighbour.** Gaps 64–70; port L971.
   Off the grid: every level has a void border, so no arrival cell is on
   the edge. FORMAT: Changing level, L3983–3988; index L7456; L4847.
+  → Settled: **Facing**. The neighbours are read with no bounds test,
+    but no arrival cell is on the grid's edge. Cannot happen: every
+    border is void, every `level_change_list` cell is in 1..30, and
+    level 13 arrives on a carved exit.
 - **212. Same-level teleport keeps swarm and routes.** Gaps 64–70; port
   L973. Only levels 20–23 have same-level teleports, and the swarm is
   always 0 there; JT 250 re-paths awake creatures on arrival. FORMAT:
   Changing level, L3971–3981; Entering a cell, L3895–3897.
+  → Settled: the same-level bullet of **Changing level**. On the same
+    level the load skips JT 15, 22, 156, 244 and 154: active creatures
+    keep their routes and the swarm list keeps its entries. The port
+    is right.

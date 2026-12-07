@@ -480,16 +480,15 @@ own Type 3 sectors are departures. Type 3 `type_addl` indexes that
 list. Southmost-non-Void is not an entrance. Flood seeds = every live
 entry with dest Level == N, plus the dest’s Type 9 saves.
 
-L13’s exits are made at load, not read from the map. JT 164 scans
-row 1 from the west and from the east, and row 30 from the west and
-from the east, for the first floor cell, and CODE 4 @5266 turns each into
-a level change with `type_addl` 0, 1, 2, 3. Arrival is the exit
-whose `level_change_list` entry leads back to the level you came
-from; the source level’s change-list `.xy` is ignored. In every
-seed checked the scans stop at the corners: from L14 → (1,1), L12
-→ (30,1), L15 → (1,30), L16 → (30,30). (An earlier static reading
-of the stored map listed eight change-level cells; the stored map
-is not what loads.)
+L13’s exits are made at load, not read from the map. JT 164 scans row
+1 from the west and from the east, and row 30 from the west and from
+the east, for the first floor cell, and CODE 4 @5266 turns each into a
+level change with `type_addl` 0, 1, 2, 3. Arrival is the exit whose
+`level_change_list` entry leads back to the level you came from; the
+source level’s change-list `.xy` is ignored. In all 65,536 mazes the
+scans stop at the corners: from L14 → (1,1), L12 → (30,1), L15 →
+(1,30), L16 → (30,30). (An earlier static reading of the stored map
+listed eight change-level cells; the stored map is not what loads.)
 
 `level_change_list`: 20 slots. Empty unused is `Type=-1, Level=0,
 x=0, y=0` (368 slots). A few Type=-1 slots hold leftover dest
@@ -536,12 +535,13 @@ shipped door starts with command 0.
 
 A stride-16 table at A5 `-$8E0` (2272), indexed by
 `door_list.texture`, holds each door kind's art, sounds and rates:
-`+0` the collection selector, `+2` the face s1, `+4` the cap s1,
-`+6` the sound when an open order starts on a closed door, `+8` the
-sound when a close order starts on an open one (JT 253, CODE 7
-@15164, @15200), `+$A` (10) the rate for command 1, `+$C` (12) the
-rate for command 2 (equal on every row). `+$E` is 0 and nothing reads
-it.
+`+0` the collection selector, `+2` the face s1, `+4` the cap s1, `+6`
+the sound JT 253 plays when it gives command 1 to a door at exactly
+`$400` (1024), `+8` the sound when it gives command 2 to a door at
+exactly 0 (CODE 7 @15148, @15186), at the door cell's centre on
+channel 2; at any other position the door changes direction in
+silence, `+$A` (10) the rate for command 1, `+$C` (12) the rate for
+command 2 (equal on every row). `+$E` is 0 and nothing reads it.
 
 JT 254 (CODE 7 @15840–@15922) builds the face descriptor
 `$2000 | (+0 & 63) << 7 | +2` (tag 1) and, unless the position is
@@ -679,7 +679,7 @@ pickup and the respawn roll (see **Entering a cell (JT 250)**). Values below
 
 | `type_addl` | Cells | Effect |
 |---|---|---|
-| 7, 8 | L1 (2,2), (20,2) | Iron chain. STR# 1002[0] asks. Yes: door 0 position −`$199` (409), STR# 2005[6]. No: the once-bit is cleared, so it asks again |
+| 7, 8 | L1 (2,2), (20,2) | Iron chain. STR# 1002[0] asks. Yes: sound 10210 (channel 2, at the player), then door 0 position −`$199` (409), then STR# 2005[6] (CODE 7 @10848–@10900). No: the once-bit is cleared, so it asks again |
 | 12 | L14 (15,3) | Doors 2, 3 command 2; doors 0, 1, 4 command 1 |
 | 13 | L14 (15,8) | Doors 2, 3 command 1 |
 | 14, 17 | L4 (2,26), (29,26); L14 (3,10), (27,16) | JT 252 neighbour door, command 2 (as 128, but once) |
@@ -695,10 +695,11 @@ pickup and the respawn roll (see **Entering a cell (JT 250)**). Values below
 | 136–139 | L16–L18, the nine Sentinel cells | No case. `type_addl − $88` is the side of the Sentinel’s shield panel (see **Creature AI**, Immunity) |
 
 @14860 walks the cell’s object chain for descriptor `$D302` (the
-unburst violet pod). If found: sound `$294A`, JT 237 deals 20
-(class 2), player `+$142` is cleared, the descriptor becomes `$D303`
-(burst) and STR# 2005[9] “The violet pod explodes!” is posted. Door
-command 1 opens and 2 closes (as the Alien Pipes’ `door_command(0,1)`).
+unburst violet pod). If found: sound `$294A`, JT 237 deals 20 (class
+2, cause `$14` (20): STR# 1003[20], the pod's own death message),
+player `+$142` is cleared, the descriptor becomes `$D303` (burst) and
+STR# 2005[9] “The violet pod explodes!” is posted. Door command 1
+opens and 2 closes (as the Alien Pipes’ `door_command(0,1)`).
 
 ### Sector (16 bytes) at `record + 450 + 16*i`
 
@@ -942,7 +943,10 @@ corpse sector (nibble 6, `type_addl < $80`) it calls JT 92 (CODE 2
    (CODE 2 @18060), `+16` say (@18340), `+20` event (@18394), `+24`
    test (@18406).
 3. The state word is player `+$1B2 + n × 2`: one word per corpse,
-   saved with the game, copied in before and back after.
+   saved with the game, copied in before and back after. n is below
+   `$80` (JT 234's test) and 0–27 in the shipped maps, so the words
+   run from `+$1B2` to `+$1E8`. An n of 50 or more would reach the
+   creature count at `+$216`; it cannot occur.
 4. DLOG 2001 (DITL 2002: **Speak**, **Bye**, two display items, the
    text field, “Ask About”), then the interpreter, JT 21.
 
@@ -973,8 +977,13 @@ item 3, (9, 34, 105, 130) as (l, t, r, b), 96 × 96, through CODE 2
 
 No shading table (JT 182) is applied: the pixels show at their own
 indices through the true palette. The banner covers the dialog's top
-26 rows (see **Dialogs and alerts**). Then every other event goes to
-the standard filter (JT 286).
+26 rows (see **Dialogs and alerts**). Then every event, the update
+too, goes to the standard filter (JT 286). Return or Enter presses
+Speak while it is lit, and Command-period presses Bye (see **Keys in
+dialogs**). @17766 sets no colours: `_EraseRect` on item 4, then
+`_TETextBox` in font 1, size 12, flush left, in the dialog's own
+colours. dctb 2001 is empty, so that is black on white (Toolbox
+behaviour).
 
 #### Instructions (JT 21, CODE 1 @4290)
 
@@ -984,8 +993,8 @@ Jumps are relative to the start of the instruction.
 |---:|---:|---|---|
 | 0 | 8 | `00 xx tttt oo` | if test `tttt` is true, jump `oo`; else next (CODE 1 @4498) |
 | 1 | 8 | `01 xx mm vv oo` | if `state & mm == vv`, jump `oo`; else next. Mask 0 is a plain goto (CODE 1 @4540) |
-| 2 | 4 | `02 nn ii` | say string `ii`, or one of the `nn` strings from `ii` picked with `_Random` (CODE 1 @4582, CODE 2 @18340) |
-| 3 | 6 + 2(k + c) | `03 k c xx ii` + `k + c` offsets | prompt; match the typed words against the `c` keywords at string `ii + k` (CODE 1 @4636). No match: continue after the offsets |
+| 2 | 4 | `02 nn ii` | say string `ii` + (abs(r) mod `nn`), r from `_Random` (JT 331, the `divs.l` remainder); every say draws one, `nn` is 1, 2 or 3 (CODE 1 @4582, CODE 2 @18340) |
+| 3 | 6 + 2(k + c) | `03 k c xx ii` + `k + c` offsets | prompt; match the typed words against the `c` keywords at string `ii + k`; keyword j jumps through offset entry `k + j` (CODE 1 @4636, @4848). No match: continue after the offsets |
 | 4 | 6 | `04 xx mm vv` | `state = (state & ~mm) \| vv` (CODE 1 @4914) |
 | 5 | 6 | `05 xx eeee` | event `eeee`; `'STOP'` ends the conversation (CODE 1 @4962) |
 
@@ -1004,13 +1013,22 @@ and the interpreter tests it itself.
 
 #### Matching what the player types (op 3)
 
-1. The input routine (CODE 2 @18060) reads the text field (at most
-   40 characters) when Speak is pressed and converts it to a C
-   string (JT 70). Bye (item 2) ends the conversation.
+1. The input routine (CODE 2 @18060) reads the text field (at most 40
+   characters) when Speak is pressed and converts it to a C string (JT
+   70). Bye (item 2) ends the conversation. It empties the field
+   (`_SetIText` with an empty string) when it starts (CODE 2 @18116)
+   and again after reading it on Speak (@18292). Before each
+   `_ModalDialog` it lights Speak (JT 288, hilite 0) if the field
+   holds text and dims it (255) if not (@18152). So each prompt starts
+   with an empty field and Speak dimmed, and Return does nothing until
+   something is typed.
 2. Exactly `bye`, lower case, ends it too (`strcmp` JT 341 against
    CODE 1 @4910). “Bye” is matched like any other word.
-3. The text is split with `strtok`: the first word on space, CR or
-   tab (CODE 1 @4906), later words on space only (CODE 1 @4904).
+3. The text is split with `strtok`: the first word on space, CR or tab
+   (CODE 1 @4906), later words on space only (CODE 1 @4904). Text of
+   only spaces gives no word, and execution continues after the
+   offsets (the original tests a score it never set, CODE 1 @4842; in
+   practice no match).
 4. Each word is scored against every keyword: `matched × 200 /
    (len(word) + len(keyword))` (CODE 1 @6056, `muls.w #$C8`, `divs.l`
    at @7760). `matched` is the Ratcliff/Obershelp count (CODE 1 @6152):
@@ -1055,10 +1073,12 @@ no difference.
 ### Palettes (`clut`)
 
 `clut` **256** (578 bytes) is **not** a palette. It is the About box’s
-credits, stored under type `'clut'`: Mac Roman text in lines that each
-start with a carriage return, opening with the 1993 Bungie copyright
-notice. Headings are marked `#B`, the end `#E` (see **The About box**).
-It is not a Pascal string; the first byte is the carriage return.
+credits, stored under type `'clut'`: Mac Roman text in 41 lines, each
+ended by a carriage return. The first line is empty (the first byte is
+that carriage return), the 1993 Bungie copyright notice is line 1, and
+the last line is `#E`. Headings are marked `#B`, the end `#E` (see
+**The About box**). It is not a Pascal string; the first byte is the
+carriage return.
 
 The real palettes are `clut` 128–135: 128 bytes each.
 
@@ -1681,10 +1701,12 @@ INERT display mirror (confirmed in game). Load-path dungeon is
 - CODE 2 @10174 is the matching `FSWrite`.
 
 **Repair on open (CODE 2 @10492).** When the Saved Games file is
-opened, the game counts the blocks it holds,
-`(EOF − 30,540) / 9,112`. A slot 0–7 whose level table points at a
-block past the end has its name cleared, which drops that save; then
-STR# 128[15] reports the repair and the header is rewritten.
+opened, the game counts the blocks it holds, `(EOF − 30,540) / 9,112`
+(signed, truncated). Only named slots are checked: a slot 0–7 whose
+name is not empty and whose level table holds a block index at or past
+that count (signed words) has its name cleared, which drops that save.
+If any was, ALRT 129 (JT 265) shows STR# 128[15] with “ID= -1” and the
+header is rewritten.
 
 **New blocks (CODE 2 @10670)** take the lowest index from 25 up that
 no named slot’s table uses; rows 8 and 9 always count as used.
@@ -1784,9 +1806,27 @@ Confirmed identifications (level 0 dump, one-name save):
   centres**, confirmed in game and by exact `.5` coordinates
   (`raw` ending in `$200` → `raw/1024 = N + 0.5`).
 
-The table is a **linked free list**. Jump table entry 157
-inserts, 159 updates, 158 frees by writing `$FFFE` to +0x0E, 164
-wipes all 500 links to `$FFFE`.
+There is no free list: a slot is free when its link is `$FFFE`. JT 157
+(CODE 4 @3204) takes the lowest free slot (a scan from 0), puts it at
+the head of its cell's chain, writes X, Y, descriptor and flags and
+returns the index; with all 500 in use it writes nothing and returns
+−1. JT 241 and Drop (JT 215) test for −1; the creature projectile
+launch (CODE 7 @9148) and the armed Nuclear Device's drop (CODE 6
+@2960) do not (see **Projectiles** and **Use effects (JT 214)**). JT
+159 (CODE 4 @3430) moves an object; JT 158 (CODE 4 @3328) unlinks one
+and writes `$FFFE`; JT 164 writes `$FFFE` to all 500 links. The table
+can fill in a long stay on one level, since bodies keep their objects
+and respawns add more (the shipped levels hold at most 383 live
+objects, L10); then JT 241 refuses and respawns stop.
+
+JT 156 (CODE 4 @3088) rebuilds every chain: all 1,024 heads to
+`$FFFF`, then objects 0 to 499 in order, each live one put at the head
+of its cell's chain, so a rebuilt chain runs from the highest index
+down; every stored chain in `dpin` 128 is in this order. Its one call
+is in the level load (CODE 2 @8636): New Game, Open, Revert, every
+change to another level and every load of level 24. Between loads JT
+157 and JT 159 put the object at the head of its new cell's chain
+whatever its index, and JT 158 leaves the rest in order.
 
 `Sector.item` is an index into this table, not a template id and
 not content. Because the table lives in save state, a fresh
@@ -2116,17 +2156,18 @@ Mechanism, from the 68020 stream:
   the next rest**, once per arming. Checked by running the code:
   `tools/check_claims.py cedar_timer` (eight cases, PASS),
   including “rest with remembered id 0 creates a Map”.
-- JT 227 (CODE 6 @5098) calls JT 224 (@4800) with args
-  `(8, 0)`: walk the inventory for item id 8. JT 224’s second
-  argument is inverted from an earlier reading: **1 = do not
-  descend**. Two callers pass 1 (CODE 2 @18434 flashlight/dark,
-  CODE 7 @17936 JT 259). Arg 0 here does descend. On hit it
-  allocates a free slot and writes `id = +$146`, `state = 0`,
-  `word2 = +$148`, `sibling = $FFFF`. If the box is empty it
-  sets the box’s first-child to the new slot; otherwise it
-  writes the new slot as the **first child’s sibling**,
-  overwriting any previous sibling pointer. There is no fill
-  check and no `+$144 == 0` test inside JT 227.
+- JT 227 (CODE 6 @5098) calls JT 224 (@4800) with args `(8, 0)`: walk
+  the inventory for item id 8. JT 224’s second argument is inverted
+  from an earlier reading: **1 = do not descend**. Two callers pass 1
+  (CODE 2 @18434 flashlight/dark, CODE 7 @17936 JT 259). Arg 0 here
+  does descend. On hit it takes the first record of the 256 with id
+  `$FFFF` (none free: it returns and makes nothing; the timer is
+  already 0, so that clone is lost) and writes `id = +$146`,
+  `state = 0`, `word2 = +$148`, `sibling = $FFFF`. If the box is empty
+  it sets the box’s first-child to the new slot; otherwise it writes
+  the new slot as the **first child’s sibling**, overwriting any
+  previous sibling pointer. There is no fill check and no `+$144 == 0`
+  test inside JT 227.
 
 The constructed `out/item-tests/cedar-box` save has
 `+$144 = +$146 = +$148 = 0`, so nothing happened at first.
@@ -2567,8 +2608,13 @@ Filled by CODE 5 @4332 with a divide by 15 and a window origin:
 | `-$17CA` (6090) | 4 | `$100` (256) table via CODE 5 @4544, window (13, `$4C` (76)) | secret exit tint, row 0 only |
 | `-$17CE` (6094) | 5 | `$100` (256) table via CODE 5 @4544, window (14, `$2E` (46)) | Sentinel panel tint, row 0 only |
 
-CODE 5 @4332 divides by `N − 1` with no guard for a one-colour run (CODE 5 @4544
-has one). No level’s load set has such a run, so it never fires.
+CODE 5 @4332 divides by `N − 1` with no guard for a one-colour run
+(CODE 5 @4544 has one). No level’s load set has such a run, so it
+never fires. The shortest run JT 184 ever builds is 8 entries (level
+9). Banks 1–3 are not cleared (`_NewPtr`, CODE 5 @130–@154) and @4332
+writes only entries 0 to d6 − 1, so their entries above keep older
+values; no texel reads them, since every loaded shape is remapped
+below d6.
 
 Windows are 15 entries, not 16, and origins 0 / 16 / 31 are not
 contiguous: index 15 (`$0F`) is deliberately skipped because it is
@@ -2610,10 +2656,24 @@ JT 184 (CODE 5 @1138) builds the palette each time it runs, in this order.
 3. **Remap** every slot that holds a handle against this list (CODE 5
    @3586; see **Which colour table a shape uses**).
 4. **Plant** (CODE 5 @3214). Entries 106–120 become entries 0–14 of
-   `clut` 129 + A5 `-$17A6`, by position. d6 does not change.
-5. **Tables.** The true palette (A5 `-$17AE`, CODE 5 @3470) is entries 0
-   to d6 − 1. The window palette also holds the 26 interface colours of
-   A5 `-$6F8` at d6 to d6 + 25, and black above.
+   `clut` 129 + A5 `-$17A6`, by position. d6 does not change. When d6
+   is 106 or less, which happens only in the winning sequence (d6 =
+   102, see **Fades**), the planted entries lie past d6 and reach no
+   table; the window palette's 106–120 are then interface colours.
+5. **Tables.** The true palette (A5 `-$17AE`, CODE 5 @3470) is
+   entries 0 to d6 − 1. The window palette also holds the 26
+   interface colours of A5 `-$6F8` at d6 to d6 + 25, and black above.
+   With d6 at most 227 on the shipped levels, they end at entry 252
+   at most. Usage (CODE 5 @3262): entry 0 tolerant, 0; entries 1 to
+   d6 − 1 pmAnimated + pmExplicit (`$C`, 12); the interface colours
+   tolerant, `$400` (1024); black tolerant, 0. Then
+   `_ActivatePalette` on the front window. The palette is set
+   (`_NSetPalette`) on every game window; dialogs and alerts have
+   none. The Palette Manager reserves device indices 1 to d6 − 1 for
+   the animated entries, so ordinary colour matching (the desktop,
+   frames, menus, `RGBForeColor`) never uses them; it takes the
+   nearest of white, black, the interface colours and the device's
+   other unreserved entries (Toolbox behaviour).
 6. **Runs** (CODE 5 @3884, from the shade fill after the plant), over
    entries 0 to d6 − 1. A run starts at the first entry not yet in a run
    and takes each next entry that is not greater than the entry before it
@@ -3072,9 +3132,11 @@ Kind records (16 bytes at A5 `-$77A`, DATAINIT): `+0` collection,
 JT 23 (CODE 1 @5022) runs on every world tick with the tick delta
 `dt`. It moves x by `dt × speed` toward the far side and removes an
 entry once x < 0 or x > `$10000` (later entries move down). Otherwise
-it adds `dt` to the timer. When the timer passes the period, the timer
-goes back to 0 and the frame steps on, wrapping at the frame count.
-JT 22 (@5010) empties the list on level load.
+it adds `dt` to the timer. When the timer is then above the period
+(`>`), it goes back to 0, the excess lost, and the frame steps on,
+wrapping at the frame count. JT 22 (@5010) empties the list when
+another level, or level 24, is loaded (CODE 2 @8632), not on a change
+within a level.
 
 After the walk, JT 24 (CODE 1 @5240) turns each entry into a sprite
 span in screen space. `W` and `H` are view `+8` and `+$A`.
@@ -3489,14 +3551,19 @@ width and height but keeps its full row bytes (CODE 3 @15132). So
 projection, spans, shading and texture stepping all run on a
 half-size view.
 
-With `view+$17` set, each pixel loop has a twin (CODE 5 @7998,
-@8230, @8470, @8746, @9054). The twin draws half-size pixel `(x, y)`
-exactly as the full-size loop would, then writes it to the 2 × 2
-block at `(2x, 2y)`. That is one texel, one band choice and one LFSR
-step per block, and a sprite's texel 0 leaves the whole block alone.
-Where a loop reads the pixel already on screen (@8298, and the
-translucent texels of @8908), the twin reads the block's top-left
-pixel. Spans and rows are whole blocks, so there are no odd ends.
+With `view+$17` set, each pixel loop has a twin (CODE 5 @7998, @8230,
+@8470, @8746, @9054). The twin draws half-size pixel `(x, y)` exactly
+as the full-size loop would, then writes it to the 2 × 2 block at
+`(2x, 2y)`. That is one texel, one band choice and one LFSR step per
+block, and a sprite's texel 0 leaves the whole block alone. Where a
+loop reads the pixel already on screen (@8298, and the translucent
+texels of @8908), the twin reads the block's top-left pixel. Spans and
+rows are whole blocks, so there are no odd ends. With an odd window
+height the offscreen's last row would never be drawn, yet JT 132
+copies the whole offscreen, so that row would show whatever the
+reallocation (JT 299, never cleared) left there. The game never makes
+such a height: every View height is a multiple of 12 (see **The view
+window**), so only an edited preferences file gives one.
 
 Only the floor and ceiling fill works at full size: its table has a
 long per full-size row, and its dither is per full-size pixel (see
@@ -3558,10 +3625,11 @@ block at A5 `-$171C`, allocated by CODE 5 @18076:
 | offset | meaning |
 |---|---|
 | `+0` | tint mode (0 off, 1 IR goggles) |
-| `+2` | byte, cleared at setup and never set; when set, JT 205 would use `_RestoreEntries` instead |
+| `+2` | byte, cleared at setup and never set; when set, JT 205 would use `_RestoreEntries` instead. `+3`, also cleared at setup (CODE 5 @18116), is never read |
 | `+4` | flash on |
 | `+6` | flash type |
 | `+8` | flash amount; counts down as the flash fades |
+| `+$A` | word, set to 8 by JT 203 (CODE 5 @18766) and each JT 204 turn (@18846); never read |
 | `+$C` | per-entry step, 3 words (R, G, B) × 256, shared with fades |
 
 Effect colours (A5 `-$1750`, 16-bit RGB):
@@ -3594,7 +3662,9 @@ For each entry `c = (R, G, B)` of the true palette, with
      so amount 8 is the full flash colour and 5 is five-eighths of the
      way;
    - type 5: a two-colour ramp on `v` (not on the tint): dark blue
-     below `$4000`, pale blue above `$C000`, linear between;
+     below `$4000` (16384), pale blue above `$C000` (49152), else per
+     channel `dark + ((v − $4000) × (light − dark) >> 15)` (32-bit,
+     truncated; CODE 5 @19454);
    - type 6: `base XOR $FFFF` (a negative);
    - type −1: `base` (no colour; used for the death fade).
 3. **Way back.** With a flash on, the per-entry step is
@@ -3608,7 +3678,17 @@ back. It cancels any flash, rebuilds the working palette, and takes
 `steps = duration / 4`. Each entry steps by `±c / steps` (truncated).
 It shows `steps` palettes, holding each until `TickCount` has moved on
 4, then the exact end: all black, or the rebuilt palette. Duration 0
-jumps to the end. The fade is a busy-wait: nothing else runs during it.
+jumps to the end. The fade is a busy-wait: the game does nothing else
+during it. It polls only `TickCount`. The VBL task still runs: it
+fills device `+$20` to its cap (14; 7 with TURBO) in the first ticks,
+moving its own position and latching fire as keys are held. The next
+tick's delta is that cap and the rest of the time is lost. Clicks and
+keys wait in the Event Manager's queue and are handled after the fade,
+one per main-loop pass. At a level change the fades run inside
+world-tick step 4. The load path resets the VBL's position and facing
+(CODE 2 @9046, @9062), so steps keyed during the fade out are lost,
+but a latched fire still fires in step 5. A running flash is
+cancelled; a shake goes on.
 
 | caller | sequence |
 |---|---|
@@ -3630,20 +3710,40 @@ window palette holds the 102 colours at 0–101, the 26 interface
 colours at 102–127 and black at 128–255. JT 205 shows entries 1–101.
 JT 143 then fills the window in palette entry 48 (`_PmForeColor(48)`,
 CODE 3 @24494), so the background fades with the picture, and draws
-`$DD80`. After the sequence JT 181(59), JT 180(0), JT 184 bring
-resource 128 back.
+`$DD80`. The picture and the five frames go through JT 186 with copy
+0, so the PixMap points at the image and carries a copy of the
+screen's colour table, with the same seed. `_CopyBits` then copies
+them srcCopy, with no mask and a black foreground: every pixel, index
+for index. Collection 59 is remapped by the build with flag 0, not by
+JT 182. Its table entry 0, (12, 151, 17), is palette entry 0, so its
+11,100 texels of that colour show entry 1, (12, 147, 17), instead
+(ANOMALY). No texel is 0. After the last step and the end of 10710
+(see **Fade to white**), JT 143 erases the window (`_EraseRect` in the
+window's white background, index 0, which is never animated). Only
+then do JT 181(59), JT 180(0) and JT 184 bring resource 128 back. It
+shows the cursor and calls JT 87. So the statistics come up over a
+plain white screen with the menu bar still hidden. JT 283 brings the
+bar back, and the window closes, after OK.
 
-**Fade to white.** CODE 3 @24968 calls JT 206, then takes `(65535 − c)
-/ 5` per channel (`divu`, truncated) of true entries 0 to ctSize
-(0–101). After sound 10720 has finished (JT 96) and 120 more ticks,
-sound 10710 starts six 5-tick steps. The first five draw explosion
-images `$DD81` to `$DD85`; steps 2–6 each add one fade step (CODE 3
-@25096). That call asks `_AnimatePalette` for `ctSize + 1` entries
-from index 1, one more than every other caller, so it names one entry
-past the end of the table (ANOMALY). Entry 102 is a tolerant interface
-entry, not an animated one, so the extra entry changes nothing. A port
-should animate entries 1 to ctSize (1–101). After five steps each
-channel is `65535 − ((65535 − c) mod 5)`.
+**Fade to white.** CODE 3 @24968 calls JT 206, then takes
+`(65535 − c) / 5` per channel (`divu`, truncated) of true entries 0 to
+ctSize (0–101). After sound 10720 has finished (JT 96) and 120 more
+ticks, sound 10710 starts six steps. Step k (1–6) reads `TickCount`,
+draws explosion image `$DD80 + k` (steps 1–5), adds one fade step
+(steps 2–6, CODE 3 @25096), then waits until `TickCount` is at least 5
+past its reading (CODE 3 @24838), step 6 included. So step k comes 5 ×
+(k − 1) ticks after 10710 starts. The fade step asks `_AnimatePalette`
+for `ctSize + 1` entries from index 1, one more than every other
+caller, so it names one entry past the end of the table (ANOMALY).
+Entry 102 is a tolerant interface entry, not an animated one, so the
+extra entry changes nothing. A port should animate entries 1 to ctSize
+(1–101). After five steps each channel is
+`65535 − ((65535 − c) mod 5)`. After the sixth step JT 143 waits until
+channel 0 is idle, that is until 10710 has finished (JT 96, CODE 3
+@24872), and only then erases the window (see **The winning sequence's
+palette (JT 143)**). 10710 lasts 3.9 s, about 234 ticks from its
+start, so the statistics come then, not 5 ticks after step 6. With
+sound off the wait normally ends at once (see **Channels**).
 
 ### Flashes (JT 203) and the view shake (JT 251)
 
@@ -3658,41 +3758,54 @@ channel is `65535 − ((65535 − c) mod 5)`.
   `+8` = amount, and shows the flashed palette at once (JT 205).
 
 JT 204 (@18786), from the main loop (JT 72), steps it back: once 8
-ticks have passed since the last step (A5 `-$1754`), and only while
-A5 `-$17A4` is set, it adds the per-entry step and animates.
-`amount + 1` steps bring it exactly to `base`. On the next turn it
-clears `+4` and, if the player is alive, rebuilds and shows the clean
-palette. If the player is dead it stays black: the death screen
-follows once the main loop sees no effect running (JT 201: `+4` set
-or `+$13C` nonzero).
+ticks have passed since the last step (A5 `-$1754`), and only while A5
+`-$17A4` is set, it adds the per-entry step and animates. A5 `-$1754`
+(0 at start) holds the tick of the last turn, a step or the turn that
+clears `+4`. Only JT 204 writes it (CODE 5 @18838); JT 203 leaves it
+alone. So a new flash takes its first step on the first JT 204 call 8
+ticks past the last turn. When no flash has turned for 8 ticks, that
+call is in the same main-loop pass (JT 204 follows JT 248, CODE 2
+@542, even when the tick's delta is 0), before the frame is drawn. A
+flash that replaces a running one keeps its phase. `amount + 1` steps
+bring it exactly to `base`. On the next turn it clears `+4` and, if
+the player is alive, rebuilds and shows the clean palette. If the
+player is dead it stays black: the death screen follows once the main
+loop sees no effect running (JT 201: `+4` set or `+$13C` nonzero).
 
-A5 `-$17A4` is the game-palette flag. JT 187 (CODE 5 @2590) sets it
-to 0 for modal dialogs (the arming code, Check Map and the others
-through JT 137) and back to 1 after, switching the screen between the
-true and the working palette. So flashes pause while a dialog is open.
-Rest is the exception: JT 84 calls JT 137(0) and then, once the
-dialog is shown, JT 187(1) (CODE 2 @10990), so the rest dialog is on
-the working palette; JT 187(0) after Stop (@11018), then JT 137(1).
-When the flag changes, JT 187 copies 15 entries of the fade clut
-(CODE 5 @4986) into the true palette's entries 106–120, then animates
-the true (flag 0) or working (flag 1) palette if the front window
-uses the game palette (A5 `-$17AA`).
+A5 `-$17A4` is the game-palette flag. JT 187 (CODE 5 @2590) sets it to
+0 for modal dialogs (the arming code, Check Map and the others through
+JT 137) and back to 1 after, switching the screen between the true and
+the working palette. So flashes pause while a dialog is open. Rest is
+the exception: JT 84 calls JT 137(0) and then, once the dialog is
+shown, JT 187(1) (CODE 2 @10990), so the rest dialog is on the working
+palette; JT 187(0) after Stop (@11018), then JT 137(1). When the flag
+changes, JT 187 stores it, then copies 15 entries of the fade clut
+(CODE 5 @4986, which reads the new flag: `clut` 128 for 0, the level's
+for 1) into the true palette's entries 106–120, then animates entries
+1 to ctSize of the true (flag 0) or working (flag 1) palette if the
+front window uses the game palette (A5 `-$17AA`). So a dialog shows
+the untinted, unflashed colours and the banner's chrome in blue.
 
-**The shake.** CODE 7 @13138 (the per-tick clock) counts `+$13C` down
-by the tick delta. Every 6 ticks (A5 `-$8E6`), JT 133 (CODE 3 @14776)
+**The shake.** JT 251 sets A5 `-$8E6` to 6 as it starts a shake (CODE
+7 @13598), so a shake that starts while another runs resets it. In its
+step 5 (see **Timed hazards**) the clock takes its adjusted delta m
+from `+$13C`, so the Red Cloak ends a shake twice as fast and the
+Bubbling Red Potion half as fast. If that leaves `+$13C` at 0 or less
+it is cleared and JT 133(1) runs. Otherwise m comes off `-$8E6`, and
+at 0 or less JT 133(0) runs and `-$8E6` is set to 6 again (no carry);
+`-$8E6` does not count when no shake runs. JT 133 (CODE 3 @14776)
 picks new random offsets: facing `(r & 15) − 7` (−7 to 8, out of 512),
 x and y `(r & 63) − 32` (−32 to 31, out of 1024 per cell), and the eye
 height. When `+$13C` reaches 0, JT 133(1) puts the eye height back.
 The eye-height offset is `J = (r & 63) − 32` (−32 to 31), from a
-fourth JT 150 number that JT 133(0) draws after facing, x and y.
-JT 133(1) uses `J = 0` without drawing it. JT 133 sets
+fourth JT 150 number that JT 133(0) draws after facing, x and y. JT
+133(1) uses `J = 0` without drawing it. JT 133 sets
 `view+$24 = (view+$0C + J) × view+$1C` and
-`view+$28 = (view+$10 + J) × view+$1C` (CODE 3 @14872, @14894),
-which lowers the eye by `J`. `+$0C` and `+$10` keep −614 and 409.
-These two products stay until the next JT 133 call or view setup
-(CODE 5 @9862 writes them without `J`), whatever `+$13C` is. JT 251
-calls JT 133(0) at once, and the clock calls it again each time
-A5 `-$8E6` runs out.
+`view+$28 = (view+$10 + J) × view+$1C` (CODE 3 @14872, @14894), which
+lowers the eye by `J`. `+$0C` and `+$10` keep −614 and 409. These two
+products stay until the next JT 133 call or view setup (CODE 5 @9862
+writes them without `J`), whatever `+$13C` is. JT 251 calls JT 133(0)
+at once, and the clock calls it again each time A5 `-$8E6` runs out.
 JT 134 (CODE 3 @14920), which draws the 3D view, adds the facing and
 position offsets while `+$13C` is nonzero.
 
@@ -3727,7 +3840,9 @@ Other hits: the swarm hazard (JT 25) and the death-proximity splash
 (CODE 7 @2536) are class 64; the violet pod is class 2 (purple); the
 timed pulses and deadline deaths are −1.
 
-Other classes leave the type register as it was (no case). With the
+No caller passes another class. The callers pass 64, 2, −1, or the
+creature catalog's `+$34`, which holds only −1, 1, 4, 8, 16, 32 and
+64, and nothing passes 128. The switch has no default case. With the
 Pale Violet Potion's shield up (`+$140`), every hit but class −1 is
 absorbed, class 1 included: no HP is lost. It flashes type 4 (pale
 yellow) with amount 2, except class 1, which still shakes (type 7,
@@ -3781,15 +3896,20 @@ cases, mono and stereo, all equal to the formulas below).
 
 1. Nothing plays if sound is off (A5 `-$1AAE`, the channel count, is
    0), `id` is −1, or the Mac’s system volume (low-memory `$260`) is 0.
-2. **Variants.** CODE 2 @20388 finds the sound group for `id`; CODE 2 @20192 loads
-   it: `'snd '` `id`, `id+1` … up to five consecutive resources,
-   stopping at the first missing one. Each play picks one at random
-   (`_Random`). In the shipped `Sounds.rsrc`: 10000 (2), 10020 (2),
-   10170 (3), 10340 (2), 10500 (2), 10650 (3); every other id is
-   single. Up to 64 groups are kept (A5 `-$1AA6`, 32 bytes: `+0`
-   flag, `+2` last-used tick, `+6` id, `+8` count, `+10` handles);
-   past 64 groups or 256,000 bytes (`$3E800`, total at A5 `-$1AA2`)
-   the least recently used group is released (CODE 2 @19986).
+2. **Variants.** CODE 2 @20388 finds the sound group for `id`; CODE 2
+   @20192 loads it: `'snd '` `id`, `id+1` … up to five consecutive
+   resources, stopping at the first missing one. Each play that passes
+   step 4 draws one `_Random` r, single sounds too, and takes variant
+   `(r & $7FFF) mod count` (CODE 2 @19616–@19642). In the shipped
+   `Sounds.rsrc`: 10000 (2), 10020 (2), 10170 (3), 10340 (2), 10500
+   (2), 10650 (3); every other id is single. Up to 64 groups are kept
+   (A5 `-$1AA6`, 32 bytes: `+0` flag, `+2` last-used tick, `+6` id,
+   `+8` count, `+10` handles); past 64 groups or 256,000 bytes
+   (`$3E800`, total at A5 `-$1AA2`) the least recently used group is
+   released (CODE 2 @19986). It does not check the channels: a channel
+   can still hold the released handle, and its next play writes the
+   saved rate through it (CODE 2 @20468). A port keeps a sound while a
+   channel holds it.
 3. **Mix** (CODE 2 @20580): loudness and left / right levels, below.
 4. **Channel.** Records at A5 `-$1AB4` + 16 × channel: `+0` busy, `+2`
    handle, `+6` loudness, `+8` saved sample rate, `+$C` SndChannel.
@@ -3803,21 +3923,45 @@ cases, mono and stereo, all equal to the formulas below).
    left` in stereo or `ampCmd` (43) with the loudness in mono, then
    `bufferCmd` (81) and `callBackCmd` (13). The callback (CODE 2 @19954)
    clears the busy flag.
-6. **Pitch.** On channels other than 0 the sample rate (patched into
-   the sound header, restored next time the channel is used) is
-   halved when A5 `-$1AB0` is 0 and doubled when it is 2. JT 93 sets
-   it from JT 238: 0 with the Bubbling Red Potion and no Red Cloak, 2
-   with the Red Cloak and no potion, 1 otherwise. Running (A5 `-$1BCE`)
-   doubles it again, on every channel.
+6. **Pitch.** When the channel asked for is not 0 (CODE 2 @19774
+   tests the argument, not the record used, so with one channel a
+   sound asked for on channel 1 or 2 is still pitched), the sample
+   rate (patched into the sound header, restored next time the
+   channel is used) is halved when A5 `-$1AB0` is 0 and doubled when
+   it is 2. JT 93 sets it from JT 238: 0 with the Bubbling Red Potion
+   and no Red Cloak, 2 with the Red Cloak and no potion, 1 otherwise.
+   TURBO (A5 `-$1BCE`; see **Typed codes**) doubles it again, on
+   every channel. Halving is `lsr.l #1` and doubling `lsl.l #1` on
+   the 32-bit rate: the low bit is lost on halving, and doubling
+   wraps. A 22 kHz sound (`$56EE8BA3`) doubled twice (Red Cloak and
+   TURBO) is `$5BBA2E8C`, 23,482 Hz. The 22 kHz sounds asked for on
+   channel 1 or 2 are 10030, 10040 (`$56F10000`, wrapping to
+   `$5BC40000`), 10140, 10460 and 10660.
+
+The patched rate is in the resource's own header (one per variant,
+shared by every channel). Each play first writes back the rate its
+channel saved last time (record `+8`, CODE 2 @20440), then saves the
+header's rate there (CODE 2 @19760) and patches from it. A channel
+writes its rate back only when it is used again or JT 94 runs, not
+when the sound ends. No id is played on two channels at once (10710 is
+on channel 2 for the bomb death and on channel 0 in the winning
+sequence), so every play starts from the resource's own rate.
 
 ### Channels (@18948, @18830)
 
-Preferences choose off, one, or several channels (A5 `-$1AAC` 0 / 1
-/ 2 → 0, 1 or 3 channels) and stereo (A5 `-$1AAA`), which is kept
-only if the hardware has it (CODE 2 @18718). Each channel is `_SndNewChannel(sampledSynth,
-initMono $80 or initStereo $C0)`. If channel 0 fails, sound is turned
-off with an alert; if channel 1 or 2 fails, the game drops to one
-channel. JT 94 stops everything; JT 96 asks whether a channel is busy.
+Preferences choose off, one, or several channels (A5 `-$1AAC` 0 / 1 /
+2 → 0, 1 or 3 channels) and stereo (A5 `-$1AAA`), which is kept only
+if the hardware has it (CODE 2 @18718). Each channel is
+`_SndNewChannel(sampledSynth, initMono $80 or initStereo $C0)`. If
+channel 0 fails, sound is turned off with an alert; if channel 1 or 2
+fails, the game drops to one channel. JT 94 stops everything and
+writes each channel's rate back. JT 96(n) returns record n's busy byte
+with no check of the channel count. Switching sound off runs JT 94,
+which clears every busy byte, and nothing sets one while sound is off,
+so the waits on it (JT 234, the winning sequence; see **Fade to
+white**) end at once. If sound has been off since launch, the records
+are as `_NewPtr` left them (CODE 2 @18538, not cleared) and the
+original reads an undefined byte. A port answers not busy.
 
 By convention **channel 0** is the player’s own sounds, **channel 1**
 creatures’ attacks and pain and the swarm, **channel 2** the world.
@@ -3876,7 +4020,7 @@ cannot tell front from back.
 | 10240 | 2 | stepping into a secret level-change cell, type 2 or 3 (JT 250, CODE 7 @9886); types 0 and 1 play nothing here |
 | 10245 | 2 | arriving by a teleport (level-change types 2 and 3, and the Easter Egg): once, after the new view is blitted on a black palette and before the fade in. JT 80 has the call twice (CODE 2 @8084, @8242), one per path; see **Changing level** |
 | 10250 | 0 | Alien Pipes played |
-| 10260, 10640 | 2, mode 1 | door opening or closing: door table `+6` / `+8` (A5 `-$8E0`), 10260 for door textures 0–5, 10640 for 6; at the door |
+| 10260, 10640 | 2, mode 1 | door opening or closing: door table `+6` / `+8` (A5 `-$8E0`), 10260 for door textures 0–5, 10640 for 6; at the centre of the door's cell, `(x << 10) + $200` and `(y << 10) + $200` from `door_list` (CODE 7 @15098) |
 | 10310, 10312 | 0 | crystal shatters; crystal discharges and hits nothing (not 68, 69) |
 | 10330 | 0 | item taken by stepping on it (CODE 7 @13632) |
 | 10340 (2), 10500 (2) | 1 | swarm bite, level 9 / elsewhere (A5 `-$772` table; hard left or right at random) |
@@ -3886,7 +4030,7 @@ cannot tell front from back.
 | 10570 | 0 | violet pod bursts |
 | 10610 | 0 | damage absorbed by the Pale Violet shield (JT 237), when the hit carried a sound (a creature projectile; CODE 6 @8814) |
 | 10660 | 2 | the god wakes: the 132-hour deadline |
-| 10680 | 1 | level 24 arena exit opens (JT 167, at the exit) |
+| 10680 | 1 | level 24 arena exit opens (JT 167, at the centre of cell (14, 13), CODE 4 @4662) |
 | 10710, 10720 | 2; 0 | bomb detonates with the player inside (clock); the winning end sequence (JT 143) plays 10720, waits for it and 120 more ticks, then 10710 with the explosion and the fade to white |
 | catalog `+$14` / `+$16` | 1 / 2 | creature pain / death cry (CODE 7 @2536) |
 | catalog `+$18` | 2 | creature death animation finished (CODE 7 @1188) |
@@ -4049,24 +4193,30 @@ Then:
   10. If the sound flag is set: sound 10245 on channel 2, mode 0, at the
       player (distance 0, angle 0) (CODE 2 @8084).
   11. Fade in over 16 ticks (JT 199(1, 16)).
-- **The same level, not 24** (CODE 2 @8146): fade out over 16 and black
-  out the View; the load path (which on the same level skips the shape
-  and creature reset); JT 250 on the arrival cell (JT 160), with the
+- **The same level, not 24** (CODE 2 @8146): fade out over 16 and
+  black out the View; the load path (which on the same level skips JT
+  15, JT 22, JT 156, JT 244 and JT 154: active creatures keep their
+  routes and the swarm list keeps its entries; the JT 250 below marks
+  the creatures dirty); JT 250 on the arrival cell (JT 160), with the
   guard still set by the JT 250 that took the change; draw (JT 134);
   JT 199(0, 0); blit; sound 10245 if the flag is set (@8242); fade in
   over 16. No message, no world-block save or read, no swarm clear.
-  This is the path of the teleporters inside levels 20–23: 44 of
-  their `level_change_list` entries, all type 2 or 3, lead to the
-  level they are on, so stepping in plays 10240 (JT 250), arriving
-  plays 10245, and nothing is posted. Level 24's one entry (type 3,
-  to (14, 19)) leads back into level 24 and takes the first path.
+  This is the path of the teleporters inside levels 20–23: 44 of their
+  `level_change_list` entries, all type 2 or 3, lead to the level they
+  are on, so stepping in plays 10240 (JT 250), arriving plays 10245,
+  and nothing is posted. Level 24's one entry (type 3, to (14, 19))
+  leads back into level 24 and takes the first path.
 
 **Facing.** JT 80 always passes facing −1, so the load path takes the
 facing from the arrival cell's open neighbours through A5 `-$1AFC`
 (CODE 2 @9018; see the globals table): one open side faces it, two at
 a corner face the diagonal between them, three face the middle one.
 For none, two opposite and all four the table holds `$FFFF` and the
-player keeps the facing they had when they stepped in.
+player keeps the facing they had when they stepped in. The neighbours
+are read with no bounds test (CODE 2 @8854–@9010), but no arrival cell
+is on the grid's edge: every level's border is void, every
+`level_change_list` cell is in 1..30, and level 13 arrives on a carved
+exit in row 1 or 30.
 
 ---
 
@@ -4110,30 +4260,31 @@ counted and the world stands still.
 
 Step sizes, world units per application:
 
-| key | walk | run |
+| key | walk | TURBO |
 |---|---|---|
 | forward | 17 | 34 |
 | backward | 12 | 24 |
 | strafe (heading `± $80` (128)) | 12 | 24 |
 
-Run toggle is A5 `-$1BCE` (7118) (DATAINIT 0; written by CODE 3
-@14402). Running also caps the VBL accumulator at 7 instead of 14 and
-doubles JT 8’s delta before its `>= 2` test — the typed TURBO
-flag, a fire-rate cheat as well as a move-speed one. See
-**Weapon fire**.
+The run speeds apply only while TURBO is on: A5 `-$1BCE` (7118)
+(DATAINIT 0), toggled only by the typed code (CODE 3 @14394–@14402;
+see **Typed codes**). There is no run key. TURBO also caps the VBL
+accumulator at 7 instead of 14 and doubles JT 8’s delta before its
+`>= 2` test, so it is a fire-rate cheat as well as a move-speed one
+(see **Weapon fire**).
 
-**Correction:** 24 is **not** the walk step. 24 is run-backward and
-run-strafe.
+**Correction:** 24 is **not** the walk step. 24 is backward and strafe
+with TURBO.
 
-Turn keys change facing by `±2` (walking) or `±4` (running) per VBL
-out of 512. Two modifiers change what they do (CODE 1 @1070–@1606):
+Turn keys change facing by `±2`, or `±4` with TURBO, per VBL out
+of 512. Two modifiers change what they do (CODE 1 @1070–@1606):
 
 - **Shift (8): glance.** The turn keys move the glance offset
   `device+$1C` (28) by 8 per VBL, up to `±128` (90°). With no turn key
   it swings back by 8 per VBL. JT 5 adds it to the facing the view is
   drawn with; the player’s own facing does not change.
 - **Command (64): strafe.** The turn keys step sideways instead, at
-  facing `∓128` and speed 12 (24 running). Keys 512 and 1024 strafe
+  facing `∓128` and speed 12 (24 with TURBO). Keys 512 and 1024 strafe
   without the modifier.
 
 **One VBL’s keys (CODE 1 @998).** It reads the keys with `_GetKeys`. While steering (device
@@ -4147,15 +4298,15 @@ action takes effect at once:
 - **64 (Command)** sets a strafe flag. **8 (Shift)** sets glance and
   clears the strafe flag. They are entries 0 and 1, so with both held
   Shift wins.
-- **16 / 32:** JT 145 at the facing as it is now, speed 17 / −12
-  (34 / −24 running). With both held, both calls are made.
+- **16 / 32:** JT 145 at the facing as it is now, speed 17 / −12 (34 /
+  −24 with TURBO). With both held, both calls are made.
 - **2 / 4:**
   - With the strafe flag: JT 145 at facing −128 / +128 (wrapped),
     speed 12 (24), and 512 / 1024 goes into the done mask.
   - Else with glance: this VBL’s glance direction is set to left or
     right. The last one taken wins.
-  - Else: the facing turns −2 / +2 (−4 / +4 running) at once, wrapped
-    to 0–511.
+  - Else: the facing turns −2 / +2 (−4 / +4 with TURBO) at once,
+    wrapped to 0–511.
 - **512 / 1024** set the strafe flag, then act as 2 / 4.
 - **128 / 256** set the fire / crystal latch (device `+$22` (34) /
   `+$23` (35)).
@@ -4187,28 +4338,38 @@ ways. `check_claims.py keys` runs @998 over 1,056 key states.
 | 18–19 | Tab ($30), keypad * ($43) | 256 |
 | 20–25 | keypad 7 ($59), keypad 9 ($5C), Z ($06), X ($07), [ ($21), ] ($1E) | 512, 1024, 512, 1024, 512, 1024 |
 
-**Mouse steering (CODE 1 @1618).** In Mouse movement mode
-(Preferences → Movement; JT 11 copies preference `+$46` to the VBL
-device record, A5 `-$1B9C` `+$42`), the VBL (@642) reads the button and
-the pointer (`_GetMouse` into device `+$46`, local to the view
-window). Pressing the button inside the view window, but not in its
-bottom-right 16 × 16 grow-box corner, sets device `+$43`. It stays set
-while the button is held. While it is set, @998 calls @1618, which
-presses arrow keys from the pointer’s place in the window’s
-`portRect`, in thirds of its width `w` and height `h`:
+**Mouse steering (CODE 1 @1618).** In Mouse movement mode (Preferences
+→ Movement; JT 11 copies preference `+$46` to the VBL device record,
+A5 `-$1B9C` `+$42`), the VBL (@642) reads the button and the pointer
+(`_GetMouse` into device `+$46`, local to the view window). Pressing
+the button inside the view window, but not in its bottom-right 16 × 16
+grow-box corner, sets device `+$43`. It stays set while the button is
+held. While it is set, @998 calls @1618, which presses arrow keys from
+the pointer `(h, v)` in window coordinates, with
+`tw = portRect.right / 3` and `th = portRect.bottom / 3` (`divs.w`,
+truncated):
 
-- left third: turn left; right third: turn right;
-- top third, or the centre square: forward;
-- bottom third: back.
+- turn left if `h < tw`; turn right if `h > 2·tw`;
+- forward if `v < th`, or if `tw < h < 2·tw` and `v < 2·th` (the
+  centre square);
+- back if `v ≥ 2·th`.
+
+In the middle band the columns `h = tw` and `h = 2·tw` press nothing.
+At 384 × 288 that is left h ≤ 127, right h ≥ 257, centre 129–255 ×
+96–191, back v ≥ 192; at 272 × 204, left h ≤ 89, right h ≥ 181, centre
+91–179 × 68–135, back v ≥ 136.
 
 They combine, so the top-left corner is forward and turn left.
 `tools/check_claims.py mouse_steering` matches 3,114 positions over
 both view sizes.
 
 The pointer shows the zone. In Mouse mode JT 13 (CODE 1 @1832) sets
-one of nine colour cursors, `crsr` 500–508 (500 + column + 3 × row,
-by the same thirds; 504 is the centre), and the arrow while the view
-is inactive, is not in front, or the pointer is outside it.
+one of nine colour cursors, `crsr` 500–508 (500 + column + 3 × row:
+column 2 if `h > 2·tw`, else 1 if `h > tw`, else 0, and the row
+likewise from `v` and `th`; 504 is the centre), and the arrow while
+the view is inactive, is not in front, or the pointer is outside it.
+Its edges are one pixel off the keys' at `h = tw`, `v = th` and
+`v = 2·th`.
 
 JT 145 (CODE 4 @38): `delta = table[facing] * speed >> 10`, added to
 `device+$14` (20) (X) and `+$18` (24) (Y). Tables are 512 words at
@@ -4317,6 +4478,15 @@ Use is JT 214 (CODE 6 @1534). It switches on the item’s catalog
 | 5 | Map 0, Ornate Glass Vial 12, Nuclear Device 16, Radio Beacon 17, Alien Pipes 33 | below; the Vial has no case and does nothing |
 | 6–8 | worn items | toggle state bit 0 and the flag in **Worn gear**; Gas Mask (4) and Diamond Necklace (31) have no flag here |
 
+Classes 3 and 4 toggle state bit 0 of the item and of the one put
+away, and post STR# 2015[0] “ ready.” or [1] “ put away.” for each
+(CODE 6 @6486). Readying refuses an item inside a container with code
+5 (STR# 1000[5]; CODE 6 @2116, @2310), and a weapon for which JT 225
+finds no magazine with code 6 (STR# 1000[6]; @2330). The knife passes:
+JT 225 gives it 0. Putting away is never refused. Both codes show in
+ALRT 2000; JT 259 (the weapon hotkeys) drops them silently, acting
+only on −19.
+
 Class 2 (each plays sound `$2936` and posts STR# 2005[n]):
 
 | id | item | effect | 2005 |
@@ -4337,12 +4507,19 @@ waves. The overwrite is in the live record only.
 Class 5:
 
 - **Map (0):** JT 88 (Check Map).
-- **Nuclear Device (16):** state bit 0 clear → JT 85 (CODE 2
-  @11054) asks for the arming code and delay; if it returns true,
-  the device is dropped as a world object at the player and leaves
-  the inventory. Bit 0 set → STR# 1002[13] (“Once the Nuclear Device
-  has been armed, the countdown cannot be stopped…”). See **Level 24
-  and the endgame**.
+- **Nuclear Device (16):** state bit 0 clear → JT 85 (CODE 2 @11054)
+  asks for the arming code and delay. If it returns true (CODE 6
+  @2932), JT 157 puts a bare object at the player's own point (player
+  `+$56`) with the item's sprite descriptor (JT 211, `$C019`) and
+  flags 7, and CODE 6 @6354 unlinks the record and frees it; JT 214
+  returns −20. This is not JT 215: no t1 or t2 entry, no placement
+  tries, no score, no message, so neither auto-pickup nor Search ever
+  offers the device again. JT 157's result is not checked: with the
+  object table full the device is simply gone, still armed. Bit 0 set
+  → STR# 1002[13] (“Once the Nuclear Device has been armed, the
+  countdown cannot be stopped…”), but nothing sets bit 0 on this item
+  (class 5 Use writes no state, and JT 168 makes the only device with
+  state 0), so [13] is never shown. See **Level 24 and the endgame**.
 - **Radio Beacon (17):** always STR# 1002[14] (“…it wouldn’t do any
   good because you’re inside or underground. Wait until you exit
   the pyramid.”). Carrying it matters only at the escape.
@@ -4364,13 +4541,29 @@ delta; on rest, the rest quantum with flag 1). “Clock” is CODE 7
 Cloak, halved with `+$13A` set, unchanged with both (see **Worn
 gear**).
 
+The clock (CODE 7 @13138, adjusted delta m) takes these steps in
+order. None returns early, so all of them can run on one tick:
+
+1. `+$06` += m. The god: at ≥ `$1B30F00`, sound `$29A4` and JT 237
+   deals the player’s HP (cause `$19`) (CODE 7 @13170).
+2. The bomb: if `+$1A2` and `+$06` > `+$1A4`, sound `$29D6` and death
+   (cause `$18`) (CODE 7 @13242). A second JT 237 on a dead player
+   does nothing, so when both kill on one tick the god's cause stands.
+3. Trigger 23's door timer (CODE 7 @13298): if `+$1AE` ≠ 0 it loses m;
+   at ≤ 0, JT 253(4, 1) and JT 253(5, 1) run and `+$1AE` and `+$1AA`
+   are cleared.
+4. The watch redraw (JT 113) when `+$06` − A5 `-$8E4` ≥ 3600.
+5. The shake: `+$13C` and A5 `-$8E6` (see **The shake**).
+6. The swarm, last: `+$142` and A5 `-$8E8`, with level 9's flashlight
+   test (see the `+$142` row).
+
 | field | set by | runs in | effect |
 |---|---|---|---|
 | `+$139` (byte) | carrying the Alien Gemstone outside a closed Lead Box; recomputed by JT 212, 213, 215, 216 (move, open/close, drop, pickup) | pulse | A5 `-$8EA` counts down from 10; at 0, JT 237 deals 1 (cause `$11`). Rest refused, STR# 1002[11] |
 | `+$13A` | Bubbling Red Potion | pulse; cleared on rest | while set, JT 248 halves `m`, the delta for doors, the swarm, creatures, projectiles, the clock and the Sentinel panel, rounding down (with the Red Cloak the two cancel) |
 | `+$13E` | Thick Brown Potion; a hit of class 4 (JT 237) | pulse | each time it counts down to 0, reset to 300 and JT 237 deals 1 (cause `$13`). Only the Clear Blue Potion clears it; despite STR# 1002[3] (“…or wait for the poison to wear off”), nothing else does. Rest refused, STR# 1002[3] |
 | `+$140` | Pale Violet Potion | pulse; cleared on rest | JT 237: while nonzero, every hit but class −1 (class 1 too) costs `+$140 −= amount × 60` (16 bits, no clamp) instead of HP, and leaves the cause, poison and damage taken alone. A sound the caller passed becomes `$2972` (CODE 6 @8814); a hit with none stays silent. It flashes type 4, amount 2; class 1 still shakes. Driven below 0 it still shields until the pulse clears it |
-| `+$142` | trigger cases 18–21 (+3); on level 9 with the flashlight on, 1 in 4 per step (+1) | CODE 7 @13138 | every 30 ticks (A5 `-$8E8`): if `random & 7 < +$142`, JT 25 (CODE 1 @5574) plays a bite sound panned left or right at random and deals damage, one kind on level 9 and another elsewhere. On level 9 with the flashlight off it is cleared. Cleared by a violet pod (CODE 7 @14860) and on a change to another level unless it is 16 or 17 (JT 80, CODE 2 @8012; see **Changing level**). Rest refused, STR# 1002[12] (“strange creatures flying around your head”) |
+| `+$142` | trigger cases 18–21 (+3); on level 9 with the flashlight on, 1 in 4 per step (+1) | CODE 7 @13138 | the clock's last step, only while `+$142` ≠ 0: A5 `-$8E8` −= m. At ≤ 0 it is set to 30, the excess lost; then on level 9 with the flashlight off `+$142` = 0; then one JT 150 number r, and if `(r >> 8) & 7 < +$142`, JT 25 (CODE 1 @5574) plays a bite sound panned left or right at random and deals damage, kind 0 on level 9 and kind 1 elsewhere. Between these checks nothing tests the flashlight. `-$8E8` is 30 at launch and is never reset or saved, so a new swarm resumes the count where the last stopped. With `+$142` = 0 nothing runs and nothing is drawn. Cleared by a violet pod (CODE 7 @14860) and on a change to another level unless it is 16 or 17 (JT 80, CODE 2 @8012; see **Changing level**). Rest refused, STR# 1002[12] (“strange creatures flying around your head”) |
 | `+$144` | Cedar Box moves and autoload | pulse | clone, see **Cedar Box** |
 | `+$194` | the readied crystal's charge; 0 on ready (JT 214), on discharge (CODE 7 @16002) and on rest (JT 231) | pulse, not on rest | grows by the raw delta (halved by the Amethyst Ring, doubled by the Ruby Ring) up to the crystal's word 2; below |
 | `+$1AA` (long) | trigger 23 (`$69780`, 432000) | pulse | at 0, JT 237 deals the player’s HP (cause `$12`): death |
@@ -4379,11 +4572,16 @@ gear**).
 | `+$1A4` (long) | bomb detonation time, if `+$1A2` | clock | clock past it: sound `$29D6`, death (cause `$18`) |
 
 **Trigger 23 (L18).** `+$1AA` counts raw ticks; `+$1AE` counts the
-clock’s adjusted ticks. Without the Red Cloak the two-hour death
-timer runs out before the three-hour door timer. With the Red Cloak
-(and no potion) `+$1AE` runs at double rate and the doors reopen at
-1.5 hours, first. Nothing else clears `+$1AA`. What this means in
-play is UNTESTED.
+clock’s adjusted ticks. Without the Red Cloak the two-hour death timer
+runs out before the three-hour door timer. With the Red Cloak (and no
+potion) `+$1AE` runs at double rate and the doors reopen at 1.5 hours,
+first. Nothing else clears `+$1AA`. JT 253 acts on doors 4 and 5 of
+whatever level is loaded when `+$1AE` runs out, and plays the open
+sound for each door at `$400`. The world tick runs the clock (its step
+11) before the pulse (step 12), so when both timers run out on one
+tick the doors open and `+$1AA` is cleared before the pulse would
+kill; a rest step runs the pulse first (JT 249, CODE 7 @9610), and
+there the death comes first. What this means in play is UNTESTED.
 
 ### The timed-effects pulse (CODE 7 @12696)
 
@@ -4395,7 +4593,9 @@ and 12,600 with the Red Cloak, else 25,200. The word timers subtract
 the delta's low word. In this order:
 
 1. **Alien Gemstone.** If `+$139`: A5 `-$8EA` −= delta; at ≤ 0, JT 237
-   deals 1 (cause `$11`) and `-$8EA` = 10.
+   deals 1 (cause `$11`) and `-$8EA` = 10. `-$8EA` is 10 at launch and
+   is neither saved nor reset: a new game, a load and Revert continue
+   its count, which also holds while the gemstone is boxed.
 2. **Bubbling Red Potion.** If `+$13A` ≠ 0: −= delta; it becomes 0 if it
    went below 0, or at once on a rest.
 3. **Pale Violet Potion.** `+$140`, the same.
@@ -4536,16 +4736,20 @@ discharge, swarm (JT 23), Sentinel panel, sound pitch or JT 250.
 
 JT 150 (CODE 4 @1304) is a 16-bit Galois LFSR, taps `$B400` (46080),
 seed at A5 `-$1A98` (6808), seeded from Mac low-memory Time (`$20C`
-(524)) via JT 149. Each call shifts the state right one bit (`lsr.w`)
-and XORs `$B400` when the bit shifted out was 1, stores it, and
-returns the new state, 0–65535, with the high word of `d0` clear
-(CODE 4 @1304–@1354). The seeding happens at start-up inside the
+(524)) via JT 149 (0 becomes 1). Each call shifts the state right one
+bit (`lsr.w`) and XORs `$B400` when the bit shifted out was 1, stores
+it, and returns the new state, 0–65535, with the high word of `d0`
+clear (CODE 4 @1304–@1354). The seeding happens at start-up inside the
 copy-protection routine (CODE 2 @4230, `time()` from CODE 14 @1482,
 seconds since 1904), before the patched branch, so it still runs.
 Different every play. The C library’s `rand` (JT 339, the ANSI
 `× 1103515245 + 12345` generator, seed at A5 `-$1C4`) is separate and
-used only by the VBL checksum’s set-up. Nothing needs to reproduce
-the sequence.
+used only by the VBL checksum’s set-up. Nothing needs to reproduce the
+sequence. QuickDraw's `_Random`, used only for sound variants (CODE 2
+@19616) and corpse lines (CODE 2 @18346), is separate too. The game
+never sets its `randSeed` (A5 `-$4E2`; InitGraf is given `-$464`, CODE
+2 @2192), so it starts from InitGraf's seed at every launch (Toolbox
+behaviour).
 
 ## Writer-less DATAINIT tables
 
@@ -4570,15 +4774,17 @@ It does not belong on this list.
 Mac Roman text: the briefing, with arming code **2870334** and a
 1400 Friday deadline. Static game content, not per-playthrough state.
 
-**The game does not accept that code.** It accepts only **6580334**,
-a Pascal string at CODE 2 @11598 that JT 85 compares with the typed
-text through JT 68 (`IUCompString`, @11344). A dead teammate (`scri`
-151) tells the player the first three digits were changed from 287
-to 658, and the old code gets STR# 1002[10]: “Sorry, the code you
-have entered is incorrect. The rest of your team must have changed
-it since your briefing last week.” The string is covered by the
-`scri` 156 checksum, which matches CODE 2 once the copy-protection
-branch is restored, so the shipped game held 6580334 too.
+**The game does not accept that code.** It accepts only **6580334**, a
+Pascal string at CODE 2 @11598 that JT 85 compares with the typed text
+through JT 68 (`IUCompString`, @11344). It weighs case and accents, so
+only those seven digits, with nothing before or after, match. A dead
+teammate (`scri` 151) tells the player the first three digits were
+changed from 287 to 658, and the old code gets STR# 1002[10]: “Sorry,
+the code you have entered is incorrect. The rest of your team must
+have changed it since your briefing last week.” The string is covered
+by the `scri` 156 checksum, which matches CODE 2 once the
+copy-protection branch is restored, so the shipped game held 6580334
+too.
 
 ## Level 24 and the endgame
 
@@ -4595,16 +4801,17 @@ through in game for this project.
   **Pickup, drop and Search**).
 - **Arming.** Use (JT 214, class 5) calls JT 85 (CODE 2 @11054). It
   refuses unless player `+$54` (the current level) is 24 (`cmpi`
-  `$18`), with JT 91 showing STR# 1002[8] (“Your mission is to arm
-  the bomb as low in the catacombs as possible…”). On level 24 it
-  opens DLOG 2003 for the code and a delay. The delay is accepted
-  only in 0..48 (`local < $31`). The code must be **6580334** (see
-  **Bomb Code**); a wrong one shows STR# 1002[10] (@11506). A delay
-  that is not a number (`sscanf "%d"`) or is outside 0–48 shows [9]
-  (@11474). After either alert the offending field is selected
-  again. On success: player `+$1A2 = 1` (armed) and `+$1A4 = +$06
-  + delay × $34BC0` (216000 ticks, one hour). JT 214 then drops the
-  device as a world object at the player.
+  `$18`), with JT 91 showing STR# 1002[8] (“Your mission is to arm the
+  bomb as low in the catacombs as possible…”). On level 24 it opens
+  DLOG 2003 for the code and a delay. The delay is accepted only in
+  0..48 (`local < $31`). The code must be **6580334** (see **Bomb
+  Code**); a wrong one shows STR# 1002[10] (@11506). A delay that is
+  not a number (`sscanf "%d"`) or is outside 0–48 shows [9] (@11474).
+  After either alert the offending field is selected again. On
+  success: player `+$1A2 = 1` (armed) and
+  `+$1A4 = +$06 + delay × $34BC0` (216000 ticks, one hour). JT 214
+  then leaves the device on the floor as scenery (see **Use effects
+  (JT 214)**).
 - **The dialog.** DLOG 2003's items are DITL 2006 (DITL 2003 is ALRT
   2000's): 1 **Arm**, 2 **Cancel**, 3 the code field (beside 5
   “Authentication Code”), 4 the delay field (beside 6 “Detonation In”
@@ -4612,12 +4819,14 @@ through in game for this project.
   `_ModalDialog` (filter JT 286) JT 85 lights Arm (JT 288, hilite 0)
   if items 3 and 4 both hold text, else dims it (255); it opens
   dimmed. A hit on 3 or 4 does nothing more. Cancel closes the dialog
-  and JT 85 returns 0. Arm checks item 3, then item 4; after a failed
-  check the alert shows, that field's text is selected (`_SelIText` 0
-  to `$7FFF`) and the dialog stays. On success it closes and returns
-  1, and only then does JT 214 drop the device (CODE 6 @2932). Return,
-  Enter and Command-A press Arm only while it is lit; Command-period
-  and Command-C press Cancel (CODE 2 @11102–@11580).
+  and JT 85 returns 0. Arm checks item 3 and reads item 4 only when
+  the code is right (CODE 2 @11350), so with both wrong only [10]
+  shows; after a failed check the alert shows, that field's text is
+  selected (`_SelIText` 0 to `$7FFF`) and the dialog stays. On success
+  it closes and returns 1, and only then does JT 214 drop the device
+  (CODE 6 @2932). Return, Enter and Command-A press Arm only while it
+  is lit; Command-period and Command-C press Cancel (CODE 2
+  @11102–@11580).
 - **Detonation in the pyramid.** CODE 7 @13138 (the clock): once the
   clock `+$06` passes `+$1A4` with the bomb armed, sound `$29D6` and
   JT 237 deals the player’s HP (cause `$18`).
@@ -4628,6 +4837,13 @@ through in game for this project.
   (CODE 7 @13170) and, when armed, `+$06 > +$1A4` (CODE 7 @13242).
   At exactly `+$1A4` the pyramid has not blown yet, but reaching
   the exit then is already too late.
+  Neither test is switched off once it has killed, and each plays its
+  sound before JT 237, which ignores a dead player. The world ticks on
+  through the death fade (see **Death and Revert**), so every one of
+  those ticks plays the sound again: channel 2, mode 0, the same
+  loudness, so it cuts off the one playing and the sound stutters. The
+  death alert then deactivates the View, whose JT 94 silences it (see
+  **Leaving the View window**).
 
 ### Escape and the six endings
 
@@ -4684,6 +4900,12 @@ CODE 2 @5832:
 3. **Restore** runs Revert (CODE 2 @6976); **OK** calls @3906(0),
    which closes the game (A5 `-$1BC8` = 0) without the save prompt,
    since HP is 0.
+
+Until the alert each pass is an ordinary one. JT 248 runs in full, and
+nothing in it but JT 237 tests HP. So the dead player can still move,
+fire, pick up and take triggers (even a level change), creatures act
+and the clock runs, for the second or so the fade takes. If the game
+is paused while HP is 0, the alert comes at once (CODE 2 @106).
 
 **Revert (CODE 2 @6976)**, also on the File menu (@1622): set the
 current level to −1, read the player record back from its slot in
@@ -4799,9 +5021,10 @@ loop chance 7, run length 2..4, callbacks CODE 4 @4956 (set cell) and CODE 4 @49
      and the next cell are all still solid — a new corridor never
      touches an old one.
    - Open: carve a straight run of `2 + rnd % 2` cells, pushing the
-     direction for each, stopping early if the way ahead closes. A
-     run cut short opens a loop 7 times in 16 (`rnd & $F < 7`):
-     CODE 4 @7470 carves the next cell if the one beyond is already floor.
+     direction for each, stopping early if the way ahead closes. A run
+     cut short opens a loop 7 times in 16 (`rnd & $F < 7`): CODE 4
+     @7470 carves the next cell if it is not on the border and the one
+     beyond is already floor; neither test reads outside the grid.
    - Closed in all four: pop a direction and step back; an empty
      stack ends the carve.
 3. **Walls (CODE 4 @1798, callback CODE 4 @5026).** Two passes, each
@@ -4862,17 +5085,21 @@ loop chance 7, run length 2..4, callbacks CODE 4 @4956 (set cell) and CODE 4 @49
    t0 count 0, t1 count 0, 500 object links `$FFFE`, 40 t2 slots
    free, the 128-byte tail zeroed. Anything dropped in the Labyrinth
    is gone after leaving it.
-5. **Exits.** The first floor cell scanning row 1 from the west, row
-   1 from the east, row 30 from the west and row 30 from the east
-   becomes exit 0, 1, 2, 3. For each, CODE 4 @5266 sets the sector's
-   type nibble to 3 and `type_addl` to k, and puts an exit object at
-   the cell's centre (`(x << 10) + $200` (512), likewise y; flags 7,
-   through CODE 4 @5092 and JT 157): `$CF81` for exit 1, `$CF80` for
-   the others. The picture goes by exit index (the call sites pass it,
-   CODE 4 @4134, @4192, @4248, @4306), not by the change's type; with
-   L13's list (0 down to L14, 1 up to L12, 2 and 3 down to L15 and
-   L16) that is `$CF80` going down and `$CF81` going up, as on the
-   other levels. The player arrives on the exit whose
+5. **Exits.** The first floor cell scanning row 1 from the west, row 1
+   from the east, row 30 from the west and row 30 from the east
+   becomes exit 0, 1, 2, 3. Each scan starts on the border cell and
+   tests with the is-solid callback (CODE 4 @4900: anything but nibble
+   1), so an exit already placed counts as solid; it has no stop. In
+   all 65,536 mazes the corners (1,1), (30,1), (1,30) and (30,30) are
+   floor, so the exits are always there. For each, CODE 4 @5266 sets
+   the sector's type nibble to 3 and `type_addl` to k, and puts an
+   exit object at the cell's centre (`(x << 10) + $200` (512),
+   likewise y; flags 7, through CODE 4 @5092 and JT 157): `$CF81` for
+   exit 1, `$CF80` for the others. The picture goes by exit index (the
+   call sites pass it, CODE 4 @4134, @4192, @4248, @4306), not by the
+   change's type; with L13's list (0 down to L14, 1 up to L12, 2 and 3
+   down to L15 and L16) that is `$CF80` going down and `$CF81` going
+   up, as on the other levels. The player arrives on the exit whose
    `level_change_list[k]` leads to the level they came from.
 6. **The Violet Crystal.** Unless player `+$172` bit 4 is set — bit
    68 of the once-per-item points bitfield at `+$16A`, set the first
@@ -4901,7 +5128,9 @@ loop chance 7, run length 2..4, callbacks CODE 4 @4956 (set cell) and CODE 4 @49
    157 puts the object, flags 7, in the first free object slot, at the
    head of the cell's chain. A cell takes four numbers when it gets
    scenery, otherwise one. Scenery lands on about 5 in 8 empty floor
-   cells, anywhere in the middle half of the cell.
+   cells, anywhere in the middle half of the cell. Steps 5–8 make 263
+   to 368 objects, whatever the JT 150 state, so the object table
+   never runs out here.
 
 Steps 3, 7 and 8 use the global RNG (JT 150), seeded from the clock,
 so a port cannot reproduce a particular player’s maze, only the
@@ -4988,11 +5217,13 @@ facing that counts is the one held when entering the cell.
   `(−1, 1)`, `(0, 1)`. A cell is queued once, the first time it is
   reached, so the order decides which barred set it carries.
 
-The result is a cone ahead of the player that follows open floor
-round corners but never wraps back. The walls on the map are the
-void cells bounding that floor, which the flood marks without
-entering. There is no range check on `x` or `y`; the flood relies
-on the void border round every level.
+The result is a cone ahead of the player that follows open floor round
+corners but never wraps back. The walls on the map are the void cells
+bounding that floor, which the flood marks without entering. There is
+no range check on `x` or `y`; the flood relies on the void border:
+rows and columns 0 and 31 are void on all 25 levels and in every
+Labyrinth, and nothing changes them, so the flood marks them at most
+and never leaves the grid.
 
 The bitmap is cleared by JT 169 (CODE 4 @6262), which JT 80 (CODE 2
 @7868) calls when a level change targets the level the player is
@@ -5012,8 +5243,8 @@ CODE 2 @14420 draws into DITL item 2:
    `(c − shift_x − 1, r − shift_y)`. Each row is built in an 8-pixel
    offscreen strip (the JT 186 scratch PixMap), one tile at a time
    with JT 176, then `_CopyBits` to the dialog. The shift puts every
-   seen cell in columns 1–33, so columns 34–42 are always blank
-   parchment; the compass and legend are drawn over them.
+   seen cell in columns 1–32 and rows 0–31, so columns 33–42 are
+   always blank parchment; the compass and legend are drawn over them.
 3. **Tile per cell (CODE 2 @14962)**, from resource 190 (8 × 8 tiles):
 
 | cell | tile |
@@ -5035,14 +5266,16 @@ through them.
 
 4. **Compass and legend (CODE 2 @15638).** Image `$DF22` (tile 34 of
    resource 190, the 64 × 100 compass) goes in the item's top-right
-   corner, 9 pixels in from the top and right. Below it, five legend
-   rows from A5 `-$1AD2` (first tile, count): (23, 1) Body, (24, 1)
-   Save Rune, (21, 2) Doors, (16, 2) Ladders, (26, 1) You Are Here,
-   labelled from STR# 2003[0–4]. The Body row is 34 pixels above the
-   item's bottom, the rows are 25 pixels apart going up, the tiles in
-   a row 12 pixels apart, and each label's baseline 18 pixels below
-   its row, in font 1 at size 10, left-aligned with the compass.
-   JT 186 builds the PixMap for an image id `$DF00 | n`.
+   corner, 9 pixels in from the top and right. It is drawn over the
+   grid and covers the last pixel column of map column 33, which is
+   always blank. Below the compass, five legend rows from A5 `-$1AD2`
+   (first tile, count): (23, 1) Body, (24, 1) Save Rune, (21, 2)
+   Doors, (16, 2) Ladders, (26, 1) You Are Here, labelled from STR#
+   2003[0–4]. The Body row is 34 pixels above the item's bottom, the
+   rows are 25 pixels apart going up, the tiles in a row 12 pixels
+   apart, and each label's baseline 18 pixels below its row, in font 1
+   at size 10, left-aligned with the compass. JT 186 builds the PixMap
+   for an image id `$DF00 | n`.
 
 ---
 
@@ -5056,7 +5289,7 @@ The panel is not a List Manager LDEF. Flatten is CODE 6 @5590 /
 
 | bit | mask | meaning | writer / reader |
 |---|---|---|---|
-| 0 | `$0001` (1) | equipped / on | JT 214 `eor.w #1` at CODE 6 @2430 (ready) and @2378 (unready the previous `+$198` (408)). JT 209 tests it with compare-to-1 / `bne` (suffix when the bit is **SET**), not with the flags from the preceding `and`. JT 212 via `btst #0`. |
+| 0 | `$0001` (1) | equipped / on | JT 214 `eor.w #1` at CODE 6 @2430 (ready) and @2378 (unready the previous `+$198` (408)); for a crystal at CODE 6 @2216 (ready) and @2164 (the previous `+$192` (402)). JT 209 tests it with compare-to-1 / `bne` (suffix when the bit is **SET**), not with the flags from the preceding `and`. JT 212 via `btst #0`. |
 | 1 | `$0002` (2) | **OPEN / EXPANDED** — one flag, not two | JT 213 toggles with `eor.w #$2, $2(record)` at CODE 6 @1338 / @1354. JT 227’s clone writes `state = 0`, so clones ship **CLOSED**. The shipped save has Canvas Bag at `state = 2`, so bags ship **OPEN**. |
 | 2–15 | — | **UNKNOWN** — no isolated reader found | Fourteen unused bits is a lot of room; open question. |
 
@@ -5244,13 +5477,18 @@ slots, and frees the source; with both arrays the same it does
 nothing. A first child writes the parent’s word 2; a sibling writes
 the previous last child’s word 3. A free slot is found by **linear
 scan** for `id == $FFFF` (65535) — 256 slots in the player array, 40
-in world t2. JT 221 (CODE 6 @4666) is not delete either: it returns a
-record’s visible row, the inverse of JT 222; the parent search is CODE
-6 @6686. After every read of a player record, CODE 2 @9858 calls JT
-228, which keeps the player records the walk from `+$33A` (826)
-reaches, at their indices, and frees the rest. World t2 is never
-compacted (see **Unreached t2 records**). The only known orphan path
-in play is the Cedar Box clone’s sibling overwrite.
+in world t2. A copy goes depth-first in tree order: the record, then
+its first child and that child's contents, then the next child, each
+record taking the lowest free slot at that moment, and each source
+record freed as it is copied. JT 229 (a pickup, JT 216) links the
+copied root last in the destination's top-level chain. JT 221 (CODE 6
+@4666) is not delete either: it returns a record’s visible row, the
+inverse of JT 222; the parent search is CODE 6 @6686. After every read
+of a player record, CODE 2 @9858 calls JT 228, which keeps the player
+records the walk from `+$33A` (826) reaches, at their indices, and
+frees the rest. World t2 is never compacted (see **Unreached t2
+records**). The only known orphan path in play is the Cedar Box
+clone’s sibling overwrite.
 
 ---
 
@@ -5364,28 +5602,39 @@ STR# 1000[code] (CODE 3 @3474):
 - 4: no place found.
 
 Placement (CODE 6 @7066): a change-level cell refuses at once (@7110).
-Up to 16 tries (`7C 10` at CODE 6 @7078): the first at the player, each
-later one 170 (`$AA`) from the player at angle `JT 150 & $1FF`
-through JT 145. A try must stay in the player’s cell (JT 174,
-CODE 6 @7196) and be at least 85 (`$55`) from every t1 object by JT 151’s
-`min + (max >> 1)` (CODE 6 @7252 `72 55 B2 80 6E 0C`). An equipped item is
-unreadied first (CODE 6 @3148). The new object gets flags `$0007` (@3270),
-and STR# 2005[13] “%s dropped.” is posted. Success returns `$FFEC`.
+Up to 16 tries (`7C 10` at CODE 6 @7078): the first at the player,
+each later one 170 (`$AA`) from the player at angle `JT 150 & $1FF`
+through JT 145. A try must stay in the player’s cell (JT 174, CODE 6
+@7196) and be at least 85 (`$55`) from every t1 object by JT 151’s
+`min + (max >> 1)` (CODE 6 @7252 `72 55 B2 80 6E 0C`). If the dropped
+row's own record has state bit 0 set (CODE 6 @3148), Drop then runs
+Use on that row (JT 214) and ignores its result, so the item is put
+away, turned off or removed with Use's own line before “%s dropped.”.
+Only that record is tested; no record inside a container can have bit
+0 set (JT 214 refuses with 5, JT 212 unreadies before moving). The
+refusals above come first and leave the item equipped. The new object
+gets flags `$0007` (@3270), and STR# 2005[13] “%s dropped.” is posted.
+Success returns `$FFEC`. If the object table has no free entry (JT 157
+returns −1, CODE 6 @3312) the drop still returns `$FFEC`: the tree is
+already in t2 but gets no t1 entry and no object, so the item is lost.
 
 **Items the game makes (JT 168, CODE 4 @5570).** JT 168 takes the
-first free t2 slot (none free: nothing is made) and writes `(id, 0,
-w2, $FFFF)`, w2 being the crystal's full charge (JT 258) for class 4
-and `$FFFF` otherwise. It inserts the object (JT 157) at the cell's
-centre, `(x << 10) + $200` (512) and `(y << 10) + $200`, with the
-item's sprite descriptor (JT 211) and flags `$0007`, and appends `(object,
-t2 slot)` to t1 without checking t1's count. Flags 7 make it an
-auto-pickup item, like a dropped one. Three items come this way: the
-Nuclear Device (16) at L17 (29,11) from trigger 22, the Alien
-Gemstone (32) at L24 (14,16) after wave 12, and the Violet Crystal
-(68, word 2 = 60) at L13 (16,16). JT 250 runs the pickup (CODE 7
-@9754) before the trigger (@9804), so an item made on the cell the
-player has just entered stays on the floor until the next entry, or
-until Search.
+first free t2 slot (none free: nothing is made) and writes
+`(id, 0, w2, $FFFF)`, w2 being the crystal's full charge (JT 258) for
+class 4 and `$FFFF` otherwise. It inserts the object (JT 157) at the
+cell's centre, `(x << 10) + $200` (512) and `(y << 10) + $200`, with
+the item's sprite descriptor (JT 211) and flags `$0007`, and appends
+`(object, t2 slot)` to t1 without checking t1's count. With 30 already
+there (a drop stops at 30) the 31st entry lands at world `+$25C`
+(604), on t2 slot 0's id and word 1, since t1 ends where t2 begins;
+the count becomes 31. That takes 30 ground items on L17 when trigger
+22 fires, or on L24 when wave 12 ends. Flags 7 make it an auto-pickup
+item, like a dropped one. Three items come this way: the Nuclear
+Device (16) at L17 (29,11) from trigger 22, the Alien Gemstone (32) at
+L24 (14,16) after wave 12, and the Violet Crystal (68, word 2 = 60) at
+L13 (16,16). JT 250 runs the pickup (CODE 7 @9754) before the trigger
+(@9804), so an item made on the cell the player has just entered stays
+on the floor until the next entry, or until Search.
 
 **Weight gates nothing.** STR# 1000 is fetched only at CODE 3
 @3624, inside @3474, and no caller passes index 0, so STR# 1000[0]
@@ -5461,15 +5710,16 @@ weapon’s rate.
 Routine CODE 7 @16404 to @17100, called from JT 248 at CODE 7
 @9242.
 
-Tick delta comes from JT 8, CODE 1 @392: read the accumulated
-count; if the typed TURBO flag is set, double it; if the result
-is under 2, return 0 and keep accumulating; otherwise clear the
-accumulator and return the **full** count. So the poll runs at
-most 30 times a second but the timer still counts down at the
-full rate. Only the granularity is coarse. TURBO doubles `n` for the whole world tick, not only the fire timer:
-doors, creatures, projectiles, the swarm, the clock and the timed effects
-all run at double rate (see **The world tick (JT 248)**). The same double is on the run path (A5 `-$1BCE` (7118);
-see **Player movement**).
+Tick delta comes from JT 8, CODE 1 @392: read the accumulated count;
+if the typed TURBO flag is set, double it; if the result is under 2,
+return 0 and keep accumulating; otherwise clear the accumulator and
+return the **full** count. So the poll runs at most 30 times a second
+but the timer still counts down at the full rate. Only the granularity
+is coarse. TURBO doubles `n` for the whole world tick, not only the
+fire timer: doors, creatures, projectiles, the swarm, the clock and
+the timed effects all run at double rate (see **The world tick (JT
+248)**). The same flag, A5 `-$1BCE` (7118), selects the doubled steps
+(see **Player movement**).
 
 The trigger is JT 9, CODE 1 @434, a read-and-clear latch at
 device `+$22` (34). Held fire: `_GetKeys` action `$80` (128) →
@@ -5489,6 +5739,11 @@ Order per poll, and the order matters:
    weapon has no magazine or the magazine is empty, try to
    reload. Reloading is attempted whenever the timer expires,
    **not** when you fire.
+   “Empty” reads the word 2 of the record the weapon’s word 2 names
+   (CODE 7 @16504–@16548). The knife’s word 2 is 0, so for it this
+   reads record 0’s word 2 (the Map’s 0 in a new game) and may call
+   autoload; autoload returns at once for item 45 (CODE 7 @18690),
+   before JT 225, the sound or any write. So the knife never reloads.
 2. While `+$19C` (412) is 1, advance the animation. Add the delta to
    `+$1A0` (416). When it is **greater than** w14, not greater or
    equal, clear it and add 1 to `+$19E` (414). Then, if `+$19E` ≥ w13
@@ -5496,8 +5751,9 @@ Order per poll, and the order matters:
    `+$19E` keeps its value, which the idle frame does not use.
 3. If the trigger is up, or the timer is above zero, clamp a
    negative timer to zero and stop.
-4. Count rounds: add w9 to the timer until it goes positive,
-   counting the additions. One poll can owe several rounds.
+4. Count rounds: add w9 to the timer until it goes positive, counting
+   the additions. One poll can owe several rounds. w9 is at least 6 on
+   every weapon, so this ends.
 5. Ammunition. The knife takes none. With no magazine (word 2
    `$FFFF` (65535)) or an empty one, play the click (JT 95 w6;
    silent for the M-79, whose w6 is −1) and **return** (CODE 7
@@ -5512,8 +5768,9 @@ Order per poll, and the order matters:
    or AK-47 burst, whose w9 is below w14.
    If w7 is set, `+$19E` (414) = JT 150 (zero-extended) mod w13, drawn
    again while it equals the current `+$19E` (CODE 7 @16860–@16890);
-   a finished w7 burst has already stepped `+$19E` once, so only the
-   old pick + 1 is excluded.
+   only the MP-41 and AK-47 set w7, both with w13 = 3, so a new value
+   is always found; a finished w7 burst has already stepped `+$19E`
+   once, so only the old pick + 1 is excluded.
    Without w7, `+$19E = 0`. `+$1A0 = 0` either way (CODE 7 @16896–@16908).
 7. Fire the rounds. `+$C2` (194)`[i]++` per round, then CODE 7 @18510
    (type 0/2/4) + CODE 7 @18376 (flag `$40` (64) / `$80` (128)) +
@@ -5595,15 +5852,16 @@ type 3 from the list, CODE 5 @11810). A creature the view does not
 draw (descriptor `$FFFF`) keeps its span and can be hit.
 
 **Crystals are the exception (CODE 7 @17466).** They roll: damage is
-`base + random % range`, rolled for each creature hit, from a table
-of 6 × 16-byte records at A5 `-$870` (`+0` id, `+2` hitscan class,
-`+4` hitscan mode, `+6` base, `+8` range, `+$A` full charge, `+$C`
-wear per discharge, `+$E` discharges before it shatters). Each
-discharge adds the wear to the crystal’s word 2, the charge it must
-reach again, so a worn crystal recharges more slowly; past `+$A` +
-`+$E` × `+$C` it shatters (CODE 7 @16002). JT 258 (@17820) gives a new crystal its
-full charge as word 2. Both find the record by id with no fallback;
-a missing id would read on into the weapon table at `-$810`.
+`base + random % range`, rolled for each creature tried (see **Hitscan
+modes**), from a table of 6 × 16-byte records at A5 `-$870` (`+0` id,
+`+2` hitscan class, `+4` hitscan mode, `+6` base, `+8` range, `+$A`
+full charge, `+$C` wear per discharge, `+$E` discharges before it
+shatters). Each discharge adds the wear to the crystal’s word 2, the
+charge it must reach again, so a worn crystal recharges more slowly;
+past `+$A` + `+$E` × `+$C` it shatters (CODE 7 @16002). JT 258
+(@17820) gives a new crystal its full charge as word 2. Both find the
+record by id with no fallback; a missing id would read on into the
+weapon table at `-$810`.
 
 | id | crystal | damage | full charge | class | mode | wear | discharges |
 |---|---|---|---|---|---|---|---|
@@ -5626,6 +5884,12 @@ Switch at @17570: no child (`weapon.word2 == $FFFF` (65535))
 returns 0 before the switch (`70 FF` / `B0 6C 00 04` / `57 C3`
 / `44 03` / `67 04` / `70 00`). Else `subi.w #$2d` (45),
 `bmi` / `cmpi.w #$5` / `bgt` → rank formula with d7 unset.
+Unset means the caller’s d7: CODE 7 @2002 calls @17570 only at @2120,
+@2214 and @2372, each time with d7 the target’s active slot (0 to 11)
+from @8178. No shipped game gets there: the Colt cannot be readied
+(**The Colt .45 bug**), an AK-47 or M-79 takes only its own cartridges
+(catalog w7 `$FFFA` (65530) / `$FFFB` (65531)), and every one in
+`dpin` 128 holds 53, 54 or 59.
 Table `@17662`: `00 0E 00 16 00 58 00 1A 00 1E 00 36`.
 `4E FB 00 00` jmp through that table.
 
@@ -5702,7 +5966,10 @@ a gun-class hit (`$C0` (192)) on a creature immune to it whose catalog
 hit for 0, with no sound and no pain. A Sentinel takes every hit (see
 **Immunity**). A hit taken ends a mode 0, 1 or 4 shot there, and fire
 counts it (step 7) with its damage, 0 in these cases. The crystal roll
-(@17466) is rolled again for each creature.
+(@17466, one JT 150 draw) is drawn for each creature before CODE 7
+@2536 is asked, so one that refuses still uses a draw; mode 3 draws
+for every active slot, dead ones included. Non-creatures and gun-class
+mode 2 hits draw nothing.
 
 | mode | used by | width | targets | damage |
 |---|---|---|---|---|
@@ -5741,7 +6008,7 @@ type's catalog record.
 | `+$8` | frame timer |
 | `+$A` | object index |
 | `+$C` | octile distance to the player, once bit 0 is set |
-| `+$E` | shooter's active slot; 12 = none (CODE 7 @9176 renumbers when a slot goes; a later removal of a lower slot decrements 12 like any owner) |
+| `+$E` | shooter's active slot; 12 = none. When a slot goes, at death (CODE 7 @8280) or deactivation (CODE 7 @6134), CODE 7 @9176 sets its missiles' owner to 12 and lowers every higher owner by one, 12 included |
 
 Record 5's `+$E` is player `+$338`. Removal shifts later records down
 and never writes record 5, so it keeps its last value. The Player
@@ -5752,10 +6019,15 @@ to source**).
 nothing. The start point is the creature's position moved `c+$54`
 sideways (CODE 7 @8868); heading = JT 148 from there to the player.
 Type 8 fires two, 128 either side, both aimed from its own position,
-so they fly parallel. `+$2`, `+$6`, `+$8` = 0; object = JT 157(start, 0,
-flags 7). No random draw: damage is rolled at impact. A shooter does
-not start an attack while 6 are in flight (CODE 7 @4426): it counts as
-a blocked shot.
+so they fly parallel. `+$2`, `+$6`, `+$8` = 0; object = JT 157(start,
+0, flags 7). No random draw: damage is rolled at impact. A shooter
+does not start an attack while 6 are in flight (CODE 7 @4426): it
+counts as a blocked shot. JT 157's −1 (all 500 objects in use) is not
+tested: the record is still added, with object `$FFFF`, and the count
+rises. The step then takes the 16 bytes before the object table (t3
+doors 11–14) for its object and corrupts them and the cell chains. The
+table can fill: each spawn adds an object and bodies keep theirs (the
+shipped worlds hold up to 383). A port should launch nothing then.
 
 **Step** (CODE 7 @354), each world tick after the creatures, same dt,
 in list order (a removal closes the gap; order is kept). old = the
@@ -5844,32 +6116,36 @@ JT 226 finds the link word that points at it so it can be unlinked.
 `tools/check_claims.py autoload_pick` checks the pick on hand-built
 and 300 random inventories.
 
-Firing empty produces JT 95 (w6) and no STR# message. STR#
-1000[6] is ready-time wording and belongs to a different path.
-The knife has no reload art (w11 = 0), so reloading shows the
-idle frame.
+Firing empty produces JT 95 (w6) and no STR# message. STR# 1000[6] is
+Use's refusal to ready a weapon with no loaded magazine (see **Use
+effects (JT 214)**). The knife has no reload art (w11 = 0), so
+reloading shows the idle frame.
 
 ### The Colt .45 bug
 
-**Confirmed by player reports**, not merely inferred. Item id 47
-has a proficiency row and thresholds but **no** entry in the
-5-entry A5 `-$810` (2064) table. CODE 7 @18620 has no fallback: a4 is
-left holding the item id 47 as a **pointer**, which is then
-dereferenced for the damage base, rate of fire and rank slot.
-Contemporary player reports say the game **crashes** when the
-Colt is used. The weapon is unusable set dressing. A port
-should refuse to ready it rather than reproduce the fault.
+Item id 47 has a proficiency row and thresholds but **no** entry in
+the 5-entry A5 `-$810` (2064) table. CODE 7 @18620 has no fallback: a4
+would be left holding the item id 47 as a **pointer**, dereferenced
+for the damage base, rate of fire and rank slot. With the shipped data
+this never runs, because the Colt cannot be readied. Its only magazine
+is the empty one it starts with (`dpin` 128 record 7, word 2 = 0), no
+world item is an id 57, and the Cedar Box copies id and word 2
+together. JT 225 wants word 2 ≠ 0 (CODE 6 @6844), so Use refuses with
+STR# 1000[6] (CODE 6 @2330, @2506; see **Use effects (JT 214)**). The
+crash in player reports needs a Colt magazine with rounds, which only
+an edited save has. The weapon is unusable set dressing. A port that
+keeps Use's check refuses the Colt the same way; it should not
+reproduce the fault.
 
 CODE 7 @17570 has a Colt case that jumps to the rank formula with d7
 unset.
 
-**M-16 (STR# 2006[4]).** Proficiency row and thresholds at A5
-`-$A2C` (t1 = 12000, t2 = 30000). No working weapon: catalog
-has only Broken M-16 (id 25) and M-16 Magazine (id 56). No
-entry in the 5-entry A5 `-$810` (2064) table. Unlike the Colt
-(id 47, which crashes), the M-16 is simply **absent**. Known:
-the panel slot and the thresholds. Not known: any fire path
-that writes `+$66` (102) index 4.
+**M-16 (STR# 2006[4]).** Proficiency row and thresholds at A5 `-$A2C`
+(t1 = 12000, t2 = 30000). No working weapon: catalog has only Broken
+M-16 (id 25) and M-16 Magazine (id 56). No entry in the 5-entry A5
+`-$810` (2064) table. Unlike the Colt (id 47, which Use refuses), the
+M-16 is simply **absent**. Known: the panel slot and the thresholds.
+Not known: any fire path that writes `+$66` (102) index 4.
 
 ---
 
@@ -5928,6 +6204,14 @@ is state), not the world object.
 | `+$5A` (90) | its projectile's ticks per frame |
 
 Every catalog word is now named. `+$24` is not an independent field.
+
+**Zero divisors.** The random ranges divide by `+$20`, `+$2A`, `+$2C`,
+`+$36` halved and `+$3E`. None reached is 0: `+$3E` is 0 only for the
+Sentinel and Stalker, whose `+$34` = −1 refuses every attack before
+any roll (CODE 7 @4376); `+$20` is 0 only where `+$1C` frees the
+object instead (types 2, 6, 7, 8, 14) and on type 9, which nothing can
+kill. `+$2A` is at least 1, `+$2C` at least 5 and `+$36` at least 30.
+The code has no guard against 0.
 
 **Immunity.** CODE 7 @2536 ignores a hit whose event class is set in
 `+$08` and doubles it when the class is set in `+$0A`. Classes `$40`
@@ -6096,7 +6380,10 @@ loop:
     if the cell is cell(b): clear
 ```
 
-The start cell is never tested; the end cell is.
+The start cell is never tested; the end cell is. Both ends are always
+on the grid and every step moves toward b, so the ray never leaves the
+rectangle between cell(a) and cell(b). JT 171 has no bounds test and
+needs none.
 
 JT 245 has exactly three callers: the Alien Pipes (CODE 6, in JT
 214), JT 242 and the rest step. Opening a door does **not** wake
@@ -6124,9 +6411,12 @@ wakes even behind the eye. The reach is the light: 7 cells with the
 goggles, 5 with the flashlight, 3 with neither. A port that draws
 differently must still run the original walk for this test.
 
-Deactivation is CODE 7 @6134: mark object `+$A` with `$8000` (32768) and
-compact player `+$218` (536). A creature that loses the player is
-**removed** from the active list; it does not idle in place.
+Deactivation is CODE 7 @6134: free its route (JT 18) unless `$3` is
+`$FF`, mark object `+$A` with `$8000` (32768), renumber missile owners
+(CODE 7 @9176) and remove the slot from player `+$218` (536), the
+later slots moving down one. The t0 record stays. A creature that
+loses the player is **removed** from the active list; it does not idle
+in place.
 
 ### Pathing and movement
 
@@ -6185,16 +6475,27 @@ Offsets per direction code are A5 `-$9C4` (dx `0, 1, 1, 1, −1, −1,
 
 **Following the route.** The walk (CODE 7 @6976) moves along heading
 `+$A` (10) by catalog `+$0E` × dt through JT 145. Only @7392 can
-refuse a step: another active creature within octile 340 (`$154`)
-unless the step moves away from it; the player within octile 425
-(`$1A9`), so creatures stop about 0.4 cell short; or a Green Ooze
-(type 13) while the player is poisoned (`+$13E`). There is **no
-wall, void or cell-type test** on creature movement. When the
-creature is a quarter-cell into its waypoint cell on both axes
-(sub-cell `> $100` moving east / south, `< $300` moving west /
-north, or past it), CODE 7 @7284 calls JT 17 to advance the waypoint by the
-next step and points the heading at its centre (JT 148). At the end
-of the route JT 17 frees the record and `$3` becomes `$FF`.
+refuse a step. It measures from the point the step would reach, by
+octile (`min + (max >> 1)` of 16-bit deltas), and refuses, in this
+order: a Green Ooze (type 13) while the player is poisoned (`+$13E`);
+another active creature under 340 (`$154`) unless the step moves away
+from it; the player at 425 or less (`< $1AA` (426)), so creatures stop
+about 0.4 cell short. Moving away is judged on the step's longer axis
+(either on a tie): the distance to that creature on that axis must
+grow without the step passing it. There is **no wall, void or
+cell-type test** on creature movement. After each step it takes (a
+refused step tests nothing), the walk tests the point reached (CODE 7
+@7072–@7248). When that point is a quarter-cell into the waypoint cell
+on both axes (sub-cell `> $100` moving east / south, `< $300` moving
+west / north, or past the cell), CODE 7 @7284 calls JT 17 to advance
+the waypoint by the next step and points the heading at its centre (JT
+148) from that point, in the same tick. For this test headings 128–384
+count as west and the others as east; 0–255 as south and 256–511 as
+north. A cardinal heading leaves the creature within about 22 units of
+the waypoint's centre line on the other axis, so that axis always
+passes. A new route is aimed at once: re-path calls @7284 right after
+JT 16 (CODE 7 @1426). At the end of the route JT 17 frees the record
+and `$3` becomes `$FF`.
 
 Consequences:
 
@@ -6272,16 +6573,19 @@ it was; otherwise the frame becomes `+$1E` and the timer is 45
 0 the creature goes back to state 0 (CODE 7 @1758). The tick never
 changes the frame in state 3.
 
-**Death.** A hit that leaves HP below 0 plays `+$16`, sets state 4
-and checks the death splash. The tick plays `+$2E` once. When it
-ends (CODE 7 @1608): sound `+$18`, flags bits 4–7 and `$4000`
-(16384) cleared, and CODE 7 @8280 removes the creature: frees its
-route (JT 18), counts the kill, renumbers missile owners (@9176),
-deletes the t0 record and the runtime slot. It leaves the object.
-Then, if `+$1C` is set, the object is freed (JT 158); otherwise it
-stays as a body with frame `+$2E + +$30 + JT 150 % +$20`, one of the
-corpse frames at random. A creature in state 4 takes no hits
-(@2668) and missiles pass it (@5040).
+**Death.** A hit that leaves HP below 0 plays `+$16`, sets state 4 and
+checks the death splash. The tick plays `+$2E` once. When it ends
+(CODE 7 @1608): sound `+$18`, flags bits 4–7 and `$4000` (16384)
+cleared, and CODE 7 @8280 removes the creature, in this order: frees
+its route (JT 18) unless `$3` is `$FF`; lowers by one the t0 index of
+every active slot naming a later t0 record; counts the kill; renumbers
+missile owners (CODE 7 @9176); moves the later t0 records and the
+later active slots down one each, order kept; lowers both counts. It
+leaves the object. Then, if `+$1C` is set, the object is freed (JT
+158); otherwise it stays as a body with frame
+`+$2E + +$30 + JT 150 % +$20`, one of the corpse frames at random. A
+creature in state 4 takes no hits (@2668) and missiles pass it
+(@5040).
 
 **Class `$20` (32).** Unless immune, a class `$20` hit does nothing
 while HP > damage. Otherwise: sound 10590, flags bits 4–7 = 3,
@@ -6377,8 +6681,11 @@ The Windows menu items 1–4 map to `$80` (128) / `$82` (130) /
   of the whole window, kept on the game screen with its content at
   least 10 pixels below the top, moving in steps of 4 pixels across.
 - Saved window positions (JT 116, @13054) are used only if the View
-  lies wholly on the game screen and the others, title bar included,
-  on the desktop; otherwise a window gets its default place.
+  lies wholly on the game screen (its `gdRect`, menu bar included;
+  edges allowed) and the others, with 20 pixels added above the
+  content (none at the sides or bottom), lie wholly in GrayRgn;
+  otherwise a window gets its default place. An empty saved rect also
+  gets the default.
 - Each panel window carries a record at window `+$9C`: `+0` scroll bar,
   `+4` row-draw callback, `+8` scroll offset in pixels, `+$A` content
   height (13 per row + 4), `+$C` row count, `+$10` header height (20,
@@ -6387,8 +6694,12 @@ The Windows menu items 1–4 map to `$80` (128) / `$82` (130) /
   buttons, 72 bytes each (title, state at `+$42`: 0 up, 1 pressed, 255 disabled; left `+$44`,
   width `+$46`).
 - The header buttons are drawn by the game, not the Control Manager
-  (@21020): 16 pixels tall, face #DDDDDD (#555555 pressed), a
-  #333366 / #CCCCFF double frame. A disabled button has a grey label and
+  (@21020): 16 pixels tall, face #DDDDDD (#555555 pressed), a #333366
+  / #CCCCFF double frame. They are laid out from the right (@21536):
+  each is its title's StringWidth (font 1, size 10) + 14 wide, the
+  first ending 2 pixels from the window's right edge, 2 pixels apart,
+  top at (header − 16) / 2. The label is at (left + 7, top + 12),
+  black up or pressed, #777777 when disabled. A disabled button
   ignores clicks; the Inventory greys EXAMINE and DROP with nothing
   selected.
 - The colours come from a table at A5 `-$6F8` that JT 261 refreshes at
@@ -6399,7 +6710,10 @@ The Windows menu items 1–4 map to `$80` (128) / `$82` (130) /
   name only.
 - Scrolling: an arrow click moves 13 pixels (one row), a page click or
   Page Up / Page Down half the visible list. The scroll bar shows only
-  while the window is in front.
+  while the window is in front. Holding an arrow or page area repeats
+  with no delay of the game's own: the action procedure (CODE 3
+  @20494) runs each time `_TrackControl` calls it, as long as the
+  button is held.
 
 ### Layout
 
@@ -6565,21 +6879,26 @@ update.
 ### Inventory window
 
 **Keys (CODE 3 @2190).** Up and down arrows move the selection; with
-Command, up closes the selected container and down opens it. Return,
-Enter or Space uses the selected item (JT 214), then clears the
-selection. Esc, `` ` `` and `~` call JT 127 (CODE 3 @12398) with −1:
-the Inventory comes to the front if the View is frontmost, otherwise
-the View does. JT 127 is also the Windows menu (1–4 select View,
-Inventory, Messages, Player). The Player and Messages windows handle
-those three keys the same way.
-Other keys go to CODE 3 @18612.
+Command, up closes the selected container and down opens it. With
+nothing selected, Up selects the first row and Down the last (the
+reverse of the Search list); Up on the first row and Down on the last
+do nothing. With no rows Up still selects row 0, which does not exist
+(CODE 3 @2400–@2416; @5592 has no count test), and EXAMINE and DROP
+then act on it; a port should ignore Up with no rows. Return, Enter or
+Space uses the selected item (JT 214), then clears the selection. Esc,
+`` ` `` and `~` call JT 127 (CODE 3 @12398) with −1: the Inventory
+comes to the front if the View is frontmost, otherwise the View does.
+JT 127 is also the Windows menu (1–4 select View, Inventory, Messages,
+Player). The Player and Messages windows handle those three keys the
+same way. Other keys go to CODE 3 @18612.
 
 **Clicks (@1848).** Dragging a row more than 4 pixels moves the item
 (JT 212, threshold JT 268). A double-click on the same row within the
 double-click time uses it. The disclosure triangle has its own hit
 area, 18 pixels wide, just left of the name. A click elsewhere on the
-row or in empty list space deselects. The header shows “Total Weight”,
-or the selected item’s “Weight” (STR# 2016).
+row or in empty list space deselects. A drag let go in the list below
+the last row moves the item to the end of the top level. The header
+shows “Total Weight”, or the selected item’s “Weight” (STR# 2016).
 
 Its own window, no DITL, not a List Manager LDEF. 20 rows
 (`#$14` (20)) before it scrolls. Line height is a literal 13
@@ -6697,27 +7016,45 @@ rules, read from the code (they call `_Button`, `_GetMouse` and SANE,
 so the emulator does not check them):
 
 - **Dragging the corner (CODE 3 @16180)** keeps it exactly 4:3. While
-  the button is held, the new width is the average of the horizontal
-  drag and the vertical drag converted to width (× 16 / 12). It is
-  rounded down to a multiple of 16, at least 128, and at most the
-  limit below. Height is width × 12 / 16.
-- **The limit.** JT 114 (CODE 3 @10838) sets A5 `-$15A2` at startup
-  to `floor(sqrt((FreeMem − 1,703,700) × 4 / 3))` rounded down to 16:
-  the largest 4:3 8-bit picture that fits in the memory left above a
-  1.7 MB reserve. The screen edges limit it too, rounded to 16 across
-  and 12 down. A new View opens at its default or saved rect, cut to this limit
-  when the limit is narrower (CODE 3 @13488).
-- **The zoom box (CODE 3 @12272 → CODE 3 @15474)** uses `_ZoomWindow`, which does
-  not snap to 4:3.
+  the button is held, the drags are the content size at the press plus
+  the pointer's move since the press: `dx = W0 + (h − h0)`,
+  `dy = H0 + (v − v0)`. The new width is `(dx + dy × 16 / 12) / 2`
+  (`divs.l`, truncating), then at least 128, then at most the limit
+  below, then rounded down to a multiple of 16. A press that does not
+  move keeps the size. Height is width × 12 / 16.
+- **The limit.** JT 114 (CODE 3 @10838) sets A5 `-$15A2` at startup to
+  `floor(sqrt((FreeMem − 1,703,700) × 4 / 3))` rounded down to 16: the
+  largest 4:3 8-bit picture that fits in the memory left above a 1.7
+  MB reserve. The screen edges limit it too, measured from the
+  content's top-left at the press to the game screen's right and
+  bottom edges (CODE 3 @16326). The width is at most
+  `min(room across, limit)` rounded down to 16, and at most
+  `(room down rounded down to 12) × 16 / 12`. The frame and shadow are
+  not counted and can go off the screen. A new View opens at its
+  default or saved rect, cut to this limit when the limit is narrower
+  (CODE 3 @13488).
+- **The zoom box (CODE 3 @12272 → CODE 3 @15474)** calls
+  `_ZoomWindow(view, part, true)` with the part `_FindWindow` gave.
+  The game sets the View's standard state once, when it makes the View
+  (CODE 3 @13738), and writes it into the window's WStateData. It
+  takes the game screen's rect, moves the top down 20 (plus the menu
+  bar on the main screen) and insets it by 4. If its height / 12 is
+  more than its width / 16, the width is (width / 16) × 16; else the
+  height is (height / 12) × 12. The other side follows at 4:3. The
+  rect is cut to the limit, centred (JT 275) and moved left by
+  `(left − screen left) & 4`. On a 640 × 480 screen that is 576 × 432
+  at (32, 44). The user state is left to the Window Manager.
 - **After any resize**, JT 299 (CODE 9 @1172) reallocates the frame and JT 138
   (CODE 3 @16944) sets the view size to the window’s `portRect`
   (halved in Low Resolution), then reruns the view setup (JT 193)
   and the backdrop (JT 179).
 
 The view setup uses `view+$1A = 5W/8` and `view+$1C = 5H/6`, so the
-field of view is 77.3° × 61.9° at every size and shape. A window that
-is not 4:3 (only possible through the zoom box) shows a stretched
-picture.
+field of view is 77.3° × 61.9° at every size and shape. Every way of
+sizing the View keeps it 4:3 with a height that is a multiple of 12:
+corner drags, the zoom box's standard state, the limit and the
+default 288. Only an edited preferences file can give another shape,
+so the picture is never stretched.
 
 **Screen depth (JT 129, CODE 3 @12530).** The game compares the
 screen’s colour table with its offscreen one. A new seed at the same
@@ -6918,6 +7255,22 @@ DLOG and ALRT starts its items at y 31 to 40, below the band.
 | ALRT 2009 | CODE 2 @6106 | the ending text |
 | ALRT 27309 | none found | leftover |
 
+Icon items: ALRT 128, 129, 1000 and 2000 show icon 128, ALRT 130 and
+2002 icon 129, each 32 × 32; the Dialog Manager draws them. The
+`cicn`s come first: 2-bit and masked, 128 in white, (255, 204, 153),
+(221, 0, 0) and black, 129 in (255, 204, 153), (255, 255, 153) and
+black; the `ICON`s are their black-and-white forms.
+
+**Group frames (CODE 8 @4548).** On every update that reaches JT 286,
+banner or not, each user item followed by a static-text label that
+straddles its top edge (and starts right of its left edge) is framed
+in #555555 (A5 `-$6F8` + `$24` (36), a fixed entry): a 1-pixel line
+from (label left − 2, top) round the box's four edges, bottom and
+right edges included, to (label right + 2, top). Framed: Preferences
+(DITL 130 items 7, 13, 19), Save (DITL 2016 item 11), Saved Games
+(DITL 2018 item 11; its pre-filter passes updates to JT 286) and
+statistics (DITL 2019 items 2, 4, 6, 8).
+
 **Keys in dialogs (JT 286, the standard filter, CODE 8 @4056 on).**
 Return or Enter flashes OK for 7 ticks. Command-period presses item 2
 (item 1 if item 2 is not a button); it is read through the keyboard’s
@@ -6926,8 +7279,15 @@ branch meant for it (@4248) ANDs the event message with 0, so it never
 matches. Command plus a letter presses the first active button whose
 title starts with that letter, and a plain letter does the same when
 the dialog has no text field. Shift-Tab moves back through the text
-fields. Dialog boxes are placed on System 6 the way System 7 places
-them itself (@4270).
+fields. The rest of text entry is the Dialog Manager's: the first
+edit-text field is current when the dialog opens, Tab moves to the
+next and selects all its text, wrapping, and ModalDialog blinks the
+caret at the user's caret time (32 ticks by default). While a dialog
+has an enabled field, the filter sets the pointer on every event: the
+I-beam (`_GetCursor` 1) inside the current field's rect, the arrow
+anywhere else (CODE 8 @5286). Saved Games turns this off (JT 285 with
+0 around its filter). Dialog boxes are placed on System 6 the way
+System 7 places them itself (@4270).
 
 #### The About box
 
@@ -6935,23 +7295,45 @@ Apple menu item 1 (CODE 2 @1740) runs JT 97 (CODE 3 @4): a window with
 the standard modal-dialog frame (`_NewCWindow` procID 1, `dBoxProc`,
 no title, no close box; CODE 3 @526), with its own event loop (record
 at A5 `-$1A9C`). It draws `.256` 191 tile 0, the logo (shape `$DF80`),
-at (30, 30). In a 48-pixel strip below it the credits from `clut` 256
-scroll up one pixel every 5 ticks, pausing 4 seconds at the start and
-each time they loop. The parser (@1062) knows `#B` (bold) and `#E`
-(end), and also `#U` (on the same line as the previous one), `#L` and
-`#R` (left or right aligned), which the text does not use. A key or a
-click on it closes it; a click elsewhere beeps.
+at (30, 30). The window's content is the logo's rect grown by 30 on
+every side and by 48 more at the bottom (461 × 209), centred by JT 275
+(halves truncated) on the game screen's whole `gdRect` (A5 `-$159A`),
+menu bar included: (89, 135) on a 640 × 480 screen. The credits from
+`clut` 256 run in a strip 30 in from each side, from 63 to 15 pixels
+above the window's bottom (48 tall), clipped to it. Line k (k = 0 is
+the empty line before the copyright notice) is drawn in Geneva (font
+3) 10, bold after `#B`, centred: x = strip left + (strip width −
+`StringWidth`) / 2, truncated; baseline at strip top + 12k − s + 10, s
+being the scroll count. At the start the copyright's baseline is 22
+below the strip's top. A line is drawn when its slot, 12k to 12k + 12,
+meets s to s + 48. The About code sets no colours: `_EraseRect` gives
+the window's default white and the text is the default black, in
+`srcOr`. A step comes once `TickCount` is past the stored time:
+`_ScrollRect` moves the strip up one pixel (the new bottom row is
+erased), s goes up by 1, the lines are drawn again and the next step
+is due at `TickCount` + 5, so one pixel every 6 ticks. When the `#E`
+line (k = 40) reaches the strip (480 < s + 48, at s = 433), the last
+name has already left the top; s goes back to 0, the opening lines are
+drawn at once and the next step is due at `TickCount` + 240. The first
+step waits for `TickCount` + 240 too, read before the window opens.
+The parser (@1062) knows `#B` (bold) and `#E` (end), and also `#U` (on
+the same line as the previous one), `#L` and `#R` (left or right
+aligned), which the text does not use. A key or a click on it closes
+it; a click elsewhere beeps.
 
 #### Statistics (DLOG 2004)
 
-JT 87 shows it after every ending (from JT 143 for endings 3 and 5, from CODE 2 @6420 for the others) and for the CARNAGE
-code. Its filter (CODE 2 @16228) redraws four boxes on each update
-event in font 1, size 9. Each box is a DITL 2019 user item (2 Body Count, 4 Accuracy, 6
-Score, 8 Damage) inset by 8 (CODE 2 @16488): the values go in with
-`_TETextBox` right-justified across the whole inset rect, the labels
-left-justified in the same rect with its right edge pulled in by 120
-(Accuracy), 50 (Body Count, Damage) or 40 (Score). Lines pair up by
-`\r`. Drawn in the order Accuracy, Body Count, Damage, Score:
+JT 87 shows it after every ending (from JT 143 for endings 3 and 5,
+from CODE 2 @6420 for the others) and for the CARNAGE code. Its
+filter (CODE 2 @16228) redraws four boxes on each update event in
+font 1, size 9 (the application font; `_TETextBox` spaces lines by
+its ascent + descent + leading). Each box is a DITL 2019 user item (2
+Body Count, 4 Accuracy, 6 Score, 8 Damage) inset by 8 (CODE 2
+@16488): the values go in with `_TETextBox` right-justified across
+the whole inset rect, the labels left-justified in the same rect with
+its right edge pulled in by 120 (Accuracy), 50 (Body Count, Damage)
+or 40 (Score). Lines pair up by `\r`. Drawn in the order Accuracy,
+Body Count, Damage, Score:
 
 - **Body Count** (JT 247, CODE 7 @3954): one line per creature type
   with kills (player `+$EA + 4 × type`), STR# 2001 name and count,
@@ -6960,12 +7342,14 @@ left-justified in the same rect with its right edge pulled in by 120
   With no kills the box is empty. The total leaves the three types out
   too; it is summed in 32 bits, and the Score gets it as a signed
   16-bit word. Type 13 has no name but is listed.
-- **Accuracy** (JT 260, CODE 7 @18024): for each `-$810` weapon
-  entry k = 0…4 that fired (`+$C2`[k] ≠ 0), its bare STR# 2000 name
-  and `%d%% (%d/%d)`: hits × 100 / shots, hits `+$D6`[k], shots.
-  If anything fired, then STR# 2017[7] and `%d%%`, the overall
-  accuracy Σhits × 100 / Σshots (truncated), which the Accuracy
-  Bonus uses. With no shots the box is empty and the accuracy 0.
+- **Accuracy** (JT 260, CODE 7 @18024): for each `-$810` weapon entry
+  k = 0…4 that fired (`+$C2`[k] ≠ 0), its bare STR# 2000 name as
+  `%s\r` and `%d%% (%d/%d)\r` (CODE 7 @18372, @18358): hits × 100 /
+  shots, hits `+$D6`[k], shots. If anything fired, then STR# 2017[7]
+  (`\rOverall Accuracy\r`, used as the format) and `\r%d%%\r` (CODE 7
+  @18350), the overall accuracy Σhits × 100 / Σshots (truncated),
+  which the Accuracy Bonus uses. With no shots the box is empty and
+  the accuracy 0.
 - **Damage** (CODE 2 @16600): Damage Inflicted = player `+$BE / 3`, Damage
   Taken = `+$BA`; if any damage was taken, Damage Ratio =
   `r = (+$BE × 100 / 3) / +$BA` in 32 bits, truncating, then cut to
@@ -6988,6 +7372,12 @@ left-justified in the same rect with its right edge pulled in by 120
     Bonus +10.
   - Total Score is the sum.
 
+The frames are the standard filter’s (JT 286; see **Group frames**),
+drawn after the text: grey `$5555` lines on each box’s edges, bottom
+and right included, broken for its title from the title’s left − 1 to
+its right + 1. The Dialog Manager then draws the titles (items 3, 5,
+7, 9) in the system font.
+
 `tools/check_claims.py statistics` runs the three builders on 152
 random players and matches every line, including an empty Body Count
 and a wrapped ratio.
@@ -7006,11 +7396,15 @@ Kept in the record at A5 `-$1BC6`, edited on a copy and saved on OK:
 | `+$48` | Sound: None / One / Three Channel | three | the sound setup (CODE 2 @18830) |
 
 Three Channel and Stereo are disabled when the machine lacks them
-(CODE 2 @18718). Turning Stereo on shows STR# 1002[4]; turning Background
-Warnings off shows STR# 1002[5]. The record also holds the copy
-protection’s last-pass time (`+$3C`), a counter at `+$40` (3 at
-first, one less per pass; the patched-out test stops asking at 0)
-and a disk or machine id (`+$4A`). Defaults are written by CODE 2 @3444.
+(CODE 2 @18718). Turning Stereo on shows STR# 1002[4]; turning
+Background Warnings off shows STR# 1002[5]. On OK the copy replaces
+the record, which is written at once (JT 280); then JT 138 sets the
+view up again (CODE 2 @3386), changed or not, then the sound setup and
+JT 11. Cancel changes nothing. The record also holds the copy
+protection’s last-pass time (`+$3C`, a long, 0 by default), a counter
+at `+$40` (3 at first, one less per pass; the patched-out test stops
+asking at 0) and a disk or machine id (`+$4A`). Defaults are written
+by CODE 2 @3444.
 
 The rest of the record: `+0` is `$FFFE`; `+2` is a checksum, the byte
 sum of `+4`…`+$51` (@6062), checked at startup (@5996) and rewritten
@@ -7107,16 +7501,21 @@ segment of this build, and nothing loads it.
 
 #### Typed codes
 
-CODE 3 @14266 feeds every typed character to CODE 3 @17426. That
-takes only control characters (ctype `$20`, CODE 3 @17450), keeps the
-last 20 (stored with `$40` added) and compares their tail with the
-table at A5 `-$156C`, which holds the codes as plain capitals. So a
-code is typed with Control held: Control-C (`$03`) is stored as `C`.
+CODE 3 @14266 feeds every typed character to CODE 3 @17426. That takes
+only control characters (ctype `$20`, CODE 3 @17450), keeps the last
+20 (stored with `$40` added) and compares their tail with the table at
+A5 `-$156C`, which holds the codes as plain capitals. So a code is
+typed with Control held: Control-C (`$03`) is stored as `C`. The table
+is six 6-byte records: a word, the number CODE 3 @14360 switches on,
+and a pointer to a C string: (0, CARNAGE), (1, TURBO), (3, RESET), (2,
+ANYWHERE), (4, LEFT), (5, RIGHT). They are tried in that order with
+`strcmp` (JT 341) against the last `strlen` letters; the first match
+clears the 20 letters (JT 336). There are no other codes.
 
 | typed | effect |
 |---|---|
 | CARNAGE | the statistics dialog (JT 87) |
-| TURBO | toggles A5 `-$1BCE`: doubled run speed and fire rate (see **Weapon fire**) |
+| TURBO | toggles A5 `-$1BCE` (CODE 3 @14394–@14402): doubled steps (**Player movement**), a doubled world-tick delta, so faster fire (**Weapon fire**), and doubled sound rates (**Playing a sound**) |
 | ANYWHERE | toggles A5 `-$A2E`: save without a rune, except on levels 13 and 24 |
 | RESET | game clock (player `+$06`) to 0, then redraws the clock (JT 113) |
 | LEFT / RIGHT | handedness, player `+$51` = 1 / 0 |
@@ -7153,8 +7552,18 @@ MBAR 128 = [128, 129, 130, 131, 132] (Apple, File, Edit,
 Actions, Windows). MENU 131 Actions: Check Map → JT 88, Search
 → JT 232, Rest → JT 231, Drop → JT 101, Examine → JT 99.
 
-File Open and Save As reach `_HiliteMenu` only, on the CODE 2 @1804
-table.
+**Dispatch (CODE 2 @1622).** While the screen depth is wrong (JT 115),
+only the desk accessories work; every other choice, About included,
+shows the 256-colour warning (JT 128). Apple: item 1 runs JT 97, the
+others `_OpenDeskAcc`. File (table at CODE 2 @1804): 1 New (JT 78
+under the watch cursor, then JT 76 with its result), 4 Close, 5 Save
+(JT 141 where JT 230 allows it, else STR# 1002[6] through JT 91), 7
+Revert (ALRT 2001; item 1 reverts), 9 Preferences (CODE 2 @2622), 11
+Quit. Open… and Save As… are stored disabled and never enabled; their
+entries do nothing. Edit is stored disabled and does nothing. Actions:
+1 JT 88, 2 JT 232, 3 JT 231, 5 JT 101 and 6 JT 99 on the selected row
+(JT 102). Windows: JT 127 with the item number. Every choice ends with
+`_HiliteMenu(0)`.
 
 Before every `_MenuSelect` and `_MenuKey`, CODE 2 @1282 clears every
 checkmark and sets what is enabled: File > New only with no game open
@@ -7165,6 +7574,12 @@ slot); Actions > Drop and Examine only with an inventory row selected
 and the Inventory in front. Apple menu item 1 is the About box. The
 winning ending hides the menu bar (JT 282 and JT 283, from JT 143) so
 its full-screen window can cover it.
+
+MENU 131 and 132 are stored with their titles disabled. JT 76 (CODE 2
+@3906) enables both (JT 264 on item 0) when a game opens and disables
+them when it closes, then calls `_DrawMenuBar` and sets `-$1BC8`;
+nothing else touches them, so Actions and Windows are live exactly
+while a game is open.
 
 ---
 
@@ -7195,7 +7610,7 @@ The VBL’s accessors and checksum helpers, the C runtime (start-up, `atexit`, t
 | CODE 1 @454 | 10 | `read_crystal_latch` | Returns and clears the crystal latch, VBL device record (A5 -$1B9C) +$23, which the VBL sets for key action $100 (Tab, keypad *; @1482). The world tick (CODE 7 @9242) reads it once a tick and discharges the readied crystal (CODE 7 @16002). |
 | CODE 1 @584 | 12 | `sample_view_mouse` | Each main-loop pass (JT 12) reads the mouse in View-window coordinates (GetMouse under port -$1586) into VBL record +$46, where the VBL’s mouse steering (@1618) reads it. |
 | CODE 1 @620 |  | `vbl_remove` | Exit handler: removes the game’s VBL task (record at A5 -$1B9C) with \_VRemove; JT 1 registers it with atexit. |
-| CODE 1 @1832 | 13 | `steering_cursor` | In Mouse movement mode, shows one of nine colour cursors, `crsr` 500–508, by where the pointer is in the view window: 500 + column + 3 × row, in thirds across and down (504 is the centre). Each is loaded on first use into A5 -$1BC2 and set only when it changes (A5 -$1B9E). Shows the arrow instead when its argument is true, outside Mouse mode, while A5 -$14F6 is set (view inactive), or when the view is not in front or the pointer is outside it. Called by the main loop and by the view window’s create, rebuild, close (CODE 3 @14622) and activate handlers. |
+| CODE 1 @1832 | 13 | `steering_cursor` | In Mouse movement mode, shows one of nine colour cursors, `crsr` 500–508, by where the pointer is in the view window: 500 + column + 3 × row: column 2 if h > 2·tw, else 1 if h > tw, else 0 (tw, th a third of the portRect's width and height), and the row likewise (504 is the centre); one pixel off the steering keys' edges at h = tw, v = th and v = 2·th. Each is loaded on first use into A5 -$1BC2 and set only when it changes (A5 -$1B9E). Shows the arrow instead when its argument is true, outside Mouse mode, while A5 -$14F6 is set (view inactive), or when the view is not in front or the pointer is outside it. Called by the main loop and by the view window’s create, rebuild, close (CODE 3 @14622) and activate handlers. |
 | CODE 1 @4260 | 20 | `skip_c_strings` | Returns the pointer just past n NUL-terminated strings (n = low word of arg 2). |
 | CODE 1 @5800 |  | `checksum_init` | Starts a checksum context: srand(TickCount()), salts ctx+0 and ctx+$A with rand(), stores kind at ctx+4 and, for kind 0, zeroes the sum ctx+6. |
 | CODE 1 @5866 |  | `checksum_update` | Checksum context update: if kind word ctx+4 is 0, sums the buffer (@5918); kinds 1, 2 and others do nothing. |
@@ -7294,21 +7709,21 @@ Start-up checks, the menus, the preferences record, the Saved Games and Maps fil
 | CODE 2 @10328 |  | `world_block_offset` | Returns the Saved Games file offset of world block i: i \* $2398 + $774C. |
 | CODE 2 @10356 |  | `copy_block_row` | Copies one row of the Saved Games block-index table (25 words at A5 -$1ADC + $500 + row × 50) to another. Load copies the slot’s row to the live row 9, Revert likewise, Save row 9 to the slot, New Game the template row 8 to the slot and to row 9. |
 | CODE 2 @10450 |  | `set_slot_name` | Copies a 128-byte name into Saved Games slot k of the header buffer (A5 -$1ADC + k\*128); New Game, Save (JT 79) and Delete Game (JT 82) use it. |
-| CODE 2 @10492 |  | `repair_saved_games` | Counts world blocks in the file; empties any slot 0-7 whose table points past the end, then STR# 128[15] and rewrites the header. |
+| CODE 2 @10492 |  | `repair_saved_games` | Counts world blocks in the file; empties any named slot 0–7 whose table holds a block at or past the end, then ALRT 129 with STR# 128[15] and code −1, and rewrites the header. |
 | CODE 2 @10670 |  | `find_free_world_block` | Returns the lowest world-block index >= 25 not used by any named slot’s level table or by rows 8 and 9. |
 | CODE 2 @10790 |  | `file_error_string_index` | Maps a File Manager OSErr to an STR# 128 index: locked or write-protected → 9, disk or directory full → 7, other → 6. |
 | CODE 2 @11608 | 86 | `examine_dialog` | Examine (DLOG 2006 through JT 290): stores the selected inventory record (from CODE 3 @3074) in the dialog’s refCon for its filter (CODE 2 @13268), switches to the true palette (JT 137(0)), shows the dialog and runs `_ModalDialog` until OK (item 1), then disposes of it and calls JT 137(1). |
-| CODE 2 @11928 | 89 | `search_dialog` | Search: returns false at once when nothing is on the cell (@13560 with no list). Otherwise DLOG 2002 (JT 290) with filter @12532: a one-column List Manager list in item 2 (the scroll bar in its right 15 pixels, rows 13 high, one selection only) filled by @13560, its handle in the refCon. Each pass enables Take (item 5, JT 288) only while a row is selected; Take runs @13818 and @14298. Done (item 1) closes it: `LDispose`, `_DisposeDialog`, JT 137(1). Returns true. |
+| CODE 2 @11928 | 89 | `search_dialog` | Search: returns false at once when nothing is on the cell (@13560 with no list). Otherwise DLOG 2002 (JT 290) with filter @12532: a one-column List Manager list in item 2 (LDEF 0; the scroll bar in its right 15 pixels, rows 13 high with the text baseline 10 down, lOnlyOne) filled by @13560, its handle in the refCon. Each pass enables Take (item 5, JT 288) only while a row is selected; Take runs @13818 and @14298. Done (item 1) closes it: `LDispose`, `_DisposeDialog`, JT 137(1). Returns true. |
 | CODE 2 @12260 | 90 | `confirm_delete_game` | Delete Game confirmation: `_ParamText` ^0 = STR# 1002[16] (“…permanently delete the saved game “^1”?”), ^1 = the slot name; ALRT 2006 with the standard filter (JT 286) between JT 137(0) and JT 137(1); then clears the four strings. Returns true on item 1 (Yes). |
-| CODE 2 @12532 |  | `search_dialog_filter` | Search dialog (DLOG 2002) filter: keys go to @12904, list clicks to LClick (double-click = Take, item 5); updates redraw the list (font 1, size 10), frame and picture. |
+| CODE 2 @12532 |  | `search_dialog_filter` | Search dialog (DLOG 2002) filter: keys go to @12904, and those it does not take go to JT 286 (Return, Enter and Command-period press Done; D and T press Done and a lit Take); clicks in the list go to LClick (double-click = Take, item 5), other clicks to JT 286. On its update it redraws the list (font 1, size 10), frames item 2's rect grown by 1, redraws the picture, then passes the update to JT 286, which rings Done. A single click in the list returns true without setting itemHit (CODE 2 @12722–@12760), and search\_dialog keeps its item variable between passes (CODE 2 @12178–@12224), so unless \_ModalDialog clears itemHit first, a single click right after Take takes that row too. |
 | CODE 2 @12904 |  | `search_list_key` | Search list keys: Up/Down step the selection (with none, Down picks the first row, Up the last), Home/PageUp the first, End/PageDown the last; refreshes the picture; never scrolls. |
 | CODE 2 @13268 |  | `examine_dialog_filter` | Examine dialog (DLOG 2006) filter: on an update for the dialog, in font 1 size 10, `_TETextBox` (flush left) of the inventory line (JT 209 with 1) bold in item 2 and of STR# 1001[id] plain in item 4, then the picture in item 3 (@14010); every event then goes to JT 286. |
 | CODE 2 @13560 |  | `fill_search_list` | Lists the items on the player’s cell for Search: walks the world t1 table (+$1E4, count +$1E2) and, for each entry whose object (+$3D8 + 16 × index) is on the player’s cell (JT 160, JT 174), adds a row (`LAddRow`) holding the item’s bare name (JT 209 with 0 on its t2 record at +$25C; no suffix, no round count) and selects row 0. With a NULL list it only checks. Returns true if any item is there. |
 | CODE 2 @13818 |  | `search_take_selected` | Search’s Take: takes the selected row’s t1 item (@14132) with JT 216; if that moved anything, tells the inventory window how many rows were added (JT 100, with the row count from JT 219 taken first) and deletes the list row (font 1, size 10 in the dialog port), selecting the row that takes its place, or the one above when it was the last. |
-| CODE 2 @14010 |  | `draw_dialog_picture` | Paints a dialog rect black (\_PaintRect in the pen) and, for a non-zero shape descriptor, CopyBits (srcCopy) its .256 image (JT 186 with copy 1, so index 0 shows as 255) scaled to fit, aspect kept, centred (JT 274) in the rect inset by 5. No shading table. Used by Search, Examine and Speak. |
+| CODE 2 @14010 |  | `draw_dialog_picture` | Paints a dialog rect black (\_PaintRect in the pen) and, for a non-zero shape descriptor, CopyBits (srcCopy) its .256 image (JT 186 with copy 1, so index 0 shows as 255) scaled to fit, aspect kept, centred (JT 274) in the rect inset by 5. The whole image is the source rect and the fitted rect the destination; which pixels repeat or drop is QuickDraw's. No shading table. Used by Search, Examine and Speak. |
 | CODE 2 @14132 |  | `search_selected_t1` | Returns the world t1 index of the selected Search-list row: the r-th t1 entry (+$1E4) whose object stands on the player’s cell; -1 if nothing is selected. |
 | CODE 2 @14298 |  | `search_show_selected` | Draws the selected Search item’s picture in DLOG 2002 item 3 (descriptor via JT 211 from its world t2 record at +$25C), or blanks it if nothing is selected. |
-| CODE 2 @17638 |  | `speak_dialog_filter` | Speak dialog (DLOG 2001) filter used by talk\_input: on update redraws the corpse’s current line (@17766) and its picture (descriptor at -$1ABE +4) in item 3. |
+| CODE 2 @17638 |  | `speak_dialog_filter` | Speak dialog (DLOG 2001) filter used by talk\_input: on update redraws the corpse’s current line (@17766) and its picture (descriptor at -$1ABE +4) in item 3. Every event then goes to JT 286. |
 | CODE 2 @17766 |  | `draw_corpse_text` | Erases Speak dialog item 4 and draws the corpse’s current line (C string at -$1ABE +6) with TETextBox in font 1, size 12, left aligned. |
 | CODE 2 @17890 |  | `corpse_shape_at_player` | Returns the descriptor of the first object on the player’s cell (sector +$C, then links +$E) with tag 6 and selector 28, 32, 33 or 37 (`.256` 156, 160, 161, 165), else $C000. JT 92 stores it at -$1ABE +4 for the Speak picture. |
 | CODE 2 @18508 |  | `sound_init` | Sound set-up at start-up (@2174): allocates the group table (A5 -$1AA6, 64 × 32 bytes) and three 16-byte channel records (A5 -$1AB4, each with a 1,060-byte SndChannel at +$C), zeroes the group count (A5 -$1A9E) and byte total (A5 -$1AA2), stores the completion callback @19954 in A5 -$1ABA, opens the Sounds file (STR# 2004[2]) as A5 -$1AB6 (failure: ALRT 128 with STR# 128[11], then quit) and registers @19940 with atexit. Then applies the preferences’ setting and stereo flag (@18830). |
@@ -7323,11 +7738,11 @@ The four game windows (event handlers, panel lists with their scroll bars and bu
 
 | Where | JT | Name | What it does |
 |---|---|---|---|
-| CODE 3 @4 | 97 | `about_box` | About box (Apple menu item 1): logo (.256 191 tile 0) above credits from ’clut’ 256 scrolling 1 px per 5 ticks; a key or click on it closes it. |
-| CODE 3 @342 |  | `create_about_window` | Builds the About window: loads collection 63 (JT 182), sizes the window to the logo (descriptor $DF80) with 30 pixels round it and 48 more below, centred on the main screen (JT 275). Allocates the 18-byte credits record at A5 -$1A9C (`+8` the `clut` 256 script, `+$C` line 0, `+$E` first scroll at TickCount + 240, four seconds), opens a visible dialog-frame window (procID 1), gives it the game palette (A5 -$17AA) and calls @16784(0), sets the credits strip to the bottom of the window (from 63 to 15 pixels above it, 30 in from each side) and draws it all (@710). |
+| CODE 3 @4 | 97 | `about_box` | About box (Apple menu item 1): logo (.256 191 tile 0) above credits from ’clut’ 256 scrolling 1 px per 6 ticks; a key or click on it closes it. |
+| CODE 3 @342 |  | `create_about_window` | Builds the About window: loads collection 63 (JT 182), sizes the window to the logo (descriptor $DF80) with 30 pixels round it and 48 more below, centred on the game screen's whole gdRect (A5 -$159A, menu bar included; JT 275 mode 0). Allocates the 18-byte credits record at A5 -$1A9C (`+8` the `clut` 256 script, `+$C` line 0, `+$E` first scroll at TickCount + 240, four seconds), opens a visible dialog-frame window (procID 1), gives it the game palette (A5 -$17AA) and calls @16784(0), sets the credits strip to the bottom of the window (from 63 to 15 pixels above it, 30 in from each side) and draws it all (@710). |
 | CODE 3 @664 |  | `about_box_close` | Closes the About box: JT 183(63) releases the logo shapes, CloseWindow, JT 137(1) restores the game palette, then releases ’clut’ 256 and frees the 18-byte record at A5 -$1A9C. |
-| CODE 3 @710 |  | `about_box_draw` | Redraws the About window: erases it, CopyBits the PATHWAYS INTO DARKNESS logo (.256 191 tile 0, descriptor $DF80) with its top-left at (30,30), then redraws the credits strip (@836). |
-| CODE 3 @836 |  | `about_draw_credits` | Draws the visible credit lines: clips to the strip rect (A5 -$1A9C +0), Geneva 10, lines 12 px apart scrolled by count +$C; returns true at the ’#E’ end. |
+| CODE 3 @710 |  | `about_box_draw` | Redraws the About window: erases it to the window's default white (no colour is set; text is the default black), CopyBits the PATHWAYS INTO DARKNESS logo (.256 191 tile 0, descriptor $DF80) with its top-left at (30,30), then redraws the credits strip (@836). |
+| CODE 3 @836 |  | `about_draw_credits` | Draws the visible credit lines: clips to the strip rect (A5 -$1A9C +0), Geneva 10, lines 12 px apart scrolled by count +$C; line k's baseline at strip top + 12k − scroll + 10, centred; draws the lines whose 12-pixel slot meets the strip; returns true once the ’#E’ line's slot top is above the strip's bottom. |
 | CODE 3 @1062 |  | `about_parse_credit_line` | Parses one CR-terminated credits line into a Pascal string: ’#B’ bold, ’#U’ back up a line, ’#L’/’#R’ align left/right (default centred); ’#E’ returns 1 (end); else y += 12. |
 | CODE 3 @1722 |  | `close_inventory_window` | Closes the Inventory window (A5 -$1592); called by close\_game\_windows (JT 117). |
 | CODE 3 @1736 |  | `inventory_update` | Inventory window update: redraws the weight line, then the panel (separator lines, buttons, controls, rows). |
@@ -7369,7 +7784,7 @@ The four game windows (event handlers, panel lists with their scroll bars and bu
 | CODE 3 @10148 |  | `messages_grow` | Messages grow-box handler: width limited to 250…400, height limits from the list. |
 | CODE 3 @10734 |  | `messages_draw_row` | Messages panel row-draw callback: draws ring entry (A5 -$167C + r) mod 20, an 80-byte Pascal string in the 1600-byte handle at A5 -$1680, so row 0 is the oldest. |
 | CODE 3 @11138 | 115 | `screen_depth_wrong` | True while A5 -$15A0 is clear, i.e. the screen’s pixel type or size no longer matches the offscreen GWorld. |
-| CODE 3 @11162 | 116 | `open_game_windows` | Opens the game windows: closes the Saved Games dialog if it is in front (refCon $86, @22026), then creates the Inventory, Messages, Player and View windows in that order, each at its preferences rect (prefs +4: View +0, Inventory +8, Player +$10, Messages +$18) when @13054 accepts it, else at its default place; then checks the screen depth (JT 129). Called by Begin (CODE 2 @6746), Revert and New Game. |
+| CODE 3 @11162 | 116 | `open_game_windows` | Opens the game windows: closes the Saved Games dialog if it is in front (refCon $86, @22026), then creates the Inventory, Messages, Player and View windows in that order, each in front of all others (behind −1), so they stack View, Player, Messages, Inventory from front to back, each at its preferences rect (prefs +4: View +0, Inventory +8, Player +$10, Messages +$18) when @13054 accepts it, else at its default place; then checks the screen depth (JT 129). Called by Begin (CODE 2 @6746), Revert and New Game. |
 | CODE 3 @11310 | 117 | `close_game_windows` | Closes the View, Inventory, Messages and Player windows. |
 | CODE 3 @11334 | 118 | `save_window_rects` | Stores each window’s screen-relative rect into a block: view +0, inventory +8, player +$10, messages +$18. |
 | CODE 3 @11398 | 119 | `window_update_dispatch` | JT 119 update: refreshes colours (JT 261) and depth; at wrong depth only erases; else redraws by refCon: Messages, Inventory, Player, and the View (JT 132) only when not frontmost. |
@@ -7385,7 +7800,7 @@ The four game windows (event handlers, panel lists with their scroll bars and bu
 | CODE 3 @12530 | 129 | `check_screen_depth` | Compares screen and offscreen colour tables; seed changed at same depth → JT 136 resync; depth changed → -$15A0 = 0. |
 | CODE 3 @12646 |  | `find_game_screen` | Finds the screen to play on at depth d (8, from JT 114): the main device if it is already an indexed d-bit screen, else the first such device (@12870). Failing that, if a device can switch, ALRT 1000 (JT 289): Change Now sets it to d bits (\_PaletteDispatch SetDepth) and returns it, Quit exits (JT 28). No candidate or a failed switch is fatal: STR# 128[4] (JT 265). The result goes to A5 -$159A. |
 | CODE 3 @12870 |  | `device_depth_candidate` | Tests one GDevice for depth d: true if an active screen already indexed at d; otherwise HasDepth (colour, then grey) may record it as the switch candidate, colour preferred. |
-| CODE 3 @13054 |  | `validated_window_rect` | Turns a saved screen-relative window rect into global coords (plus game screen gdRect top-left, A5 -$159A) or NULL if empty or off-screen: View inside that screen, others title-bar-inclusive inside GrayRgn. |
+| CODE 3 @13054 |  | `validated_window_rect` | Turns a saved screen-relative window rect into global coords (plus game screen gdRect top-left, A5 -$159A) or NULL if empty or off-screen: View inside that screen, others with 20 pixels added above the content inside GrayRgn. |
 | CODE 3 @13248 |  | `window_rect_rel_screen` | Stores a window’s content rect in global coordinates (JT 263) minus the game screen’s top-left (A5 -$159A gdRect), the form JT 118 saves into the preferences. |
 | CODE 3 @14134 | 130 | `update_light_and_tint` | After the IR goggles or flashlight are switched (JT 214): sets the light radius (A5 -$152E, view +$14) to 7 with the goggles on (player +$132), 5 with the flashlight (+$135), else 3, gated on A5 -$1BCA (always 1); resizes and redraws the view (JT 138, JT 134); applies tint mode 1 with the goggles on, else 0 (JT 202); and shows the frame (JT 132), before the tint change when the goggles have just come off. |
 | CODE 3 @14622 |  | `close_view_window` | Closes the View window: tint mode 0 (JT 200), arrow cursor (JT 13 with 1), view marked inactive (A5 -$14F6 = 1) and the game paused (JT 2 with 0), View-open flag A5 -$14F8 cleared, then \_CloseWindow on A5 -$1586. Called by close\_game\_windows (JT 117). |
@@ -7435,7 +7850,7 @@ The four game windows (event handlers, panel lists with their scroll bars and bu
 | CODE 3 @23534 |  | `slot_list_click` | Saved Games click in a slot name (items 3-10): selects a named slot, swallows clicks on empty ones, flags a double-click (within DoubleTime of the last click, whose time is A5 -$1718); does nothing in editable mode. |
 | CODE 3 @23740 |  | `slot_list_key` | Keys in slot-name lists: arrows and Tab/Shift-Tab step slots (@24112); Return/Enter starts editing and Esc restores the stored name (Save only); Cmd-X/C/V blocked; Saved Games swallows typing. |
 | CODE 3 @24112 |  | `step_slot_selection` | Moves the slot-name selection by +-1, wrapping 3-10; Saved Games skips empty names, Save restores the slot being left to its stored name (JT 81) and clears the edited flag. |
-| CODE 3 @24278 | 143 | `winning_sequence` | The winning sequence, from the ending (CODE 2 @6106): a black window over the whole game screen (refCon $87, A5 -$14DA; menu bar hidden on the main screen, JT 282) in the game palette; last-save tick A5 -$1BDE set to now and the game closed (JT 76 with 0); collection 59 loaded with JT 180(59), JT 181(0), JT 184, so the palette is resource 187's 102 colours alone (see **Fades**); the window filled in palette entry 48 (black, animated); image $DD80 centred (JT 275); sound 10720 and the white-fade set-up (CODE 3 @24968). After the sound and 120 ticks, sound 10710 and six 5-tick steps: frames $DD81–$DD85 offset by the (v, h) table at A5 -$14EE, fade steps from the second (CODE 3 @25096). Then the statistics (JT 87). |
+| CODE 3 @24278 | 143 | `winning_sequence` | The winning sequence, from the ending (CODE 2 @6106): a black window over the whole game screen (refCon $87, A5 -$14DA; menu bar hidden on the main screen, JT 282) in the game palette; last-save tick A5 -$1BDE set to now and the game closed (JT 76 with 0); collection 59 loaded with JT 180(59), JT 181(0), JT 184, so the palette is resource 187's 102 colours alone (see **Fades**); the window filled in palette entry 48 (black, animated); image $DD80 centred (JT 275); sound 10720 and the white-fade set-up (CODE 3 @24968). After the sound and 120 ticks, sound 10710 and six 5-tick steps: frames $DD81–$DD85 offset by the (v, h) table at A5 -$14EE, fade steps from the second (CODE 3 @25096). Then it waits for 10710 to finish (JT 96, CODE 3 @24872), erases the window, brings resource 128 back and shows the statistics (JT 87). |
 
 ### CODE 4 helpers
 
@@ -7446,7 +7861,10 @@ Level shapes, the object chains and the Labyrinth’s helpers.
 | CODE 4 @1510 | 153 | `release_level_shapes` | Marks every .256 cache slot the current level uses (textures, monsters, readied weapon) as releasable (JT 181) before a level change. |
 | CODE 4 @1526 | 154 | `load_level_shapes` | After a level load: sets the level clut (@6294 → JT 188), marks the level’s shapes and slot 0 needed (JT 180), then JT 184 loads/frees. |
 | CODE 4 @1740 |  | `cell_is_void` | Labyrinth wall-pass callback: true if the cell’s sector type nibble is 0 (void). |
-| CODE 4 @3088 | 156 | `rebuild_object_chains` | Sets all 1024 sector object-chain heads to $FFFF, then links every live object (+$E != $FFFE) into the chain of the cell it is in. |
+| CODE 4 @3088 | 156 | `rebuild_object_chains` | Sets all 1024 sector object-chain heads to $FFFF, then puts every live object (+$E != $FFFE), 0 to 499, at the head of its cell's chain, so each chain runs from the highest index down. Called only by the level load (CODE 2 @8636). |
+| CODE 4 @3204 | 157 | `object_insert` | Inserts an object (point, descriptor, flags) into the lowest free slot (link $FFFE, scanned from 0) at the head of its cell's chain and returns the index; +$C is not written. With all 500 in use it writes nothing and returns −1. |
+| CODE 4 @3328 | 158 | `object_free` | Unlinks object i from its cell's chain (the rest keep their order) and writes $FFFE to its link. |
+| CODE 4 @3430 | 159 | `object_move` | Moves object i to a point: in the same cell only X and Y change; otherwise it is unlinked and put at the head of the new cell's chain. |
 | CODE 4 @3590 | 160 | `world_to_cell` | Converts a world point (two longs, X and Y) to its cell: each is shifted `>> 10` (`asr.l`) and stored as a word in the caller's buffer, which it returns. The one point-to-cell conversion: pathing, objects, the automap, pickup, dropping and creatures all call it. |
 | CODE 4 @4956 |  | `labyrinth_set_cell` | Labyrinth set-cell callback: type nibble 0 (void) if the flag is true, else 1 (floor); keeps the high nibble; object chain = $FFFF. |
 | CODE 4 @5026 |  | `labyrinth_wall_word` | Wall-word callback: (tag & 7) << 13 \| $100 (selector 2 = .256 194) \| (random & 1), so tile 0 or 1. |
@@ -7487,7 +7905,7 @@ The shape cache, the palette build, the wall drawer’s inner steps and the Shap
 | CODE 5 @2916 |  | `find_rgb_index` | Index of the first 6-byte RGB record equal to the given RGB; no match falls off returning count-1 (loop residue). |
 | CODE 5 @3470 |  | `build_true_ctab` | Fills the true palette CTab (A5 -$17AE) from n collected 6-byte RGBs: ctSeed = GetCTSeed(), ctFlags 0, ctSize n-1, entry i = (value i, RGB i). |
 | CODE 5 @3586 |  | `remap_all_cached_shapes` | Remaps every loaded .256 cache slot’s colours into the collected RGB table (@3670) using the slot’s variation and flag 0. |
-| CODE 5 @4332 |  | `fill_shade_bank` | 16x256 bank: run position j → origin+W-1-p, darkened by p\*band/15 (p = (N-1-j)(W-1)/(N-1)); band 15 = $0F. |
+| CODE 5 @4332 |  | `fill_shade_bank` | 16x256 bank. For each palette run (start, N) and j = 0..N−1, band b < 15 of entry start + j = origin + W − 1 − p + p × b / 15, p = (N − 1 − j)(W − 1) / (N − 1), truncated; p falls from W − 1 to 0, so bands move toward origin + W − 1, the window’s dark end. Band 15 = $0F. Entries d6 and up are not written. |
 | CODE 5 @4544 |  | `fill_window_remap` | 256-byte remap: run position j → origin + (W-1)\*j/(N-1); one-colour runs and the run starting at 106 → origin+W-1. |
 | CODE 5 @4986 |  | `get_fade_clut` | Returns the `clut` that supplies palette entries 106–120: `clut` 129 + A5 -$17A6 (the level's fade entry, JT 188) while the game palette is on (A5 -$17A4 set), else `clut` 128. Used by the palette build (JT 187) and the colour collection (@2986). |
 | CODE 5 @7806 |  | `edge_step_init` | Edge DDA setup: x0, y0, x\_end, y0 as 16.16 and slope ((y0-y1)<<16)/(x0-x1); slope 0 when x0 == x1. |
@@ -7496,7 +7914,7 @@ The shape cache, the palette build, the wall drawer’s inner steps and the Shap
 | CODE 5 @8128 |  | `wall_column_pixels` | One wall column: texel col[v>>16], v += dv; per pixel an LFSR ($B400) below the fraction picks the next band row, else this band. |
 | CODE 5 @9250 | 192 | `alloc_span_buffers` | Allocates the span pool (6000 bytes = 100 spans of 60) at A5 -$175A and its 100-pointer sort array (400 bytes) at -$175E. Nothing checks the 100-span limit. |
 | CODE 5 @9282 | 193 | `view_setup` | View setup, run by JT 138 (CODE 3 @16944) once the view is sized. From the view record's width (+8), height (+$A), eye heights (+$C, +$10) and shade divisor (+$14) it computes with SANE: `+$1A` = 5W/8, `+$1C` = 5H/6, `+$1E` the half field of view in 512ths (55), `+$20` / `+$22` the centre, `+$24` / `+$28` = `+$1C` × each eye height, `+$2C` the view triangle's reach, `+$30` the side-plane slope and `+$34` = `+$14` × 1024. See **View record fields**. |
-| CODE 5 @11834 | 198 | `aim_target` | Target query for the hitscan (CODE 7 @2002). Scans the sorted spans (A5 -$175E, count -$1756) for the nearest one deeper than *depth that covers the centre column (`view+$20`) or, with n ≠ 0, has an end within W/n of it. With n = 0 a nearer wall span blocks (result −1); with n ≠ 0 walls are ignored. A target is a type-2 span with `+2` below 4 whose object (`+6`) is −1 or has flags bit $4000. Returns the object and stores its depth in *depth, so repeated calls walk targets near to far. |
+| CODE 5 @11834 | 198 | `aim_target` | Target query for the hitscan (CODE 7 @2002). Scans the sorted spans (A5 -$175E, count -$1756) for the nearest one deeper than *depth whose emitted ends `+0` / `+2` (not the trimmed `+4` / `+6`) put the centre column c = `view+$20` strictly between them, or, with n ≠ 0, put an end strictly within W/n of c (c − W/n < end < c + W/n, W/n = `view+$8` / n truncated); signed word compares (CODE 5 @11926–@11954). With n = 0 a nearer wall span blocks (result −1); with n ≠ 0 walls are ignored. A target is a type-2 span with `+2` below 4 whose object (`+6`) is −1 or has flags bit $4000. Returns the object and stores its depth in *depth, so repeated calls walk targets near to far. |
 | CODE 5 @16912 |  | `draw_secret_exit` | Draws a change-level cell (nibble 3) for the dispatch @17190, from its `level_change_list[type_addl]` entry. Only the secret exits show: type 2 adds a full-height face running north–south through the cell centre (x + $200, y + $40 to y + $3C0), type 3 the same face running east–west; types 0, 1 and 4 draw nothing. The span (@14006) is type 2 with `+2` = 4, descriptor 0 and no object, so JT 197 draws it as a tint through -$17CA (the wall drawer @5708 with its last flag; no texels are read) and JT 198 never aims at it. |
 
 ### CODE 6 helpers
@@ -7552,7 +7970,7 @@ The active-creature list, projectiles, crystals and proficiency slots.
 | CODE 7 @17102 | 256 | `weapon_overlay_frame` | Shape descriptor for the weapon overlay: the readied weapon’s record (@18620), frame by state +$19C: idle w10, firing w12 + column +$19E, reloading w11; LEFT (+$51) adds 1 to idle and reload and w13 to firing (the mirrored tiles). Returns $C000 \| (w2 & 63) << 7 \| frame. Called by draw\_weapon\_overlay (CODE 5 @17892). |
 | CODE 7 @17466 |  | `crystal_damage_roll` | Damage for the readied crystal: crystal table +6 + random % +8, the record found by id in 6 x 16 bytes at A5 -$870. |
 | CODE 7 @17820 | 258 | `crystal_full_charge` | Crystal table +$A, stored by create\_world\_item as a new crystal’s word 2 (charge threshold). |
-| CODE 7 @17868 | 259 | `weapon_hotkey` | Weapon hotkeys, from the typed-key handler (CODE 3 @14266): finds the weapon record (A5 -$810) whose w3 is the character typed; unless that weapon is already readied (+$198), finds its item id among the inventory’s top-level records (JT 224 with 1, no descent) and uses it (JT 221, JT 214), redrawing its row (JT 104) when Use returns −19. Only the first match counts. |
+| CODE 7 @17868 | 259 | `weapon_hotkey` | Weapon hotkeys, from the typed-key handler (CODE 3 @14266): finds the weapon record (A5 -$810) whose w3 is the character typed; unless the readied record’s id (word 0 of record +$198) is that weapon’s id (CODE 7 @17926), finds its item id among the inventory’s top-level records (JT 224 with 1, no descent) and uses it (JT 221, JT 214), redrawing its row (JT 104) when Use returns −19. Only the first match counts. |
 | CODE 7 @18376 |  | `shot_class` | Event class of the readied weapon’s shots, for the hitscan: $80 for the AK-47 (49) loaded with a SABOT magazine (55) and for the M-79 (50) with a 40mm HE (58) or Projectile (60) cartridge; $40 for everything else, the Fragmentation cartridge (59) included. The magazine is the weapon’s child (word 2). |
 | CODE 7 @18510 |  | `shot_mode` | Hitscan mode for the readied weapon (the switch in @2002; see **Hitscan modes**). 0 if the weapon’s word 2 is $FFFF. Otherwise 4 for the Survival Knife (45), 2 for the M-79 (50) whose child is a Fragmentation cartridge (59), and 0 for everything else. The starting knife’s word 2 is 0 (`dpin` 128), so it gets 4. |
 | CODE 7 @18992 |  | `weapon_proficiency_slot` | Proficiency slot (weapon table w1, STR# 2006 index) for a weapon id; ids not in the table fall off returning 4 (the M-16 slot). |
@@ -7576,9 +7994,9 @@ Toolbox wrappers: the error alerts (JT 265), the standard dialog filter (JT 286)
 | CODE 8 @870 | 270 | `dispose_ptr` | DisposePtr wrapper. |
 | CODE 8 @884 | 271 | `get_indexed_pstring` | Copies string index (0-based) of STR# id into dst as a Pascal string and returns dst: GetResource, HLock, skips index strings, copy\_pstring (@1018), HUnlock. A missing resource is not checked. JT 272 (@970) is the same followed by JT 70, giving a C string; the Player window headings (STR# 2013) use this one. |
 | CODE 8 @1018 |  | `copy_pstring` | Copies a Pascal string (length byte plus text) from src to dst with BlockMove and returns dst. |
-| CODE 8 @1062 | 273 | `set_zoom_std_state` | Sets the zoom box’s standard state to that size at the window’s current top-left, kept on its screen (inset 3, below title and menu bars). |
+| CODE 8 @1062 | 273 | `set_zoom_std_state` | Sets the zoom box’s standard state to the given size at the userState rect's top-left, kept on the screen that rect overlaps most (@2890; else the main one): its gdRect inset by 3, top lowered by the title bar height − 1 and, on the main screen, MBarHeight. Too tall (wide) takes that rect's top and bottom (left and right); otherwise it moves up (left) to end inside, then down (right) to start inside. |
 | CODE 8 @1462 | 274 | `fit_rect_centred` | (bounds, src, &out): the largest rect with src’s aspect that fits bounds, up as well as down, centred in bounds. It compares the width and height ratios in 16.16 fixed point (JT 29, JT 30); the limiting side takes bounds’ size and the other is scaled to match. Used by draw\_dialog\_picture (CODE 2 @14010) for the item pictures in Examine, Search and Speak. |
-| CODE 8 @1766 | 275 | `position_rect` | Mode 0 centres rect in bounds; mode 1 centres it across and a third of the way down (alert position); other modes copy it. |
+| CODE 8 @1766 | 275 | `position_rect` | (bounds, rect, out, mode): mode 0 moves rect to left = bounds.left + (bounds width − rect width) / 2, top = bounds.top + (bounds height − rect height) / 2; mode 1 the same left, top = bounds.top + (bounds height − rect height) / 3 (alert position); other modes copy it. Signed divides, truncated toward zero. |
 | CODE 8 @2066 | 276 | `psprintf` | Sprintf into a Pascal string: vsprintf to dst+1, length byte = strlen; returns vsprintf’s count. |
 | CODE 8 @2128 | 277 | `flush_file_and_volume` | PBFlushFile on the open file, then PBFlushVol on the default volume (vRefNum 0); returns the OSErr. Run after each saved-game write. |
 | CODE 8 @2192 | 278 | `deref_handle` | Returns \*h, the handle’s master pointer. |
@@ -7596,12 +8014,12 @@ Toolbox wrappers: the error alerts (JT 265), the standard dialog filter (JT 286)
 | CODE 8 @3892 | 289 | `positioned_alert` | Alert(id, filter) with System 6 placement: if ALRT id is the 14-byte System 7 form, its position word (+$C) goes to auto\_position\_rect (@4270) first. Returns the item hit. JT 90 and JT 91 (CODE 2 @12260, @12386) call \_Alert themselves and skip it, as do the error alerts of JT 265. |
 | CODE 8 @3972 | 290 | `positioned_get_new_dialog` | GetNewDialog(id, storage, behind) with System 6 placement: if DLOG id is the 24-byte System 7 form, its position word (+$16) goes to auto\_position\_rect (@4270) first. Every game dialog but Saved Games (JT 139, \_NewCDialog) is opened through it. |
 | CODE 8 @4056 |  | `is_command_period` | Dialog-filter test: true for a keyDown/autoKey that is Command-period, read through the current keyboard’s KCHR; without Command it always returns false, so Escape never cancels. |
-| CODE 8 @4270 |  | `auto_position_rect` | (rect, spec): on System 6 only, emulates System 7 ALRT/DLOG auto-position: centre ($2800) or alert position ($3000) on main screen, front window, or front window’s screen. |
-| CODE 8 @4548 |  | `draw_dialog_group_frames` | On dialog updates, frames each user item whose following static-text label straddles its top edge, leaving a gap for the label: grey $5555 in colour, gray pattern otherwise. |
+| CODE 8 @4270 |  | `auto_position_rect` | (rect, spec): only before System 7 (SysEnvirons version < $0700) and with spec's low byte $0A. Bounds: the main screen less the menu bar; spec $4000 (parent window's screen) uses the gdRect of the screen the front window overlaps most when that is not the main one; $8000 (parent window) the front window's global rect. Then $2800 centres (JT 275 mode 0) and $3000 takes the alert position (mode 1). The game's resources use $300A, $680A and $700A. |
+| CODE 8 @4548 |  | `draw_dialog_group_frames` | On dialog updates, frames each user item whose following static-text label straddles its top edge, leaving a gap for the label: grey $5555 (A5 -$6F8 +$24) in colour, gray pattern otherwise; lines include the box's bottom and right edges; Preferences, Save, Saved Games and statistics. |
 | CODE 8 @4832 |  | `call_dialog_draw_proc` | The standard filter’s update step for the draw callback at A5 -$53E (set by JT 284): sets the dialog’s visRgn and clipRgn to one region, the portRect grown by 4 pixels on each side, calls proc(dialog, &rect) with that rect, then restores both regions and disposes the new one. |
 | CODE 8 @4936 |  | `press_button_by_initial` | (dialog, char): finds the first enabled, active button whose title starts with that letter (any case), highlights it for 7 ticks and returns its item number; -1 if none. |
 | CODE 8 @5104 |  | `dialog_has_edit_text` | Returns true if any item in the dialog is an enabled edit-text field (item type $10). |
-| CODE 8 @5178 |  | `select_previous_edit_text` | Shift-Tab in dialogs: moves to the previous edit-text field (wrapping to the last item) and selects all its text. |
+| CODE 8 @5178 |  | `select_previous_edit_text` | Shift-Tab in dialogs: steps back from the current field (editField + 1), wrapping from item 1 to the last item, to the first item whose type is exactly 16 (an enabled edit-text field; $90 is skipped) and selects all its text (\_SelIText 0 to $7FFF); back at the current field it changes nothing. The filter returns that item. The only disabled field, DITL 2018 item 16, is in Saved Games, whose Tab keys CODE 3 @23740 takes first. |
 | CODE 8 @5286 |  | `update_dialog_ibeam` | If the dialog has an edit-text field (@5104), sets the cursor from the mouse: the I-beam (GetCursor 1) inside the current edit field’s rect (editField +$A4, plus 1), the arrow (InitCursor) anywhere else. The standard filter calls it on every event while A5 -$540 is set (JT 285). |
 
 ### CODE 9 helpers
@@ -7840,7 +8258,7 @@ pixel pointer. `tools/doc_coverage.py` counts neither as a global.
 | `dpin` 128 is a directory of file-size offsets (`0x000c0b3c` as u32) | That u32 exceeds the resource. It is `u16be 12, 2876`. |
 | `dpin` is 409×564 records | Divides the file but stride score ~0.0045; blockmap is diagonal. |
 | `scri 128+N` is level N’s script | `scri` is corpse dialogue. Level names never appear. Mapping is `scri 128+TypeAddl`. |
-| `clut` 256 is the game palette | It is the About box’s credits script (42 lines, starting with the copyright notice). Palettes are `clut` 128–135. |
+| `clut` 256 is the game palette | It is the About box’s credits script (41 CR-terminated lines: an empty one, then the copyright notice, …, `#E`). Palettes are `clut` 128–135. |
 | `Sector.Item` values restart per sector type / are a shape class | Same 0..399 range is shared by pillars, corpses, ladders, saves. 324 values appear with more than one sector type. |
 | Descriptions `Ni` (“29i”, “40i”) is the count of `Item != -1` or of Type==1 items | No level matches (Ground Floor 116 / 66 vs 29i). |
 | `unknown1` is u16-sum, XOR-fold, byte-sum, CRC-16 CCITT, or CRC-16 IBM of the sector array, whole record (ex-field), name, or header | 0/25 matches on every combination tested. |
@@ -7919,7 +8337,7 @@ pixel pointer. `tools/doc_coverage.py` counts neither as a global.
 | GPU affine-per-triangle reproduces the engine’s affine-per-column texture mapping | Refuted in game: near walls smear. The supporting measurement used symmetric test cases whose errors cancelled at the sampled midpoint. A triangle interpolator cannot reproduce per-column `u`. |
 | Eye height and FOV were fitted to screenshots | Both are derived from the code arithmetic (floor −614, ceiling +409; `tan(HFOV/2) = 0.8`, `tan(VFOV/2) = 0.6`). |
 | The two authored viewports are portrait / differ in FOV | `_SetRect` is Pascal order: a long’s high word is the **bottom**, not the right. The immediates are already 4:3 (272×204 / 384×288). The portrait reading (204×272 / 288×384) was the transpose. Measured view at 640×480 is 384×288 at (4, 23). |
-| The player walk step is 24 | 24 is run-backward and run-strafe. Walk forward is 17; run forward is 34. |
+| The player walk step is 24 | 24 is backward and strafe with TURBO. Walk forward is 17; with TURBO 34. |
 | player `+$134` is an unidentified dt modifier | It is the Red Cloak (catalog id 14). Doubles dt on the JT 248 door/creature/projectile path and selects rest quantum `$3138` (12600) rather than `$6270` (25200). Does not scale JT 145. |
 | The sector carries only two wall words | Six: two edges (+0 N, +2 W) and four corners. South/east are the neighbour’s slot 0/1. Emit gates CODE 5 @12188/@12248/@12292/@12336 read current slots 3,5,2,4. |
 | Tag 5 is the door slab | Tag 5 is the corner chamfer (dirs 4–7, CODE 5 @13550). Door thickness is CODE 5 @16202. |
@@ -8107,26 +8525,25 @@ Also unsolved, lower impact (do not treat as closed):
   as code: the loop tests each `monster_list` slot but always writes
   slot 0’s frequency. Whether that was meant cannot be known; a port
   should copy it as is.
-- Colt .45 (id 47) is **closed as usable content**: no `-$810`
-  (2064) row; CODE 7 @18620 leaves a4 = 47 as a pointer; contemporary
-  reports say the game crashes. Unusable set dressing; a port
-  should refuse to ready it.
-- **M-16 / STR# 2006[4].** Known: proficiency row; thresholds at
-  A5 `-$A2C` t1 = 12000, t2 = 30000; catalog has only Broken
-  M-16 (id 25) and M-16 Magazine (id 56); no `-$810` row. Not
-  known: any path that writes `+$66` index 4. Unlike the Colt,
-  the weapon is absent rather than crash-on-use.
+- Colt .45 (id 47) is **closed as usable content**: no `-$810` (2064)
+  row; CODE 7 @18620 would leave a4 = 47 as a pointer, but Use refuses
+  to ready the Colt (its only magazine is empty; see **The Colt .45
+  bug**). Unusable set dressing; a port should refuse to ready it.
+- **M-16 / STR# 2006[4].** Known: proficiency row; thresholds at A5
+  `-$A2C` t1 = 12000, t2 = 30000; catalog has only Broken M-16 (id 25)
+  and M-16 Magazine (id 56); no `-$810` row. Not known: any path that
+  writes `+$66` index 4. Unlike the Colt, the weapon is absent rather
+  than refused.
 - Inventory state word bits 2–15: no isolated reader.
 - Class 5’s suffix collides with class 8 on `(on wrist)`.
   Confirmed unreachable in play: no class 5 item is ever seen
   equipped.
-- Whether the emulator runs PID at the full tick rate. Fire rates
-  in the port match the table exactly and the AK’s w9 = 6 is 600
-  rounds a minute at 60 Hz, the real weapon’s rate. The emulator
-  looks slower. The VBL accumulator is capped (14, or 7 when
-  running; see **Player movement**), so VBLs that arrive while it
-  is full are lost: a host that delivers VBLs in bursts runs the
-  game slow.
+- Whether the emulator runs PID at the full tick rate. Fire rates in
+  the port match the table exactly and the AK’s w9 = 6 is 600 rounds a
+  minute at 60 Hz, the real weapon’s rate. The emulator looks slower.
+  The VBL accumulator is capped (14, or 7 with TURBO; see **Player
+  movement**), so VBLs that arrive while it is full are lost: a host
+  that delivers VBLs in bursts runs the game slow.
 - `plant_clut` not advancing its index is the Mac’s own rule at
   CODE 5 @3214, so the original probably loses resource 128’s chrome run
   for art drawn through the world palette. `export_256_indices.py`

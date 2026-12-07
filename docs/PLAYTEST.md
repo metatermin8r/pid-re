@@ -280,3 +280,65 @@ shows the statistics dialog at any time.
 - [ ] **The About box** has the system's modal-dialog border (a thick
       black frame with a thin line outside it), no title bar and no
       close box, centred on the screen (FORMAT **The About box**).
+
+## From the port's minor questions (7 December 2026)
+
+- [ ] **The Colt .45 will not ready.** In a new game, select the Colt
+      .45 in the Inventory and Use it: an alert says “You can't ready
+      the Colt .45 because you don't have any ammunition for it.” and
+      the game goes on; it does not crash (FORMAT **The Colt .45
+      bug**).
+- [ ] **Statistics line spacing.** Type CARNAGE to open the statistics
+      screen and measure the line pitch in a box with several lines
+      (12 pixels expected), and see whether a Body Count listing all
+      14 creature types (16 lines) loses its last line (FORMAT
+      **Statistics (DLOG 2004)**).
+- [ ] **Holding a scroll arrow.** Hold a panel's scroll arrow on a
+      long Messages list: note whether it scrolls at a steady, visibly
+      throttled rate or as fast as the window can redraw (FORMAT
+      **Behaviour common to the panels**).
+- [ ] **Where System 7 puts an alert.** On System 7, make a drop fail
+      (drop onto a level-change cell) and measure the top of the
+      alert. The game's own placement, used only before System 7,
+      leaves half as much room above the alert (below the menu bar) as
+      below it (FORMAT **Helper index**, `auto_position_rect`).
+- [ ] **The Search list.** In Search with two or more items: the
+      selected row is filled with the highlight colour and its text
+      stays black; a click below the last row clears the selection
+      (picture blank, Take dimmed); and after a Take, note whether a
+      single click on another row takes it at once (FORMAT **Helper
+      index**, `search_dialog`).
+- [ ] **A scaled Examine picture.** Screenshot an Examine picture
+      whose scale is not a whole number and compare it, column by
+      column, with its `.256` image: note which columns and rows
+      repeat or drop (FORMAT **Helper index**, `draw_dialog_picture`).
+- [ ] **The alert icon's colour.** Make a drop fail (drop onto a
+      level-change cell): note whether the alert's icon is in colour
+      (white, tan, red and black) or black and white (FORMAT **Dialogs
+      and alerts**).
+- [ ] **Typing in the arming dialog.** In the Nuclear Device dialog,
+      type Command-V, Escape and Home into the code field and note
+      whether characters appear; select some text and note the
+      highlight colour (FORMAT **Keys in dialogs**).
+- [ ] **After a win.** Win a game (ending 3 or 5). The statistics come
+      when the explosion sound ends, about four seconds after it
+      starts, on an all-white screen with no menu bar; the bar comes
+      back after OK (FORMAT **The winning sequence's palette (JT
+      143)**).
+- [ ] **Desktop colours on two levels.** Note the colour of the
+      desktop pattern and the menu bar around the game windows on
+      level 13 and on level 9 (FORMAT **The level palette**).
+- [ ] **The zoom box.** Click the View's zoom box: on a 640 × 480
+      screen it becomes 576 × 432, still 4:3, and in Low Resolution
+      its bottom row is drawn like the rest. Grow it one step with the
+      corner and click the zoom box again: it zooms out to the same
+      standard state, and a second click returns to the
+      one-step-larger size (FORMAT **The view window**).
+- [ ] **The deadline death sound.** On level 24, arm the Nuclear
+      Device with delay 0. The next moment kills; the explosion sound
+      should stutter through the fade and stop when the death alert
+      opens (FORMAT **Level 24 and the endgame**).
+- [ ] **The Speak field.** In a corpse conversation, after Speak the
+      text field is empty and Speak is dimmed until a key is typed;
+      Return does nothing while it is dimmed (FORMAT **Matching what
+      the player types**).

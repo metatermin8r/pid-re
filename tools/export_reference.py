@@ -339,7 +339,8 @@ def keys(game: Game) -> dict:
     return {**header("CODE 1 @998 (keys)", "FORMAT Player movement, Keys",
                      "keyTable = the default table (A5 -$1B98), 26 x (Mac key code, action bit), checked in "
                      "this order; pressed = Mac key codes held. moves = JT 145 calls in order, as (speed, angle) "
-                     "pairs; facing and angle in 512ths. fire / crystal = device +$22 / +$23 set."),
+                     "pairs; facing and angle in 512ths. fire / crystal = device +$22 / +$23 set. running = A5 "
+                     "-$1BCE, the run toggle, which only the typed code TURBO flips (CODE 3 @14402)."),
             "keyTable": [v for t in table for v in t], "cases": cases}
 
 
