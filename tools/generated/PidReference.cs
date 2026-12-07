@@ -88,6 +88,16 @@ namespace Pid.Reference
     [Serializable] public class MouseSteeringCase { public int width, height, x, y, keys; }
     [Serializable] public class MouseSteeringFile { public string source, doc, note; public MouseSteeringCase[] cases; }
 
+    // keys.json — CODE 1 @998. keyTable: the default table, 26 x (Mac key code, action bit), checked in order.
+    // pressed: Mac key codes held. moves: JT 145 calls in order, as (speed, angle) pairs.
+    [Serializable] public class KeysCase { public int[] pressed; public bool running; public int facing, glance, facingOut, glanceOut; public int[] moves; public bool fire, crystal; }
+    [Serializable] public class KeysFile { public string source, doc, note; public int[] keyTable; public KeysCase[] cases; }
+
+    // player_step.json — CODE 7 @11560. doors: 15 x (command, position). sentinelX/Y = -1 when none.
+    // out is the point after this clip only; the void keep-out (CODE 7 @11914) is not applied.
+    [Serializable] public class PlayerStepCase { public int level; public int[] doors; public int sentinelX, sentinelY, oldX, oldY, newX, newY, outX, outY; public bool shieldPanel; public int panelSide; }
+    [Serializable] public class PlayerStepFile { public string source, doc, note; public PlayerStepCase[] cases; }
+
     // statistics.json — JT 247, @16600, @16860. Value columns, lines separated by '\r'.
     [Serializable] public class StatisticsCase { public int[] kills; public int dealt, taken, points, treasure, clock; public bool escaped; public int hp, accuracy; public string bodyCountValues, damageValues, scoreValues; }
     [Serializable] public class StatisticsFile { public string source, doc, note; public StatisticsCase[] cases; }

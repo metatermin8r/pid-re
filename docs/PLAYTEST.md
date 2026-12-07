@@ -254,3 +254,29 @@ shows the statistics dialog at any time.
 - [ ] **Labyrinth exits.** Of the four corner exits on level 13, only
       the one at (30, 1) shows the up picture (FORMAT **The Labyrinth
       generator**, step 5).
+
+## From the port's FORMAT fixes (6 December 2026)
+
+- [ ] **No room on level 14.** In a new game, arrive on level 14 and,
+      before anything there is taken (auto-pickup on the arrival cell
+      counts), drop any item: “Sorry, there's no room left on this
+      level to drop …”. After one pickup there the drop works (FORMAT
+      **Unreached t2 records**).
+- [ ] **The Pale Violet shield and the Ghast.** With the Pale Violet
+      Potion's shield up, a Ghast's hit shakes the view but costs no
+      HP; other hits flash pale yellow and cost no HP (FORMAT **Who
+      flashes what**).
+- [ ] **The Red Velvet Bag's weight.** With no row selected, Total
+      Weight does not change as items go into the bag. Select the bag:
+      its Weight is 0.07 kg plus its contents (FORMAT **Weight display
+      (JT 217)**).
+- [ ] **An empty gun's name.** Early in a new game, with no spare
+      ammunition, fire the readied Walther until it clicks empty: its
+      name in the Player window turns grey. Dragging the magazine out
+      does the same (FORMAT **Player window — field to source**).
+- [ ] **The arming dialog.** On level 24, Arm is dimmed until both
+      fields hold text; Return does nothing while it is dimmed (FORMAT
+      **The Nuclear Device**).
+- [ ] **The About box** has the system's modal-dialog border (a thick
+      black frame with a thin line outside it), no title bar and no
+      close box, centred on the screen (FORMAT **The About box**).

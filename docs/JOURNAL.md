@@ -1345,3 +1345,24 @@ were run. Reports live under `reference/docs/`.
     and the Cedar Box skipping the w7 and fill tests.
   - Open: whether anything writes player `+$338`, which decides the
     grey of a readied weapon with no magazine.
+- **2026-12-06 (port's FORMAT fixes)** — Settled the 11 FORMAT-fix
+  items of `docs/PORT_GAPS.md` §10, the three places where FORMAT
+  contradicted itself (94, 118, 196) and player `+$338`, by reading
+  the code; three agents read it and their two findings that matter
+  in play were checked again by hand. Play checks are in
+  `docs/PLAYTEST.md` under “From the port's FORMAT fixes”.
+  - The port was wrong on: the Pale Violet shield, which absorbs
+    class 1 hits too and is not clamped at 0 (FORMAT's palette
+    section was the wrong one; JT 237 now has a step list).
+  - New facts: a new game's level 14 starts with all 40 world-item
+    slots in use, held by 5 records nothing reaches, so drops there
+    fail until something is taken; player `+$338` is the sixth
+    creature projectile's owner, so an empty gun's name is grey
+    until the first six-shot volley; DLOG 2003's items are DITL
+    2006; the shipped level 13 is the generator's output for JT 150
+    seeded 1, byte for byte; the potion timers wrap at 32767.
+  - Tools: `export_reference.py` writes `keys.json` and
+    `player_step.json`, and `check_claims.py reference` replays the
+    steps (`keys player_step reference` pass, 16 s). The script
+    decode's wording, JT 185's and JT 173's index rows, the
+    statistics wrap and the About box's frame are fixed in FORMAT.

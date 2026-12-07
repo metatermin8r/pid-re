@@ -13,10 +13,15 @@ are not yet checked by running it. Items 64–70 came from the port on
 
 **Section 10 (5 December 2026)** sorts the port's 142 further
 questions, items 71–212: 15 block a faithful port, 13 are already
-answered in FORMAT, 11 are FORMAT fixes, 4 are the port's own
-choices and 99 are minor. The 15 blocking items, and minor items 170
-and 173, are settled by reading the code and written into FORMAT;
-none is checked by running it. The rest are not settled yet.
+answered in FORMAT, 11 are FORMAT fixes, 4 are the port's own choices
+and 99 are minor. The 15 blocking items, and minor items 170 and 173,
+are settled by reading the code and written into FORMAT. On 6 December
+2026 the 11 FORMAT fixes and minor items 94, 118 and 196 (three places
+where FORMAT contradicted itself) were settled the same way, with the
+open part of item 123 (player `+$338`). Of these, only item 72's
+reference cases were run through the game's code (`check_claims.py
+keys player_step reference`). The other 94 minor items are not
+settled yet.
 
 Sources: the port session's list (marked **port**), and a read of
 all of FORMAT on 3 December 2026. Line numbers are FORMAT's at commit
@@ -514,8 +519,9 @@ FORMAT gave the rule. **port**
 The port’s `CLAUDE.md` lists 142 questions for pid-re, each one a place
 where the port made its own choice (marked ACCOMMODATION in its code).
 They are numbered 71–212 here in the port’s order, and sorted by reading
-FORMAT only. The 15 blocking items were then settled against the code
-(each ends with an arrow naming the FORMAT section); the rest were not.
+FORMAT only. The 15 blocking items, the 11 FORMAT fixes and minor items
+94, 118, 170, 173 and 196 were then settled against the code (each ends
+with an arrow naming the FORMAT section); the rest were not.
 Each gives the area, the line in the port’s `CLAUDE.md` that has the
 full question and the port’s choice, why it is in its class, and the
 FORMAT sections that bear on it (line numbers at commit `e9e8bad`).
@@ -601,9 +607,14 @@ these are settled.
   L6264–6266.
   → Settled: the Weapon name row of **Player window — field to source**,
     and **Bars**. The weapon line is the bare name too, so the port is
-    wrong for the weapon and right for the crystal. Open: whether
-    anything writes player `+$338`, which decides the grey of a readied
-    weapon with no magazine.
+    wrong for the weapon and right for the crystal.
+  → Settled (6 December 2026): player `+$338` is `+$E` (the shooter's
+    slot) of the sixth creature projectile record. It is 0 in a new
+    game and written only by a launch while five are in flight (CODE 7
+    @9114) and the renumbering (CODE 7 @9176); removal never clears
+    it. So a readied gun with no magazine draws grey until the first
+    six-projectile volley, then black unless the stored owner is 0.
+    See **Player window — field to source** and **Projectiles**.
 - **131. Examine text font and placement.** Search and Examine dialogs;
   port L617. FORMAT gives no font, no placement in items 2 and 4, and
   doesn't say whether keys reach JT 286. Every Examine shows this text.
@@ -732,43 +743,92 @@ FORMAT should say it, or fix wording that contradicts itself.
   Reports missing reference/port cases for two existing check_claims.py
   checks; no behaviour is in question. FORMAT: Player movement, L4091,
   L4155.
+  → Settled: `tools/export_reference.py` now writes `keys.json` (1,056
+    cases: the grid `check_claims.py keys` runs) and
+    `player_step.json` (3,000 steps on all 25 levels, with doors and a
+    Sentinel). `check_claims.py reference` replays 300 of the steps
+    through CODE 7 @11560. C# classes are in
+    `tools/generated/PidReference.cs`.
 - **75. Wall pass 2 as one loop.** Labyrinth generator; port L451. The
   port's test shows the per-cell order rebuilds stored L13; FORMAT's
   text reads as two loops. Draw order is invisible in play (clock seed).
   FORMAT: The Labyrinth generator, step 3, L4703–4712.
+  → Settled: step 3 of **The Labyrinth generator**. Each pass is one
+    loop; in pass 2 each cell's corner word is drawn right after its
+    own edges (CODE 4 @2334). The edges come out the same either way;
+    with the corners in a second loop, 490 cells' corner words differ
+    in bit 0. The port is right.
 - **77. Stored L13 matches fully with seed 1.** Labyrinth generator;
   port L456. The port's test reproduces bit 0 too with JT 150 seeded 1;
   FORMAT should replace "up to bit 0". FORMAT: The Labyrinth generator,
   step 3, L4737–4740.
+  → Settled: step 3 and **The stored level 13 does not include step
+    7**. With JT 150 seeded 1, one-loop order and no step 7, all 1,024
+    sector records and all 294 live objects of the stored level 13
+    match byte for byte, bit 0 included. Two leftovers in the block
+    (five drawn bits, stale free slots) are not the generator's. The
+    port is right.
 - **80. JT 173 missing from CODE 4 index.** Labyrinth generator; port
   L462. A missing helper-index row; JT 173 appears only in step 2's
   text. FORMAT: CODE 4 helpers, L7161–7188; Labyrinth step 2, L4684.
+  → Settled: a new Helper index row, CODE 4 @6614 (`step_relative`),
+    and step 2 names it. The port is right.
 - **82. Step 8 draws a number per cell.** Labyrinth generator; port
   L467. The port has the draw pattern from the stored block and asks for
   it in FORMAT; it changes only RNG use, which is clock-seeded. FORMAT:
   Labyrinth step 8, L4766–4767.
+  → Settled: step 8. One JT 150 number for every cell; scenery when `r
+    & 7 < 5` on an empty floor cell, then the picture, x and y draws
+    (CODE 4 @5092 with centre flag 0). The port is right.
 - **91. Other four bytes of −$9A0 records.** Items; port L495. FORMAT
   gives the three fields auto-pickup reads and the port reads them;
   naming the remaining four bytes is documentation. FORMAT: Pickup, drop
   and Search, L5089–5090; CODE 7 helpers, L7267.
+  → Settled: **Auto-pickup**, a new paragraph on the table's records,
+    and the CODE 7 @13632 row. `+0` is the selector as the drawer
+    computes it, `+2` the first s1 index, `+4` the count; `+6` and
+    `+8` are 0 in all 18 records and nothing reads or writes them (the
+    only reference is CODE 7 @13640). The port is right.
 - **92. In-use t2 records no t1 reaches.** Items; port L498. A question
   about how dpin 128 was made; the game counts any record whose word 0
   is not $FFFF as used, so play follows the data. FORMAT: Per-level
   world state, L1704; Tree mutation, L5056–5058; CODE 6 helpers, L7238.
+  → Settled: **Unreached t2 records** (new, under **Per-level world
+    state**). 53 such records on 12 levels; nothing points at them and
+    the game never reaches them, but every free-slot test counts them
+    as used. So a new game's L14 has all 40 t2 slots in use and
+    refuses every drop until something there is taken, and L9 has one
+    free slot. The port is right to keep them as used. **Tree
+    mutation** now says JT 228 compacts the player array after every
+    read (CODE 2 @9858); t2 is never compacted.
 - **136. Body Count total; 16-bit damage ratio.** Statistics; port L637.
   pid-re's `statistics` cases already show both. FORMAT just needs to
   say them. FORMAT: Statistics (DLOG 2004) L6696–6708.
+  → Settled: **Statistics (DLOG 2004)**. The total line appears only
+    when the total is not 0 (CODE 7 @4122); the ratio is cut to 16
+    signed bits (CODE 2 @16742) and shown as `r / 100` and `r % 100`.
+    The port is right.
 - **146. DITL 2003 code and delay item numbers.** Nuclear Device; port
   L680. The port read the item numbers from the DITL layout. FORMAT
   should name them. FORMAT: The Nuclear Device, L4514.
+  → Settled: a new **The dialog** bullet under **The Nuclear Device**.
+    DLOG 2003's items are DITL 2006, not DITL 2003: 1 Arm, 2 Cancel, 3
+    code, 4 delay, 5–8 static text. Arm is dimmed until both fields
+    hold text, and a hit on 3 or 4 only re-tests that. The port is
+    right; if it reads the DITL, it must read 2006.
 - **179. JT 185 index row's "+64 for tag 6".** Swarm; port L805. The
   section and the data (collection 34 = resource 162) agree with the
   port. The index row has the tag test backwards and needs fixing.
   FORMAT: Shape descriptor, L767–770; index CODE 5 @1306, L7199.
+  → Settled: the Helper index row now says +64 unless the tag is 6
+    (CODE 5 @1352), as **Shape descriptor** does. The port is right.
 - **190. Script decode XOR wording.** Conversations; port L854. The
   decrypt paragraph and example (XOR with i − 2) decode the scripts and
   agree with the port; the "Decoded layout" sentence needs rewording.
   FORMAT: Derived decrypt, L896–902; Decoded layout, L926–927.
+  → Settled: **Decoded layout** now says the byte at offset i is XOR'd
+    with `(i − 2) & $FF` (CODE 1 @4212: the key is 0 at offset 2). The
+    port is right.
 
 ### Port-only choices (4)
 
@@ -846,6 +906,15 @@ or small differences few players would see.
   the `+$140` row of **Timed hazards** says the shield takes a hit of
   any class but −1, so class 1 too. FORMAT: Who flashes what,
   L3683–3686; Timed hazards, L4290; Statistics, L6709–6712.
+  → Settled: **Who flashes what** (a new JT 237 step list), the
+    `+$140` row of **Timed hazards**, and a new Helper index row. A
+    hit on a dead player does nothing (the port is right). HP or the
+    shield changes before the sound, and the sound before the flash;
+    the cause is written on every hit that reaches HP. The shield is
+    not clamped and still absorbs below 0 until the pulse clears it,
+    and it absorbs class 1 too, which still shakes (CODE 6
+    @8798–@8852). The palette section was wrong, and the port is wrong
+    on both points.
 - **95. Waypoint test timing and axis.** Creatures; port L512. A turn
   comes one tick sooner or later; with no east–west heading the creature
   is already near the waypoint's centre column, which passes either
@@ -853,11 +922,11 @@ or small differences few players would see.
 - **96. Step refusal edges at 340, 425.** Creatures; port L516. Differs
   only at exactly octile 340 or 425. FORMAT: Pathing and movement,
   L5944–5948.
-- **98. How @8280 closes the t0 gap.** Creatures; port L520. Partly
-  answered: route freed, missile owners renumbered (@9176), slots shift
-  down in order. How t0 closes up only changes record order, invisible
-  in play. FORMAT: Death and respawn, L6032–6037; The world tick,
-  L3875–3879.
+- **98. How CODE 7 @8280 closes the t0 gap.** Creatures; port L520.
+  Partly answered: route freed, missile owners renumbered (CODE 7
+  @9176), slots shift down in order. How t0 closes up only changes
+  record order, invisible in play. FORMAT: Death and respawn,
+  L6032–6037; The world tick, L3875–3879.
 - **99. @6134 route free and owner renumbering.** Creatures; port L523.
   FORMAT gives only the mark and compaction; L5515 says @9176 renumbers
   when a slot goes, which may disagree. Matters only with a missile in
@@ -925,6 +994,11 @@ or small differences few players would see.
   needs fixing. FORMAT's two Red Velvet Bag paragraphs need one wording
   either way. FORMAT: Item catalog ("Weight display") L1828–1841; Weight
   L5041–5043.
+  → Settled: **Weight display (JT 217)** and **Weight**. The total
+    leaves out the bag and its contents; a selected bag shows its own
+    w3 (2) plus its contents (CODE 6 @4058, no id test); a selected
+    container holding the bag leaves both out. The port is right;
+    FORMAT's “weighs nothing” held only for the total.
 - **120. Drop unreadies equipped items: scope, messages.** Interface;
   port L583. FORMAT says only "an equipped item is unreadied first". The
   whole tree versus only the root, the toggle lines and a full table
@@ -1149,6 +1223,9 @@ or small differences few players would see.
   contradicts itself: **The About box** says borderless, the CODE 3 @342
   index row a dialog-frame window (procID 1). The port draws the dialog
   frame. FORMAT: Index CODE 3 @342, L7048; The About box, L6675.
+  → Settled: **The About box**: `_NewCWindow` with procID 1, the
+    `dBoxProc` frame, no title (CODE 3 @526); “borderless” was wrong.
+    The port is right.
 - **197. About box centring bounds.** About box; port L882. Counting the
   menu bar or not moves the box about 10 pixels; About box only. FORMAT:
   Index CODE 3 @342, L7048; JT 275, L7299.

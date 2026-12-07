@@ -13,9 +13,9 @@ python tools/check_claims.py reference      # replays a sample through the game'
 **Why the cases can be trusted.** Each file comes from a model in
 `tools/check_claims.py`. Every model is matched against the game's own
 68020 code in the emulator by its check (named below). The
-`reference` check also replays a sample of four of the files through
-the code: creature paths, seen-map floods, magazine picks and mouse
-steering.
+`reference` check also replays a sample of five of the files through
+the code: creature paths, seen-map floods, magazine picks, mouse
+steering and player steps.
 
 **Not committed.** The output is derived from your game copy, so
 `reference/port/` is git-ignored, like the rest of `reference/`'s
@@ -44,6 +44,8 @@ seeds make every run identical.
 | `labyrinth` | 7 | the generated level 13 for seven seeds (`$B400` is the stored one) | `labyrinth` |
 | `autoload` | 200 | which magazine autoload picks | `autoload_pick`, `reference` |
 | `mouse_steering` | 2872 | arrow keys held by pointer position, two window sizes | `mouse_steering`, `reference` |
+| `keys` | 1056 | one poll of the default key table: turns, glances, steps, fire and crystal | `keys` |
+| `player_step` | 3000 | a step stopped by doors, pillars and a Sentinel, on all 25 levels | `player_step`, `reference` |
 | `statistics` | 150 | the Body Count, Damage and Score value columns | `statistics` |
 | `scri_similarity` | 461 | the corpse-conversation keyword score | `scri_interpreter` |
 

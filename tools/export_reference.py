@@ -322,6 +322,77 @@ def mouse_steering(game: Game) -> dict:
                      "window's portRect."), "cases": cases}
 
 
+def keys(game: Game) -> dict:
+    """CODE 1 @998: the default key table, and what each set of held keys does in one poll."""
+    base = BELOW_A5 - 0x1B98
+    table = [(int.from_bytes(game.a5[base + 6 * k:base + 6 * k + 2], "big"),
+              int.from_bytes(game.a5[base + 6 * k + 2:base + 6 * k + 4], "big")) for k in range(26)]
+    cases = []
+    for running in (False, True):
+        for combo in cc.KEY_COMBOS:
+            for facing in cc.KEY_FACINGS:
+                for glance in cc.KEY_GLANCES:
+                    f, g, moves, fire, crystal = cc.keys_model(combo, table, facing, glance, running)
+                    cases.append({"pressed": sorted(combo), "running": running, "facing": facing, "glance": glance,
+                                  "facingOut": f, "glanceOut": g, "moves": [v for m in moves for v in m],
+                                  "fire": fire, "crystal": crystal})
+    return {**header("CODE 1 @998 (keys)", "FORMAT Player movement, Keys",
+                     "keyTable = the default table (A5 -$1B98), 26 x (Mac key code, action bit), checked in "
+                     "this order; pressed = Mac key codes held. moves = JT 145 calls in order, as (speed, angle) "
+                     "pairs; facing and angle in 512ths. fire / crystal = device +$22 / +$23 set."),
+            "keyTable": [v for t in table for v in t], "cases": cases}
+
+
+def player_step(game: Game, per_level: int = 120) -> dict:
+    """CODE 7 @11560: doors, pillars and Sentinels stop a step at the cell edge, and the player slides."""
+    rng, cases = random.Random(3768), []
+    for L in range(25):
+        lv = game.level(L)
+        doors = [v for _ in range(15) for v in (rng.choice([0, 0, 2]), rng.choice([0, 512, 513, 1024]))]
+        cells = [(x, y) for y in range(1, 31) for x in range(1, 31)]
+        spots = [c for c in cells if cc._sector(lv, *c)[0] == 4 and 0x88 <= cc._sector(lv, *c)[1] <= 0x8B]
+        sentinel = spots[0] if spots else None
+
+        def door_blocks(x, y):                           # JT 161
+            kind, ta = cc._sector(lv, x, y)
+            return kind == 7 or (kind == 2 and (doors[2 * ta + 1] > 512 or doors[2 * ta] == 2))
+
+        def blocks(x, y):
+            return door_blocks(x, y) or (x, y) == sentinel
+
+        starts = [c for c in cells if cc._sector(lv, *c)[0] not in (0, 7)]
+        targets = [c for c in cells if blocks(*c)]
+        n = 0
+        while n < per_level:
+            if n % 3 == 0 and targets:                   # aim at a blocking cell from beside it
+                t = rng.choice(targets)
+                c = (t[0] + rng.choice([-1, 0, 1]), t[1] + rng.choice([-1, 0, 1]))
+                if c not in starts:
+                    continue
+                old = (c[0] * 1024 + rng.randrange(1024), c[1] * 1024 + rng.randrange(1024))
+                new = (t[0] * 1024 + rng.randrange(1024), t[1] * 1024 + rng.randrange(1024))
+            else:
+                c = rng.choice(starts)
+                old = (c[0] * 1024 + rng.randrange(1024), c[1] * 1024 + rng.randrange(1024))
+                new = (old[0] + rng.randrange(-700, 701), old[1] + rng.randrange(-700, 701))
+            if (new[0] >> 10, new[1] >> 10) not in cells:
+                continue
+            out = cc.step_clip_model(blocks, door_blocks, old, new)
+            panel = (new[0] >> 10, new[1] >> 10) == sentinel
+            cases.append({"level": L, "doors": doors, "sentinelX": sentinel[0] if sentinel else -1,
+                          "sentinelY": sentinel[1] if sentinel else -1, "oldX": old[0], "oldY": old[1],
+                          "newX": new[0], "newY": new[1], "outX": out[0], "outY": out[1], "shieldPanel": panel,
+                          "panelSide": cc._sector(lv, *sentinel)[1] - 0x88 if panel else -1})
+            n += 1
+    return {**header("CODE 7 @11560 (step clip)", "FORMAT Player movement, Blocked cells",
+                     "doors = 15 x (command, position); a door blocks when position > 512 or command = 2, a pillar "
+                     "(nibble 7) always. sentinel = one active Sentinel (type 11, not reacting) on that cell, or -1. "
+                     "out = the point after this clip only; the void keep-out (CODE 7 @11914) comes after and is "
+                     "not applied. shieldPanel: the step lands on the Sentinel's cell, which shows its panel "
+                     "(side = type_addl - $88) for 6 ticks."),
+            "cases": cases}
+
+
 def statistics(game: Game) -> dict:
     rng, cases = random.Random(87), []
     for _ in range(150):
@@ -369,7 +440,8 @@ def main() -> None:
         "palette_build": build, "palette_fade": fade, "damage_flash": flash,
         "view_rows": rows, "cell_walk": walk, "occlusion": occ, "wall_texture": walls,
         "sound_mix": sound_mix(game), "labyrinth": labyrinth(game), "autoload": autoload(game),
-        "mouse_steering": mouse_steering(game), "statistics": statistics(game),
+        "mouse_steering": mouse_steering(game), "keys": keys(game), "player_step": player_step(game),
+        "statistics": statistics(game),
         "scri_similarity": scri_similarity(game),
     }
     total = 0

@@ -1780,6 +1780,41 @@ def check_reference_export(emu: PidEmulator) -> bool:
     emu.write(A5 - 0x1B9C, old[1])
     emu.write(A5 - 0x1586, old[2])
 
+    # Step clip (CODE 7 @11560), as check_player_step sets it up, on all 25 levels.
+    if (folder / "player_step.json").exists():
+        code7 = (ROOT / "reference/docs/code/CODE_07.bin").read_bytes()
+        panel = code_addr(7, 4214)
+        saved_panel = emu.read(panel, 74)
+        emu.write(panel, code7[4214:4288])                 # creature_hit stubs it; run the real one
+        old_ptr, new_ptr = emu.alloc(8), emu.alloc(8)
+        reset_player(emu, player)
+        try:
+            for c in rng.sample(load("player_step"), 300):
+                wb = bytearray(9112)
+                for i in range(15):
+                    wb[0x39C + 4 * i:0x3A0 + 4 * i] = w16(c["doors"][2 * i]) + w16(c["doors"][2 * i + 1])
+                sx, sy = c["sentinelX"], c["sentinelY"]
+                if sx >= 0:                                # one active Sentinel (type 11), state 1
+                    wb[0:2] = w16(1)
+                    wb[2:10] = w16(11) + w16(100) + w16(0) + w16(0)
+                    wb[0x3D8:0x3E0] = (sx * 1024 + 512).to_bytes(4, "big") + (sy * 1024 + 512).to_bytes(4, "big")
+                emu.write(player + 0x216, w16(1 if sx >= 0 else 0))
+                emu.write(player + 0x218, w16(0) + b"\x01\x00" + b"\x00" * 12)
+                emu.write(level_addr, maps[c["level"] * 16834:(c["level"] + 1) * 16834])
+                emu.write(world_addr, bytes(wb))
+                emu.write(player + 0x18A, b"\x00" * 8)
+                emu.write(old_ptr, c["oldX"].to_bytes(4, "big") + c["oldY"].to_bytes(4, "big"))
+                emu.write(new_ptr, c["newX"].to_bytes(4, "big") + c["newY"].to_bytes(4, "big"))
+                emu.call("CODE 7 @11560", old_ptr, new_ptr)
+                got = (s32(emu.u32(new_ptr)), s32(emu.u32(new_ptr + 4)))
+                shown = s16(emu.read(player + 0x190, 2)) == 6
+                side = s16(emu.read(player + 0x18E, 2)) if shown else -1
+                want = ((c["outX"], c["outY"]), c["shieldPanel"], c["panelSide"])
+                bad["player_step"] = bad.get("player_step", 0) + ((got, shown, side) != want)
+        finally:
+            emu.write(panel, saved_panel)
+            emu.write(player + 0x216, w16(0))
+
     ok = True
     for name, n in bad.items():
         ok &= n == 0
@@ -2000,6 +2035,14 @@ def keys_model(pressed: set, table: list, facing: int, glance: int, running: boo
     return facing, glance, moves, fire, crystal
 
 
+# The key states check_keys runs (Mac key codes); tools/export_reference.py exports the same grid.
+KEY_COMBOS = [set(), {0x7B}, {0x7C}, {0x7E}, {0x7D}, {0x38, 0x7B}, {0x38, 0x7C}, {0x37, 0x7B}, {0x37, 0x7C},
+              {0x06}, {0x07}, {0x37, 0x06}, {0x37, 0x38, 0x7B}, {0x38}, {0x7E, 0x7B}, {0x37, 0x7E, 0x7C},
+              {0x7B, 0x7C}, {0x38, 0x7B, 0x7C}, {0x06, 0x07}, {0x31}, {0x30}, {0x38, 0x7E}]
+KEY_FACINGS = (0, 3, 130, 510)
+KEY_GLANCES = (0, -8, 64, -128, 128, -120)
+
+
 def check_keys(emu: PidEmulator) -> bool:
     """CODE 1 @998: turn keys turn, Shift makes them glance, Command (or Z / X) makes them strafe."""
     table_addr = A5 - 0x1B98
@@ -2022,9 +2065,6 @@ def check_keys(emu: PidEmulator) -> bool:
 
     names = {0x37: "Cmd", 0x38: "Shift", 0x7E: "Up", 0x7D: "Down", 0x7B: "Left", 0x7C: "Right",
              0x06: "Z", 0x07: "X", 0x31: "Space", 0x30: "Tab"}
-    combos = [set(), {0x7B}, {0x7C}, {0x7E}, {0x7D}, {0x38, 0x7B}, {0x38, 0x7C}, {0x37, 0x7B}, {0x37, 0x7C},
-              {0x06}, {0x07}, {0x37, 0x06}, {0x37, 0x38, 0x7B}, {0x38}, {0x7E, 0x7B}, {0x37, 0x7E, 0x7C},
-              {0x7B, 0x7C}, {0x38, 0x7B, 0x7C}, {0x06, 0x07}, {0x31}, {0x30}, {0x38, 0x7E}]
     ok, bad, n, old_handler = True, 0, 0, None
     try:
         for k, (code, action) in enumerate(table):         # runtime form: +0 byte index, +4 mask
@@ -2035,9 +2075,9 @@ def check_keys(emu: PidEmulator) -> bool:
         emu.handlers[0xA976] = get_keys
         for running in (False, True):
             emu.write(A5 - 0x1BCE, bytes([running]))
-            for combo in combos:
-                for facing in (0, 3, 130, 510):
-                    for glance in (0, -8, 64, -128, 128, -120):
+            for combo in KEY_COMBOS:
+                for facing in KEY_FACINGS:
+                    for glance in KEY_GLANCES:
                         keymap[:] = bytes(16)
                         for code in combo:
                             keymap[code >> 3] |= 1 << (code & 7)
