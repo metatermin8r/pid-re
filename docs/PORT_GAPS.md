@@ -11,6 +11,9 @@ FORMAT section. Items 34–70 were settled by reading the code; most
 are not yet checked by running it. Items 64–70 came from the port on
 5 December 2026 (FORMAT line numbers there are at commit `3806dbf`).
 
+**Section 11 (10 December 2026)** settles what the port still listed
+after that, items 213–224. The port is wrong on 214, 215 and 222.
+
 **Section 10 (5 December 2026)** sorts the port's 142 further
 questions, items 71–212: 15 block a faithful port, 13 are already
 answered in FORMAT, 11 are FORMAT fixes, 4 are the port's own choices
@@ -164,7 +167,7 @@ simple once the code is read.
 20. **Span pool overflow.** The 100-span limit is only in the Helper
     index (L5522). What CODE 5 @14006 does when the pool is full is
     not given. **Minor.**
-   → Settled: **Frame pipeline** step 1. Nothing checks the limit; whether any view reaches 100 is still open.
+   → Settled: **Frame pipeline** step 1. Nothing checks the limit, and real views pass it: level 6 makes 105 spans with the goggles on (`check_claims.py span_pool`). A port must not cap the list at 100; this one allows 2048.
 
 ### Doors, secret doors, secret exits
 
@@ -1675,3 +1678,64 @@ or small differences few players would see.
     level the load skips JT 15, 22, 156, 244 and 154: active creatures
     keep their routes and the swarm list keeps its entries. The port
     is right.
+
+## 11. The port's remaining questions (10 December 2026)
+
+What the port's `CLAUDE.md` still listed as open for pid-re after
+`b7a9c6a`, and the marked choices in its code that no item above
+answers. All are settled against the code.
+
+- **213. Which rows CODE 5 @7282 fills.** The port fills the whole view
+  and draws the walls over it (`Backdrop.Fill`).
+  → Settled: **What the backdrop covers** under **Frame pipeline**. All
+    of it is painted before any wall, and between them the fills reach
+    every pixel no wall covers. The port is right.
+- **214. The order of a door face's two ends.** It decides which faces
+  take the `+$200` y bias (`ViewRenderer.AddDoor`).
+  → Settled: **Door geometry**. Moving edge first, fixed edge second, on
+    both faces; the cap runs from the +256 side to the +768 side. The
+    port is wrong on the faces: it runs them from fixed to moving.
+- **215. A door face's texture range.** The port uses the same range on
+  both faces; FORMAT said the art stays pinned to the world.
+  → FORMAT was wrong: **Door geometry**. The +768 face takes the
+    mirrored range (`$400` − E to `$400` − S), so the art slides with
+    the leaf on both sides. The port is wrong on the +768 face, which
+    shows whenever a door is part open.
+- **216. Whether a clip scales a leaf's texture range.** The port
+  scales it.
+  → Settled: **Door geometry**. @16202 multiplies its range by the
+    fractions the clip left in the span. The port is right; the
+    truncations are given there.
+- **217. The level palette's other entries.** What the device's other
+  unreserved entries hold, and a level with more than 230 colours.
+  → Settled: **The level palette**, step 5. The entries are the Palette
+    Manager's and the screen's, so the code has no answer. More than 230
+    colours cannot happen (126). The port's choice stands.
+- **218. The step clip's unwritten cases.** A step inside a blocked
+  cell, and which tests the side cells get.
+  → Settled: **Blocked cells**. y goes to `$3FF`; the side cells use JT
+    161 alone. The port is right.
+- **219. Trigger 23's door timer "at 0".** Reaching 0, or passing it.
+  → Settled: **Timed hazards**, the clock's step 3: at 0 or less (74).
+    The port is right.
+- **220. A drop with the object table full.** Whether the line is posted
+  and the treasure taken.
+  → Settled: **Drop (JT 215, CODE 6 @3010)**. Both, before the object is
+    made. The port is right.
+- **221. A creature level with the old point.** Whether a step from
+  there counts as moving away (`CreatureRules.StepRefused`).
+  → Settled: **Following the route**. It does. The port is right.
+- **222. A steering press made outside the View.** The port starts
+  steering once the held pointer comes inside.
+  → Settled: **Mouse steering (CODE 1 @1618)**. Only the first VBL of a
+    press tests the pointer. The port is wrong: a press made outside
+    never steers.
+- **223. JT 168 with the object table full.** The port makes nothing.
+  → Settled: **Items the game makes (JT 168, CODE 4 @5570)**. The item
+    takes its t2 and t1 slots but has no object, so it is never offered.
+    The port differs on purpose; the player sees the same.
+- **224. Guards the original lacks.** A face parallel to the side plane
+  (`FaceProjector`), and cells off the grid in the walk (`CellWalk`).
+  → Settled: **Clipping (CODE 5 @15682)** divides by 0 and traps, so the
+    port is right to drop the face. Off the grid cannot happen: see
+    **Cell rows (JT 195, CODE 5 @10340)**.

@@ -56,7 +56,7 @@ and player-visible part of the Mac shell has been read from the code.
 `docs/FORMAT.md` cites every one of the 749 functions in the game's
 own code (the Think C runtime aside) by segment and offset, and
 `formats/symbols.tsv` gives every function and every global a name.
-`tools/check_claims.py` runs 20 checks that execute the game's own
+`tools/check_claims.py` runs 23 checks that execute the game's own
 code and compare it with what the docs say.
 
 A few things can only be settled by playing the original, such as a

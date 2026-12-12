@@ -1436,3 +1436,27 @@ were run. Reports live under `reference/docs/`.
   as the unread remainder was a September count; every function is now
   cited. PORT_GAPS item 170's answer now says what item 11 draws (the
   group frame round the slot names).
+- **2026-12-10 (the port's last questions)** — Read the code for what
+  the port still listed as open (PORT_GAPS items 213–224). FORMAT was
+  wrong about door art: it said the texture stays pinned to the world,
+  but CODE 5 @16202 gives the +768 face the mirrored range, so the art
+  slides with the leaf on both sides. Both faces are also projected from
+  the moving edge to the fixed one, which the port had reversed. A
+  steering press made outside the View and dragged in does not steer.
+  The rest matched the port or cannot happen. Two new checks run the
+  game's code: `door_faces` (128 views) and `backdrop` (120 walls).
+- **2026-12-12 (the span pool)** — Does any view fill the 100-span
+  pool? Ran the game's own walk (JT 194 + JT 195) in the emulator on
+  every level as first entered (dpin 128), two Labyrinth mazes and the
+  nine live Ground Floor blocks in the four saves, with the goggles'
+  light. That was every open cell at 16 facings (218,800 views),
+  then a climb from each level's eight best. A second pass kept the
+  climb to points the player can stand on: void, door and pillar cells
+  refused, 409 clear of void. That cut level 5's 100 to 96. Level 6
+  (Ascension) makes 105 at (13248, 6848) facing 256: 78 walls and 27
+  objects. It drops to 63 with the flashlight and 32 with no light.
+  The goggles start on levels 11 and 15, and the exit lists lead from
+  11 back up to 6. Every other level stays at or under 96; the saves
+  reach 75. Not covered: creatures moving and gathering, dropped items,
+  and the weapon and swarm spans (+1, up to +6). New check `span_pool`
+  reruns each level's busiest view (25 views, under 30 s).

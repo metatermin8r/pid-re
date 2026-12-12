@@ -13,7 +13,7 @@ segment and offset or by jump-table entry: the game itself in the
 sections, the plumbing and the libraries in FORMAT **Helper index**.
 Every function and every A5 global also has a name in
 `formats/symbols.tsv`. `tools/check_claims.py`
-holds 20 checks that run the game’s own code against models of what
+holds 23 checks that run the game’s own code against models of what
 the docs say. `tools/export_reference.py` turns those models into
 test data for a port (`docs/REFERENCE_DATA.md`).
 `docs/PLAYTEST.md` lists what only playing the original can
@@ -28,7 +28,7 @@ Do not re-open a closed item without new bytes.
 Since December 2026 the port is a new C# / .NET project with SDL3
 and a software renderer, `Pathways-Into-Darkness-Source`, written
 from FORMAT alone (no decompiled code). `docs/PORT_GAPS.md` lists
-what FORMAT left it to guess. All 212 items (71–212 are the port's
+what FORMAT left it to guess. All 224 items (71–224 are the port's
 own questions) are now answered in FORMAT, most of them settled
 from the code. The rest of this section is the retired Unity port.
 

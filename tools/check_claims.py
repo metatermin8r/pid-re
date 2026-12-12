@@ -749,6 +749,237 @@ def check_wall_texture(emu: PidEmulator) -> bool:
     return ok
 
 
+def check_door_faces(emu: PidEmulator) -> bool:
+    """CODE 5 @16202: both door faces run moving edge to fixed edge; the texture moves with the leaf."""
+    W, H = 384, 288
+    f, vh = 5 * W // 8, 5 * H // 6
+    level, world = emu.alloc(0x4200), emu.alloc(0x2400)
+    old_level, old_world = emu.read(LEVEL_PTR, 4), emu.read(WORLD_PTR, 4)
+    emu.write(LEVEL_PTR, level.to_bytes(4, "big"))
+    emu.write(WORLD_PTR, world.to_bytes(4, "big"))
+    trig_c = emu.alloc(b"".join(w16(v) for k in range(512) for v in [{0: 1024, 256: -1024}.get(k, 0)]))
+    trig_s = emu.alloc(b"".join(w16(v) for k in range(512) for v in [{128: 1024, 384: -1024}.get(k, 0)]))
+    emu.write(A5 - 0x1A8E, trig_c.to_bytes(4, "big"))
+    emu.write(A5 - 0x1A92, trig_s.to_bytes(4, "big"))
+    spans = emu.alloc(60 * 8)
+    emu.write(A5 - 0x175A, spans.to_bytes(4, "big"))
+    view, pts = emu.alloc(0x60), emu.alloc(16)
+    l32 = lambda x: (x & 0xFFFFFFFF).to_bytes(4, "big")              # noqa: E731
+    REC = 0x10
+    CX, CY = 5, 5
+    bad = tried = clipped = reversed_differs = mirrored = 0
+
+    def face(a, b) -> bytes | None:
+        emu.write(A5 - 0x1756, w16(0))
+        emu.write(pts, l32(a[0]) + l32(a[1]) + l32(b[0]) + l32(b[1]))
+        emu.call("project_face_span", view, vh * -614, vh * 409, pts, pts + 8)
+        return emu.read(spans + REC, 0x2C) if s16(emu.read(A5 - 0x1756, 2)) else None
+
+    for direction in range(4):
+        along_y, high = direction & 1, (direction >> 1) & 1
+        for pos in (206, 409, 615, 1000):
+            for side in (-1, 1):                          # seen from the +256 side, the +768 side
+                for dist, off in ((2300, 512), (3100, 200), (1500, 1400), (900, -700)):
+                    across0 = (CX if along_y else CY) << 10
+                    slide0 = (CY if along_y else CX) << 10
+                    eye = (across0 + 512 + side * dist, slide0 + off)
+                    xy = (lambda ac, sl: (ac, sl)) if along_y else (lambda ac, sl: (sl, ac))
+                    facing = (0 if side < 0 else 256) if along_y else (128 if side < 0 else 384)
+                    v = bytearray(0x60)
+                    for o, val, n in [(0x08, W, 2), (0x0A, H, 2), (0x0C, -614, 4), (0x10, 409, 4), (0x14, 7, 2),
+                                      (0x1A, f, 2), (0x1C, vh, 2), (0x20, W // 2, 2), (0x22, H // 2, 2),
+                                      (0x24, vh * -614, 4), (0x28, vh * 409, 4), (0x30, 1280, 4),
+                                      (0x40, xy(*eye)[0], 4), (0x44, xy(*eye)[1], 4), (0x48, facing, 2)]:
+                        v[o:o + n] = (val & ((1 << (8 * n)) - 1)).to_bytes(n, "big")
+                    emu.write(view, bytes(v))
+                    emu.write(level + 0x9E, w16(CX) + w16(CY) + w16(direction) + w16(0))
+                    emu.write(world + 0x39C, w16(0) + w16(pos))
+                    fixed = slide0 + (1024 if high else 0)
+                    moving = fixed - pos if high else fixed + pos
+                    differ = along_y != high
+                    want = []
+                    for across, flip in ((across0 + 256, False), (across0 + 768, True)):
+                        base = face(xy(across, moving), xy(across, fixed))
+                        if base is None:
+                            continue
+                        back = face(xy(across, fixed), xy(across, moving))
+                        reversed_differs += base[:0x18] != back[:0x18]
+                        start, length = s32(int.from_bytes(base[0x18:0x1C], "big")), s32(int.from_bytes(base[0x1C:0x20], "big"))
+                        clipped += (start, length) != (0, 0x10000)
+                        lo = 1024 - pos if differ != flip else 0
+                        want.append(base[:0x18] + l32((lo + (pos * start >> 16)) << 6) + l32(pos * length >> 10) + base[0x20:])
+                    cap = face(xy(across0 + 256, moving), xy(across0 + 768, moving))
+                    if cap is not None:
+                        want.append(cap)
+                    emu.write(A5 - 0x1756, w16(0))
+                    emu.call("draw_door", view, 0)
+                    n = s16(emu.read(A5 - 0x1756, 2))
+                    got = [emu.read(spans + 60 * k + REC, 0x2C) for k in range(n)]
+                    tried += 1
+                    bad += got != want
+                    if len(got) == 3 and got[0][0x18:0x1C] != got[1][0x18:0x1C]:
+                        mirrored += 1
+    emu.write(LEVEL_PTR, old_level)
+    emu.write(WORLD_PTR, old_world)
+    ok = bad == 0 and clipped > 0 and reversed_differs > 0 and mirrored > 0
+    print(f"  {'ok ' if ok else 'BAD'} {tried} door views, 4 directions, both sides: {bad} differ; "
+          f"{clipped} faces clipped, {reversed_differs} would differ with the ends swapped, "
+          f"{mirrored} views whose two faces take different texture ranges")
+    return ok
+
+
+def check_backdrop(emu: PidEmulator) -> bool:
+    """CODE 5 @7282: the backdrop fills every row a wall column leaves, at least."""
+    W, H = 96, 60
+    STRIDE = W + 16
+    table = emu.alloc(b"".join(bytes([1 + r] * 4) for r in range(H)))
+    emu.write(A5 - 0x17FA, table.to_bytes(4, "big"))
+    fb = emu.alloc(STRIDE * H)
+    surf = emu.alloc(w16(W) + w16(H) + w16(STRIDE) + fb.to_bytes(4, "big") + b"\0" * 8)
+    rec = emu.alloc(0x2C)
+    rng = random.Random(7282)
+    bad = missed = 0
+    for _ in range(120):
+        x0 = rng.randrange(0, W - 8)                        # spans start on the screen (@15682 clips them)
+        x1 = rng.randrange(x0 + 4, W + 8)
+        lo, hi = x0 + rng.randrange(3), x1 - rng.randrange(2)
+        tl, tr = rng.randrange(-30, H // 2), rng.randrange(-30, H // 2)
+        bl, br = rng.randrange(H // 2, H + 30), rng.randrange(H // 2, H + 30)
+        emu.write(rec, b"".join(map(w16, (x0, x1, lo, hi, tl, tr, bl, br))) + b"\0" * 0x1C)
+        emu.write(fb, b"\0" * (STRIDE * H))
+        emu.call("fill_floor_ceiling_span", surf, rec, 0)
+        image = emu.read(fb, STRIDE * H)
+        got = [image[r * STRIDE:r * STRIDE + W] for r in range(H)]
+        left = lo & ~3
+        right = left + ((min(hi, W) - left + 3) & ~3)
+        top, bottom = max(tl, tr, 0), min(bl, br, H)
+        for r in range(H):
+            row = bytes([1 + r]) * W if r < top or r >= bottom else b"\0" * W
+            bad += got[r] != bytes(row[x] if left <= x < right else 0 for x in range(W))
+        for x in range(lo, min(hi, W)):                    # the wall's own top and bottom, per column (@7806)
+            yt, yb = (((yl << 16) + (x - x0) * _tdiv((yr - yl) << 16, x1 - x0) + 0x8000) >> 16
+                      for yl, yr in ((tl, tr), (bl, br)))
+            missed += sum(got[r][x] == 0 for r in range(H) if r < yt or r >= yb)
+    ok = bad == 0 and missed == 0
+    print(f"  {'ok ' if ok else 'BAD'} 120 random walls: {bad} rows differ from the model "
+          f"(rows above the lower top end and below the higher bottom end); {missed} pixels left unfilled")
+    return ok
+
+
+# ---------------------------------------------------------------- span pool
+# Each level's busiest view found by a sweep of the game's own walk (JOURNAL, 2026-12-12): every
+# open cell at 16 facings, then a climb kept to points the player can stand on. Level as first
+# entered (dpin 128), light 7 (the goggles), no readied weapon; level 13 is JT 164's maze for seed
+# $1234. (level, eye, facing, spans, walls, objects drawn, objects hidden).
+SPAN_POOL_VIEWS = [
+    (0, (15744, 2688), 160, 73, 38, 29, 6), (1, (8704, 19968), 90, 71, 58, 13, 0),
+    (2, (17728, 2304), 24, 68, 52, 16, 0), (3, (18400, 2624), 224, 69, 41, 20, 8),
+    (4, (3104, 6624), 92, 70, 45, 25, 0), (5, (18944, 28160), 294, 96, 84, 12, 0),
+    (6, (13248, 6848), 256, 105, 78, 21, 6), (7, (18304, 24064), 256, 61, 31, 30, 0),
+    (8, (17280, 18944), 256, 58, 30, 28, 0), (9, (9856, 2560), 64, 54, 26, 28, 0),
+    (10, (8640, 16896), 232, 48, 17, 31, 0), (11, (28544, 25088), 256, 63, 29, 34, 0),
+    (12, (7776, 29280), 280, 64, 29, 35, 0), (13, (9728, 14912), 92, 52, 30, 22, 0),
+    (14, (12800, 2560), 40, 90, 26, 47, 17), (15, (16896, 19328), 384, 68, 32, 36, 0),
+    (16, (23968, 24928), 0, 82, 52, 30, 0), (17, (6720, 28544), 480, 90, 71, 19, 0),
+    (18, (7520, 31328), 471, 83, 68, 15, 0), (19, (20992, 3328), 28, 90, 61, 29, 0),
+    (20, (30208, 4608), 216, 93, 78, 15, 0), (21, (23584, 24000), 0, 80, 60, 20, 0),
+    (22, (22016, 10624), 144, 95, 77, 18, 0), (23, (13920, 18144), 260, 89, 74, 15, 0),
+    (24, (16896, 19968), 346, 44, 28, 16, 0),
+]
+
+
+def can_stand(level: bytes, x: int, y: int) -> bool:
+    """Where the player can be: not void, a door or a pillar (JT 161), and 409 clear of void (CODE 7 @11914)."""
+    cell = lambda cx, cy: _sector(level, cx, cy)[0] if 0 <= cx < 32 and 0 <= cy < 32 else 0  # noqa: E731
+    cx, cy, ox, oy = x >> 10, y >> 10, x & 1023, y & 1023
+    if cell(cx, cy) in (0, 2, 7):
+        return False
+    void = lambda dx, dy: cell(cx + dx, cy + dy) == 0                                        # noqa: E731
+    if (ox < 409 and void(-1, 0)) or (ox > 614 and void(1, 0)) or (oy < 409 and void(0, -1)) or \
+       (oy > 614 and void(0, 1)):
+        return False
+    return not ((ox < 409 and oy < 409 and void(-1, -1) and ox + oy < 409) or
+                (ox > 614 and oy < 409 and void(1, -1) and ox - oy > 615) or
+                (ox < 409 and oy > 614 and void(-1, 1) and oy - ox > 615) or
+                (ox > 614 and oy > 614 and void(1, 1) and ox + oy > 1639))
+
+
+def check_span_pool(emu: PidEmulator) -> bool:
+    """JT 192 / CODE 5 @12052: the 100-span pool has no guard, and level 6 needs 105."""
+    from mac_containers import resources_of_type
+    import math
+    maps = (ROOT / "data/hfs/Pathways_1995/Maps").read_bytes()
+    dpin = resources_of_type(ROOT / "data/hfs/Pathways_1995/Pathways Into Darkness.rsrc", b"dpin")[128]
+    old = {a: emu.read(a, 4) for a in (LEVEL_PTR, WORLD_PTR, A5 - 0x1A8E, A5 - 0x1A92, A5 - 0x175E, A5 - 0x175A)}
+    level, world = emu.alloc(16834), emu.alloc(9112)
+    emu.write(LEVEL_PTR, level.to_bytes(4, "big"))
+    emu.write(WORLD_PTR, world.to_bytes(4, "big"))
+    player = new_player(emu)
+    cos_t = emu.alloc(b"".join(w16(round(1024 * math.cos(2 * math.pi * i / 512))) for i in range(512)))
+    sin_t = emu.alloc(b"".join(w16(round(1024 * math.sin(2 * math.pi * i / 512))) for i in range(512)))
+    emu.write(A5 - 0x1A8E, cos_t.to_bytes(4, "big"))
+    emu.write(A5 - 0x1A92, sin_t.to_bytes(4, "big"))
+    room = 200                                            # room past the original's 100, so nothing is lost
+    spans, ptrs = emu.alloc(60 * room), emu.alloc(4 * room)
+    emu.write(A5 - 0x175E, ptrs.to_bytes(4, "big") + spans.to_bytes(4, "big"))
+    view, tri, pos = emu.alloc(0x60), emu.alloc(24), emu.alloc(8)
+    half = int(512 * math.atan(0.8) / (2 * math.pi) + 1)
+
+    def count(eye, facing, light=7, size=(384, 288)):
+        W, H = size
+        f, vh = 5 * W // 8, 5 * H // 6
+        v = bytearray(0x60)
+        for o, val, n in [(0x08, W, 2), (0x0A, H, 2), (0x0C, -614, 4), (0x10, 409, 4), (0x14, light, 2),
+                          (0x18, 2 if light == 7 else 1, 2), (0x1A, f, 2), (0x1C, vh, 2), (0x20, W // 2, 2),
+                          (0x22, H // 2, 2), (0x24, vh * -614, 4), (0x28, vh * 409, 4), (0x30, 1280, 4),
+                          (0x40, eye[0], 4), (0x44, eye[1], 4), (0x48, facing, 2)]:
+            v[o:o + n] = (val & ((1 << (8 * n)) - 1)).to_bytes(n, "big")
+        emu.write(view, bytes(v))
+        emu.write(pos, eye[0].to_bytes(4, "big") + eye[1].to_bytes(4, "big"))
+        emu.write(A5 - 0x1756, w16(0))
+        emu.call("JT 194", tri, pos, int(light * 1024 / math.cos(math.atan(0.8)) + 0.5), half, facing)
+        emu.call("JT 195", tri, view)
+        n = s16(emu.read(A5 - 0x1756, 2))
+        heads = [emu.read(spans + 60 * k, 6) for k in range(n)]
+        walls = sum(s16(h[0:2]) not in (1, 2) for h in heads)
+        hidden = sum(s16(h[0:2]) in (1, 2) and h[4:6] == b"\xFF\xFF" for h in heads)
+        sorted_ok = [int.from_bytes(emu.read(ptrs + 4 * k, 4), "big") for k in range(n)]
+        return n, walls, n - walls - hidden, hidden, sorted(sorted_ok) == [spans + 60 * k for k in range(n)]
+
+    ok = True
+    try:
+        for L, eye, facing, want, w_walls, w_drawn, w_hidden in SPAN_POOL_VIEWS:
+            reset_player(emu, player)
+            if L == 13:
+                emu.write(A5 - 0x1A98, w16(0x1234))
+                emu.write(level, maps[13 * 16834:14 * 16834])
+                emu.write(world, dpin[2876 + 13 * 9112:2876 + 14 * 9112])
+                emu.write(player, b"\x00" * 0x400)
+                emu.call("JT 164", 12, emu.alloc(8))
+                reset_player(emu, player)
+            else:
+                emu.write(level, maps[L * 16834:(L + 1) * 16834])
+                emu.write(world, dpin[2876 + L * 9112:2876 + (L + 1) * 9112])
+            lv = emu.read(level, 16834)
+            n, walls, drawn, hidden, ptrs_ok = count(eye, facing)
+            good = (n, walls, drawn, hidden) == (want, w_walls, w_drawn, w_hidden) and ptrs_ok and can_stand(lv, *eye)
+            line = (f"  {'ok ' if good else 'BAD'} L{L:<2} at {eye} facing {facing:3}: {n} spans "
+                    f"({walls} walls, {drawn} objects drawn, {hidden} hidden)")
+            if L == 6:
+                lights = [count(eye, facing, light)[0] for light in (5, 3)]
+                small = count(eye, facing, 7, (272, 204))[0]
+                good &= lights == [63, 32] and small == 105
+                line += f"; flashlight {lights[0]}, no light {lights[1]}, 272 x 204 view {small}"
+            ok &= good
+            print(line)
+        print(f"  {sum(v[3] > 100 for v in SPAN_POOL_VIEWS)} of {len(SPAN_POOL_VIEWS)} levels pass 100; "
+              f"the walk wrote all {max(v[3] for v in SPAN_POOL_VIEWS)} spans and pointers (no guard)")
+    finally:
+        for a, b in old.items():
+            emu.write(a, b)
+    return ok
+
+
 # ---------------------------------------------------------------- automap
 MAP_STEP = [(0, -1), (1, -1), (1, 0), (1, 1), (-1, -1), (-1, 0), (-1, 1), (0, 1)]  # A5 -$9C4 / -$9D4
 MAP_AWAY = [1, 3, 2, 6, 9, 8, 12, 4]   # A5 -$9B0: bit 0 = y-1, 1 = x+1, 2 = y+1, 3 = x-1
@@ -2201,6 +2432,9 @@ CHECKS = {
     "labyrinth": check_labyrinth,
     "sound_mix": check_sound_mix,
     "wall_texture": check_wall_texture,
+    "door_faces": check_door_faces,
+    "backdrop": check_backdrop,
+    "span_pool": check_span_pool,
     "automap": check_automap,
     "palette": check_palette,
     "renderer": check_renderer,

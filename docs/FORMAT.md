@@ -1815,8 +1815,9 @@ There is no free list: a slot is free when its link is `$FFFE`. JT 157
 the head of its cell's chain, writes X, Y, descriptor and flags and
 returns the index; with all 500 in use it writes nothing and returns
 −1. JT 241 and Drop (JT 215) test for −1; the creature projectile
-launch (CODE 7 @9148) and the armed Nuclear Device's drop (CODE 6
-@2960) do not (see **Projectiles** and **Use effects (JT 214)**). JT
+launch (CODE 7 @9148), the armed Nuclear Device's drop (CODE 6
+@2960) and JT 168 (CODE 4 @5692) do not (see **Projectiles**, **Use
+effects (JT 214)** and **Items the game makes**). JT
 159 (CODE 4 @3430) moves an object; JT 158 (CODE 4 @3328) unlinks one
 and writes `$FFFE`; JT 164 writes `$FFFE` to all 500 links. The table
 can fill in a long stay on one level, since bodies keep their objects
@@ -2398,7 +2399,8 @@ endpoint is left of its first on screen (`d7 < d6`, CODE 5 @14266; `d6`, `d7`
 are the x of the first and second point the caller passes). A cardinal wall
 runs east or south from its first point (CODE 5 @13832–@13928), so this is an
 east–west wall seen from the north or a north–south wall seen from the east;
-a chamfer's points are in the order of the chamfer table. With L, R the left
+a chamfer's points are in the order of the chamfer table, and a door face's
+run from its moving edge to its fixed edge. With L, R the left
 and right ends and b = `$200` on that branch, 0 on the other:
 
 ```
@@ -2681,7 +2683,10 @@ JT 184 (CODE 5 @1138) builds the palette each time it runs, in this order.
    the animated entries, so ordinary colour matching (the desktop,
    frames, menus, `RGBForeColor`) never uses them; it takes the
    nearest of white, black, the interface colours and the device's
-   other unreserved entries (Toolbox behaviour).
+   other unreserved entries. What those hold is the Palette Manager's
+   and the screen's, not the game's: nothing in the code sets or reads
+   them. Nor does it check that d6 + 26 stays within 256 (CODE 5
+   @3316–@3376), which d6 ≤ 227 ensures.
 6. **Runs** (CODE 5 @3884, from the shade fill after the plant), over
    entries 0 to d6 − 1. A run starts at the first entry not yet in a run
    and takes each next entry that is not greater than the entry before it
@@ -2791,9 +2796,24 @@ selects the anchor:
 | low | 0, 1 | S0 | S0 + position |
 | high | 2, 3 | S0 + `$400` (1024) | fixed − position |
 
-Texture v runs `$400`−pos to `$400` (1024) when the dir bits differ,
-0 to pos when they match. The texture stays pinned to the world
-rather than stretching.
+**Ends and texture.** Each face goes to @14006 from the moving edge to
+the fixed edge (CODE 5 @16324, @16498) and the cap from the +256 side
+to the +768 side. The moving edge is therefore the first point, so a
+face takes the `+$200` y bias (see the anomaly under **Screen X**,
+above) when its fixed edge is left of its moving edge on screen.
+
+JT 254 gives the texture range S to E in 1/1024: `$400`−pos to `$400`
+(1024) when the dir bits differ, 0 to pos when they match. The +256
+face uses S to E. The +768 face uses `$400`−E to `$400`−S (CODE 5
+@16394–@16438), so on one face the range is 0 to pos and on the other
+`$400`−pos to `$400`. A face's texture runs left to right on screen
+from either side, so on both sides the moving edge shows an edge column
+of the art: **the art slides with the leaf**, and does not stretch. A
+clip by the screen edge scales the range like any wall's: @16202 turns
+the fractions @14006 left in the span into
+`+$18` = (S + ((E − S) × `+$18` >> 16)) << 6 and
+`+$1C` = (E − S) × `+$1C` >> 10 (CODE 5 @16328–@16390, @16502–@16564).
+`tools/check_claims.py door_faces` runs @16202 on 128 views.
 
 Position 0 skips the draw entirely (CODE 7 @15512 `tst.w` / `beq`).
 
@@ -3029,7 +3049,9 @@ or 7. The far corners therefore sit at depth `light × 1024`.
 4. Each cell row takes the union of the ranges on its two bounding
    lines. The rows just above the first line and below the last line
    copy their neighbour's range. Then the cell of each of the three
-   points is added to its row.
+   points is added to its row. That cell can lie off the grid (CODE 5
+   @10744–@10784 does not clamp its x), but the walk never gets there: it
+   does not go on from a void cell, and every border is void.
 
 **The walk (CODE 5 @12052).** It is a breadth-first search from the
 eye's cell. Queue entries are 6 bytes (x, y, barred directions). The
@@ -3348,8 +3370,21 @@ CODE 3 @14920 renders a frame through JT 194–197 (CODE 5):
    by mean depth, near first. See **View triangle and cell walk**.
    The pool holds 100 spans and the pointer array 100 pointers (JT 192).
    Nothing checks the count: each emitter fills slot `-$1756` and adds
-   one, so a 101st span writes past the pool. The original has no
-   defined behaviour there; a port should size its list to fit.
+   one, so a 101st span writes past the pool, and the pointer fill
+   (@13346) writes past the array. Real views get there. On level 6
+   (Ascension) as first entered, with the Infra-Red Goggles on, the
+   view from (13248, 6848) facing 256 makes 105 spans (78 walls, 21
+   objects drawn, 6 hidden objects, which still take a slot), at
+   either view size. The player can stand there, and the goggles
+   (which start on levels 11 and 15) can be carried back up to level 6.
+   The same view makes 63 with the flashlight and 32 with no light. A
+   readied weapon adds 1 span and the swarm up to 6 (see **Screen
+   overlays (the swarm)**). No
+   other level passes 100 as first entered: the next busiest are level
+   5 (96) and level 22 (95). Moving creatures and dropped items change
+   these counts. The original has no defined behaviour past 100; a port
+   must size its list to fit. `check_claims.py span_pool` reruns each
+   level's busiest view.
    @17190 dispatches each cell’s contents;
    @13440 and the door / chamfer routines call **@14006**, which
    rotates both endpoints into view space (JT 146), clips them
@@ -3367,6 +3402,17 @@ CODE 3 @14920 renders a frame through JT 194–197 (CODE 5):
    rows, see **Floors and ceilings**) and draws every span with one
    of three column or sprite drawers.
 
+**What the backdrop covers.** All of it is painted before the first
+span is drawn: the horizon row (view `+$22`) across the whole width
+(CODE 5 @11164–@11218); full-height columns between the type 0 spans,
+and left and right of them (CODE 5 @11428–@11472, @11518–@11558); and over each type
+0 span's columns, rows 0 to max(`+8`, `+$A`) − 1 and from min(`+$C`,
+`+$E`) down (CODE 5 @7302–@7362, @7404–@7480). Left edges are rounded down, and
+widths up, to 4 pixels. A wall's own rows always lie between its two
+ends', so every pixel that no wall covers is painted, and none is
+painted over a wall. Filling the whole view and then drawing the walls
+gives the same frame (`tools/check_claims.py backdrop`).
+
 **Clipping (CODE 5 @15682).** An end (z, l) is clipped if `z < 51` (`$33`) or
 `|l| > (z × $400 (1024)) / view+$30` (32-bit, truncated; `view+$30` = 1024 ×
 `view+$1A` / `view+$20` = 1280 at both view sizes). The face is dropped if both
@@ -3383,7 +3429,9 @@ kept fraction F = |t| × 64               (16.16; $10000 (65536) = the whole fac
 ```
 
 All 32-bit, divides truncated toward zero; coordinates enter the products as
-16-bit words and t is kept as a word. t is in 1/1024 of the face from Q. An
+16-bit words and t is kept as a word. Nothing guards the divide (CODE 5
+@16134): a face exactly parallel to the side plane divides by 0 and traps
+the 68020, so a port should drop it. t is in 1/1024 of the face from Q. An
 unclipped end has F = `$10000` (65536). Last, the face is dropped if either end is
 still nearer than 51. There is no near-plane clip: when a face crosses
 z = 51 between the side planes, its near end lands on a side plane still
@@ -4354,8 +4402,11 @@ ways. `check_claims.py keys` runs @998 over 1,056 key states.
 A5 `-$1B9C` `+$42`), the VBL (@642) reads the button and the pointer
 (`_GetMouse` into device `+$46`, local to the view window). Pressing
 the button inside the view window, but not in its bottom-right 16 × 16
-grow-box corner, sets device `+$43`. It stays set while the button is
-held. While it is set, @998 calls @1618, which presses arrow keys from
+grow-box corner, sets device `+$43`. Only the first VBL that finds the
+button down tests the pointer (`+$45` keeps the last state, CODE 1
+@718), so a press made outside and dragged in does not steer. It stays
+set while the button is held. While it is set, @998 calls @1618, which
+presses arrow keys from
 the pointer `(h, v)` in window coordinates, with
 `tw = portRect.right / 3` and `th = portRect.bottom / 3` (`divs.w`,
 truncated):
@@ -4399,9 +4450,15 @@ sound (10600), and one that starts pain flinches it and shows its
 shield panel. A blocked step keeps the player in the old cell: on each
 blocked axis the coordinate is set to that cell’s edge (cell offset 0
 moving west or north, `$3FF` moving east or south), and the other axis
-keeps its movement, so the player slides along. A diagonal step tries
+keeps its movement, so the player slides along. If the step stays in
+the same column of cells y is stopped; else, if it stays in the same
+row, x is (CODE 7 @11702–@11726). So a step that stays inside a blocked
+cell (a door closing on the player) sends y to `$3FF`, whichever way it
+goes. A diagonal step tries
 the cell at (old x, new y) first. If it is open, only x is stopped. If
 not, y is stopped, and x as well when (new x, old y) is blocked too.
+These two tries use JT 161 alone (CODE 7 @11752, @11788), so only the
+cell the step lands in can bump a Sentinel.
 Then the void-face clamps below apply (@11914).
 
 The bump puts the Sentinel into its hit reaction (slot state 3).
@@ -5628,6 +5685,8 @@ gets flags `$0007` (@3270), and STR# 2005[13] “%s dropped.” is posted.
 Success returns `$FFEC`. If the object table has no free entry (JT 157
 returns −1, CODE 6 @3312) the drop still returns `$FFEC`: the tree is
 already in t2 but gets no t1 entry and no object, so the item is lost.
+The treasure is taken off and “%s dropped.” posted as usual, since both
+come before JT 157 (CODE 6 @3172, @3228).
 
 **Items the game makes (JT 168, CODE 4 @5570).** JT 168 takes the
 first free t2 slot (none free: nothing is made) and writes
@@ -5638,7 +5697,9 @@ the item's sprite descriptor (JT 211) and flags `$0007`, and appends
 `(object, t2 slot)` to t1 without checking t1's count. With 30 already
 there (a drop stops at 30) the 31st entry lands at world `+$25C`
 (604), on t2 slot 0's id and word 1, since t1 ends where t2 begins;
-the count becomes 31. That takes 30 ground items on L17 when trigger
+the count becomes 31. Nor does it test JT 157's −1: with the object
+table full the t1 row holds object −1 and the item is never offered.
+The overflow takes 30 ground items on L17 when trigger
 22 fires, or on L24 when wave 12 ends. Flags 7 make it an auto-pickup
 item, like a dropped one. Three items come this way: the Nuclear
 Device (16) at L17 (29,11) from trigger 22, the Alien Gemstone (32) at
@@ -6499,7 +6560,8 @@ another active creature under 340 (`$154`) unless the step moves away
 from it; the player at 425 or less (`< $1AA` (426)), so creatures stop
 about 0.4 cell short. Moving away is judged on the step's longer axis
 (either on a tie): the distance to that creature on that axis must
-grow without the step passing it. There is **no wall, void or
+grow without the step passing it, so stepping away from a creature that
+was level on that axis counts (CODE 7 @7810–@7834). There is **no wall, void or
 cell-type test** on creature movement. After each step it takes (a
 refused step tests nothing), the walk tests the point reached (CODE 7
 @7072–@7248). When that point is a quarter-cell into the waypoint cell
@@ -7963,7 +8025,7 @@ The shape cache, the palette build, the wall drawer’s inner steps and the Shap
 | CODE 5 @7906 |  | `edge_step` | Advances the edge DDA one column: y16 += slope, y = (y16 + $8000) >> 16, x++. |
 | CODE 5 @7946 |  | `fill_rows_from_table` | Row filler for the floor and ceiling (from @7536). Takes a block {dest, source, row skip, width in longs, rows}; for each row it reads the next long of the source (the scanline table at A5 -$17FA) and stores it across the row, then adds the skip to reach the next row. |
 | CODE 5 @8128 |  | `wall_column_pixels` | One wall column: texel col[v>>16], v += dv; per pixel an LFSR ($B400) below the fraction picks the next band row, else this band. |
-| CODE 5 @9250 | 192 | `alloc_span_buffers` | Allocates the span pool (6000 bytes = 100 spans of 60) at A5 -$175A and its 100-pointer sort array (400 bytes) at -$175E. Nothing checks the 100-span limit. |
+| CODE 5 @9250 | 192 | `alloc_span_buffers` | Allocates the span pool (6000 bytes = 100 spans of 60) at A5 -$175A and its 100-pointer sort array (400 bytes) at -$175E. Nothing checks the 100-span limit, and level 6 reaches 105 with the goggles on (see **Frame pipeline**). |
 | CODE 5 @9282 | 193 | `view_setup` | View setup, run by JT 138 (CODE 3 @16944) once the view is sized. From the view record's width (+8), height (+$A), eye heights (+$C, +$10) and shade divisor (+$14) it computes with SANE: `+$1A` = 5W/8, `+$1C` = 5H/6, `+$1E` the half field of view in 512ths (55), `+$20` / `+$22` the centre, `+$24` / `+$28` = `+$1C` × each eye height, `+$2C` the view triangle's reach, `+$30` the side-plane slope and `+$34` = `+$14` × 1024. See **View record fields**. |
 | CODE 5 @11834 | 198 | `aim_target` | Target query for the hitscan (CODE 7 @2002). Scans the sorted spans (A5 -$175E, count -$1756) for the nearest one deeper than *depth whose emitted ends `+0` / `+2` (not the trimmed `+4` / `+6`) put the centre column c = `view+$20` strictly between them, or, with n ≠ 0, put an end strictly within W/n of c (c − W/n < end < c + W/n, W/n = `view+$8` / n truncated); signed word compares (CODE 5 @11926–@11954). With n = 0 a nearer wall span blocks (result −1); with n ≠ 0 walls are ignored. A target is a type-2 span with `+2` below 4 whose object (`+6`) is −1 or has flags bit $4000. Returns the object and stores its depth in *depth, so repeated calls walk targets near to far. |
 | CODE 5 @16912 |  | `draw_secret_exit` | Draws a change-level cell (nibble 3) for the dispatch @17190, from its `level_change_list[type_addl]` entry. Only the secret exits show: type 2 adds a full-height face running north–south through the cell centre (x + $200, y + $40 to y + $3C0), type 3 the same face running east–west; types 0, 1 and 4 draw nothing. The span (@14006) is type 2 with `+2` = 4, descriptor 0 and no object, so JT 197 draws it as a tint through -$17CA (the wall drawer @5708 with its last flag; no texels are read) and JT 198 never aims at it. |
@@ -8391,6 +8453,7 @@ pixel pointer. `tools/doc_coverage.py` counts neither as a global.
 | A far plane exists in the renderer | No depth test in projection. The cell walk stops at the view triangle (depth `light × 1024`), where shading has already reached black. |
 | The cell walk (CODE 5 @12052) is an unbounded BFS, visited bitset at A5 `-$2EA` | It only queues cells inside the view triangle's rows (JT 195), bars stepping back, and keeps the bitset on its own stack frame (`-$2EA(A6)`). `check_claims.py renderer`. |
 | Index 2 transparency comes from the shade table's alpha | The load remap (CODE 5 @3670) turns the header `+$12` index (2) into texel 0, which the drawers skip. |
+| A door's texture stays pinned to the world as it opens | It slides with the leaf, on both sides: the +768 face takes the mirrored range (CODE 5 @16394–@16438). `check_claims.py door_faces`. |
 | The player has a collision radius against the door leaf | The mover contains no radius and no `(1024 − position)` term. JT 161 is `position > $200` (512) (`bgt`, so 513+) or `command == 2`. |
 | A5 `-$1BCA` (7114) is runtime state | It is not. DATAINIT 1, no writer. **Hardcode 1.** A port **must run** the SET branches (they always run in the original): creature proximity revert CODE 7 @3242, JT 242 draw wake CODE 7 @190, JT 130 light radius CODE 3 @14134, JT 134 goggles flag and object mask CODE 3 @14964. Opposite of `-$1BCC`. (CODE 1 @940 and CODE 4 @4348 test `-$1BCC`, not this flag; CODE 4 @4348's dead branch would put the Violet Crystal back on every Labyrinth load.) |
 | A5 `-$1BCC` (7116) is runtime state | It is not. DATAINIT 0, no writer. **Hardcode 0.** A port **must omit** the CLEAR branch (JT 239 returning `view+$14` (20) = 5) — it is unreachable. Opposite of `-$1BCA`. |
