@@ -87,7 +87,7 @@ and `out/strings.json`.
 | 2015 | 6 | Item-name suffixes posted to the message ring, three on/off pairs: [0] ` ready.` / [1] ` put away.`; [2] ` turned on.` / [3] ` turned off.`; [4] ` worn.` / [5] ` removed.` The pair is chosen the same way as the inventory suffix, so the message and the line cannot disagree. |
 | 2016 | 2 | Weight formats (`Total Weight: %3.2f kg.` / `Weight: %3.2f kg.`) |
 | 2017 | 8 | Endgame scoring formula, not just labels: Carnage Bonus +1 per 250 bodies, Accuracy Bonus +1 per 10% over 40%, Treasure Bonus +1 per $100K, Time Bonus +1 per 10 hours left, plus Mission, Survival and Damage Ratio. A separate score from the Progress panel’s `%d of 41`. |
-| 2018 | 28 | Level names (resource-fork copy). Indices 0–24 match the 25 Maps records. 25–27 are `Entrance To Hell`, `Search Me!`, `Carnage From Above`. UNTESTED whether those three dungeons load. |
+| 2018 | 28 | Level names (resource-fork copy). Indices 0–24 match the 25 Maps records. 25–27 are `Entrance To Hell`, `Search Me!`, `Carnage From Above`. They cannot load in this build; see the note under **Sector (16 bytes)**. |
 | 2019 | 2 | Floor&Ceiling Textures / Plain Floors&Ceilings. **No reader.** Cut content. |
 | 2020 | 5 | Demo file names (Demo Maps, Demo Shapes, …). **No reader.** Cut content. |
 | 2021 | 3 | Ground Floor, Charon Doesn't Make Change, Come And Take Your Medicine. **No reader.** Cut content. |
@@ -721,7 +721,16 @@ except 200).
 
 STR# 2018 entries 0–24 match Maps record order. Entries 25–27
 (Entrance To Hell, Search Me!, Carnage From Above) have no
-record. UNTESTED whether those three dungeons load.
+record, and nothing can reach them. Every `level_change_list` entry
+on the 25 levels leads to 0–24, JT 80's only caller takes its level
+from that list, and the save file's block table holds 25 levels a
+row. Only an edited save could name one. CODE 2 @9968 seeks to
+`level × 16834` in Maps with no bound check. Maps holds exactly 25
+records, so that read fails, and @9968 calls JT 265 for the fatal
+ALRT 128 with STR# 128[10] (“Your “Maps” file appears to be corrupted
+or otherwise unreadable.”), which quits. (The level's world block
+lies past its row's 25 entries in the block table, so that read can
+fail first, with its own alert.)
 
 Resource-fork names still differ in spelling (the / The, extra `!`).
 Demo record 0 is `Pathways into Darkness…`, not Ground Floor.
@@ -1314,7 +1323,8 @@ layouts (`sum(w×h)` plus align-4 equals v4 and the offsets
 partition `[0, v4)`). Object s1 world-space width/height/lift live
 at `+$8`/`+$A`/`+$C` (see **Billboards**).
 
-`u16[0]` is a **class tag**. It selects how s2 is read. It is
+`u16[0]` is a **class tag**. The game reads it only as 6 or not 6
+(CODE 5 @1884, below), which picks the wall path or the plain one. It is
 **not** a palette selector: its range does not fit
 `0 .. (table_count-1)` under any 0-based, 1-based, or modulo
 reading.
@@ -1329,8 +1339,16 @@ HYPOTHESIS: a wall's class is the wall tag the tile was cut for.
 (width × height) with class tags 1, 3, 2, 4, 5: the full width, the
 ¾ spans of tags 3 and 2, the centred half of tag 4, and about the
 chamfer's diagonal for tag 5. The height is the same on every 192
-tile (113; 120 on 193 and 194). The drawer is not known to read the
-class.
+tile (113; 120 on 193 and 194). The game itself reads the tag in one
+place, and only to tell 6 from the rest. `unpack_wall_descriptor`
+(CODE 5 @1884) compares it with 6. Class 6 records only the mirror
+bit (`$4000`) and the `$8000` bit of s1 `+2`. Any other class takes the wall path: the layer shape when s1
+`+2` has `$8000`, then the overlay test (@2030). Classes 1–5 are never
+told apart, so the tag does not change how a wall is drawn. The two
+other routines that read s1 records, `shape_frame_size` (@1306) and
+`unpack_object_descriptor` (@1454), do not read it; they are the only
+other places the code indexes 32-byte s1 records. The hypothesis
+above is about how the tiles were cut, not about the game.
 
 Object s1 (CODE 5 @1454): `+$8` (8) width, `+$A` (10) height,
 `+$C` (12) lift. Billboard bottom = `view+$0C` (12) (−614) + lift.
@@ -4649,7 +4667,13 @@ sound for each door at `$400`. The world tick runs the clock (its step
 11) before the pulse (step 12), so when both timers run out on one
 tick the doors open and `+$1AA` is cleared before the pulse would
 kill; a rest step runs the pulse first (JT 249, CODE 7 @9610), and
-there the death comes first. What this means in play is UNTESTED.
+there the death comes first. `check_claims.py door_timer` runs JT 248
+and JT 249 on both cases. Without the Red Cloak the death timer always
+runs out first: it starts 216,000 ticks shorter and both lose the same
+delta, in play and at rest. With the cloak worn throughout, the doors
+always open first. So both timers run out together only when the cloak
+goes on or off during the countdown. In play the window is one tick;
+in a rest step it is the whole step (25,200 ticks on the clock).
 
 ### The timed-effects pulse (CODE 7 @12696)
 

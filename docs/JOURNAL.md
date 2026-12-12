@@ -1460,3 +1460,15 @@ were run. Reports live under `reference/docs/`.
   reach 75. Not covered: creatures moving and gathering, dropped items,
   and the weapon and swarm spans (+1, up to +6). New check `span_pool`
   reruns each level's busiest view (25 views, under 30 s).
+- **2026-12-12 (three UNTESTED notes)** — Closed three notes FORMAT
+  still marked as unknown. Levels 25–27 (STR# 2018's extra names)
+  cannot load: no exit leads past 24, the save's block table holds 25
+  levels a row, and CODE 2 @9968 reads Maps at `level × 16834`
+  unchecked. Maps holds 25 records, so an edited save gets the fatal
+  "Maps file" alert. When trigger 23's two timers run out together,
+  play opens the doors and the player lives, and a rest step kills
+  first. New check `door_timer` runs JT 248 and JT 249 for both. Only
+  switching the Red Cloak during the countdown can line them up. The
+  s1 class tag is read once, at CODE 5 @1884, as "6 or not": classes
+  1–5 are never told apart, so the tag cannot change how a wall is
+  drawn.

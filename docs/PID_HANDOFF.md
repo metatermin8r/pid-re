@@ -13,7 +13,7 @@ segment and offset or by jump-table entry: the game itself in the
 sections, the plumbing and the libraries in FORMAT **Helper index**.
 Every function and every A5 global also has a name in
 `formats/symbols.tsv`. `tools/check_claims.py`
-holds 23 checks that run the game’s own code against models of what
+holds 24 checks that run the game’s own code against models of what
 the docs say. `tools/export_reference.py` turns those models into
 test data for a port (`docs/REFERENCE_DATA.md`).
 `docs/PLAYTEST.md` lists what only playing the original can

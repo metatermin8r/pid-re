@@ -93,6 +93,62 @@ def check_cedar_timer(emu: PidEmulator) -> bool:
     return ok
 
 
+def check_door_timer(emu: PidEmulator) -> bool:
+    """JT 248 / JT 249: trigger 23's door timer and death timer running out together."""
+    p = new_player(emu)
+    saved, calls, n_now = {}, [], [1]
+
+    def patch(addr, fn):
+        saved.setdefault(addr, emu.read(addr, 6))
+        emu.write(addr, b"\x4E\xF9" + emu.hook(fn).to_bytes(4, "big"))
+
+    def jt(n):
+        return code_addr(*emu.jt[n])
+
+    def args(e, k):
+        return [s32(e.arg(i)) for i in range(k)]
+
+    # Everything in the tick and the rest step but the clock (CODE 7 @13138) and the pulse (@12696).
+    patch(jt(8), lambda e: n_now[0])                                  # tick_delta gives n
+    for n in (9, 10):
+        patch(jt(n), lambda e: 0)                                     # no fire, no crystal latch
+    for n in (238, 23, 113):
+        patch(jt(n), lambda e: None)                                  # pitch, swarm, watch
+    for seg, off in ((7, 9982), (7, 16404), (7, 16002), (7, 15230), (7, 1188), (7, 354), (7, 3578),
+                     (7, 14300), (3, 3082), (3, 3286), (6, 8632)):
+        patch(code_addr(seg, off), lambda e: None)
+    patch(jt(253), lambda e: calls.append(("door", *args(e, 2))))
+    patch(jt(237), lambda e: calls.append(("hit", *args(e, 4))))
+    DOORS = [("door", 4, 1), ("door", 5, 1)]
+    DEATH = [("hit", -1, 600, -1, 0x12)]                              # the player's HP, cause $12
+    cases = [  # label, routine, n, +$1AA, +$1AE, Red Cloak, calls in order
+        ("play, both run out on one tick", "JT 248", 1, 1, 1, 0, DOORS),
+        ("play, door timer one tick behind", "JT 248", 1, 1, 2, 0, DEATH),
+        ("play, Red Cloak (m = 2n)", "JT 248", 1, 1, 2, 1, DOORS),
+        ("rest, both run out in one step", "JT 249", 0, 1, 1, 0, DEATH + DOORS),
+        ("rest, death timer has 4,800 left", "JT 249", 0, 30000, 20000, 0, DOORS),
+        ("rest, Red Cloak (pulse 12,600)", "JT 249", 0, 20000, 20000, 1, DOORS),
+    ]
+    ok = True
+    try:
+        for label, routine, n, aa, ae, cloak, want in cases:
+            reset_player(emu, p)
+            emu.write(p + 0x1AA, aa.to_bytes(4, "big") + ae.to_bytes(4, "big"))
+            emu.write(p + 0x134, bytes([cloak]))
+            n_now[0] = n
+            calls.clear()
+            emu.call(routine)
+            left = (s32(emu.u32(p + 0x1AA)), s32(emu.u32(p + 0x1AE)))
+            good = calls == want and left[1] == (ae - 1 if want == DEATH else 0)
+            ok &= good
+            shown = ", ".join("death" if c[0] == "hit" else f"door {c[1]} opens" for c in calls) or "nothing"
+            print(f"  {'ok ' if good else 'BAD'} {label:34s} {shown}; +$1AA {left[0]}, +$1AE {left[1]}")
+    finally:
+        for addr, b in saved.items():
+            emu.write(addr, b)
+    return ok
+
+
 def check_weapon_damage(emu: PidEmulator) -> bool:
     """CODE 7 @17570: damage = base + base*(rank - cells)/5, no clamp; knife flat 20."""
     p = new_player(emu)
@@ -2425,6 +2481,7 @@ def check_helpers(emu: PidEmulator) -> bool:
 
 CHECKS = {
     "cedar_timer": check_cedar_timer,
+    "door_timer": check_door_timer,
     "weapon_damage": check_weapon_damage,
     "creature_hit": check_creature_hit,
     "creature_path": check_creature_path,
