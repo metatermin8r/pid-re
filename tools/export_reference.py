@@ -394,6 +394,22 @@ def player_step(game: Game, per_level: int = 120) -> dict:
             "cases": cases}
 
 
+def creature_revert(game: Game, n: int = 3000) -> dict:
+    """CODE 7 @3242: the player's step is undone when it ends under 340 from an active creature and nearer."""
+    cases = []
+    for old, new, pts in cc.revert_cases(random.Random(151), n):
+        undone = cc.revert_model(old, new, pts)
+        out = old if undone else new
+        cases.append({"oldX": old[0], "oldY": old[1], "newX": new[0], "newY": new[1],
+                      "creatures": [v for p in pts for v in p], "reverted": undone, "outX": out[0], "outY": out[1]})
+    return {**header("CODE 7 @3242 (creature revert)", "FORMAT Player movement, Creature revert",
+                     "creatures = (x, y) of each active creature slot's object, any state, up to 12. "
+                     "distance = JT 151, min + (max >> 1) of |dx| and |dy|. reverted when any creature is < 340 "
+                     "from new and nearer to new than to old; then out = old, with no sliding. This is the last "
+                     "step of CODE 7 @11914, applied to the point the step clip and the void keep-out leave."),
+            "cases": cases}
+
+
 def statistics(game: Game) -> dict:
     rng, cases = random.Random(87), []
     for _ in range(150):
@@ -442,7 +458,7 @@ def main() -> None:
         "view_rows": rows, "cell_walk": walk, "occlusion": occ, "wall_texture": walls,
         "sound_mix": sound_mix(game), "labyrinth": labyrinth(game), "autoload": autoload(game),
         "mouse_steering": mouse_steering(game), "keys": keys(game), "player_step": player_step(game),
-        "statistics": statistics(game),
+        "creature_revert": creature_revert(game), "statistics": statistics(game),
         "scri_similarity": scri_similarity(game),
     }
     total = 0

@@ -11,6 +11,18 @@ characters; see **Typed codes**). **ANYWHERE** lets you save anywhere but
 levels 13 and 24, so you can set up a test and reload it. **CARNAGE**
 shows the statistics dialog at any time.
 
+Some rules below have also been run in the emulator with the game's
+own code, so seeing them in play only confirms the last step: rest
+healing, crystal charge, silent ticks (`check_claims.py pulse`), the
+Pale Violet shield (`damage_taken`), Wraiths waking unseen
+(`draw_wake`), and the Red Velvet Bag's weight, first takes, the full
+level 14 and the Nuclear Device's pickup (`items`). So have using,
+opening and moving items (`inventory`), firing and crystals
+(`hitscan`, `player_fire`), creatures (`creature_attack`,
+`creature_tick`), new games, saves and level changes (`saved_games`),
+doors, Rest and the swarm (`small_rules`) and the drawing of sprites
+and walls (`drawing`, `shading`).
+
 ## Screen effects (**Palette effects**)
 
 - [ ] A **Ghast** hit jolts the view for about 2/3 s, with no colour
@@ -24,8 +36,9 @@ shows the statistics dialog at any time.
 - [ ] With the **Pale Violet Potion**'s shield up, hits flash pale
       yellow briefly and cost no health.
 - [ ] With the **Infra-Red Goggles** on, **Invisible Wraiths** can be
-      seen and **Phantasms** cannot; with them off it is the other way
-      round (**View record fields**, `+$18`).
+      seen and level 11's **Phantasms** cannot; with them off it is the
+      other way round (**View record fields**, `+$18`). The Phantasms
+      placed on levels 4–6 should show with the goggles on or off.
 - [ ] The **Infra-Red Goggles** turn the whole view orange, with a
       shimmering grain (**Dither LFSR**). Without them the dither
       stays still.
@@ -124,9 +137,12 @@ shows the statistics dialog at any time.
 
 ## Left over from earlier sessions
 
-- [ ] The **door at position 500** that blocked the player twice
-      (see PID_HANDOFF.md, Still open). It has not been reproduced
-      since.
+- [x] The **door at position 500** that blocked the player twice.
+      Settled 2026-12-12 by running the game's code: creatures, not
+      the door. Seeing the creatures behind the door wakes them, and
+      you cannot step within about 340 of an awake one. They come
+      through the half-open door and usually hold you in the doorway
+      (FORMAT **Creature revert**).
 - [ ] **Resource 128's chrome** (the title art) drawn in the 3D view:
       the code says nearly black greys on Ground Floor, where its
       dialog shows blue (PID_HANDOFF.md, “Original chrome run”).

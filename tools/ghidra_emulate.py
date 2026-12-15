@@ -54,9 +54,10 @@ PROGRAM_NAME = "PathwaysIntoDarkness_2.0"
 A5 = 0x00100000
 BELOW_A5 = 7592
 CODE_BASE = 0x00800000
-HEAP_BASE = 0x00C00000
-STACK_TOP = 0x00E00000
-RET_SENTINEL = 0x00DFFF00
+HEAP_BASE = 0x00C00000        # grows up and is never freed: a full check_claims.py run takes 1.7 MB
+STACK_TOP = 0x01C00000
+RET_SENTINEL = STACK_TOP - 0x100
+STACK_ROOM = 0x20000
 
 
 def code_addr(seg: int, off: int) -> int:
@@ -221,6 +222,8 @@ class PidEmulator:
         addr = self.heap
         data = bytes(data_or_size) if not isinstance(data_or_size, int) \
             else bytes([fill]) * data_or_size
+        if addr + len(data) > STACK_TOP - STACK_ROOM:
+            raise EmulationError("the emulator's heap is full")
         if data:
             self.write(addr, data)
         self.heap += max(len(data), 1)

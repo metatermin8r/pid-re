@@ -531,7 +531,8 @@ that lands exactly on 0 or `$400` keeps its command until the next
 tick overshoots; nothing tells the two apart, since only JT 161 and
 the path window read the command, both as `command == 2`. JT 253
 (CODE 7 @15020) writes a new command at once over the old one. Every
-shipped door starts with command 0.
+shipped door starts with command 0. `check_claims.py small_rules` runs
+the ticker, JT 253 and JT 252 on every level's doors.
 
 A stride-16 table at A5 `-$8E0` (2272), indexed by
 `door_list.texture`, holds each door kind's art, sounds and rates:
@@ -753,7 +754,8 @@ and the map (CODE 2 @15220) all skip types outside 0–3, and CODE 5 @16912
 handles only 2 and 3.
 
 Monster type (header list): `−1` none, `0` nightmare … `16` venomous
-skitter (see `formats/pid_level.ksy`). Frequency pairing not verified.
+skitter (see `formats/pid_level.ksy`). Each entry's frequency is its
+weight in the respawn roll (see **Death and respawn**).
 
 ---
 
@@ -1170,10 +1172,10 @@ Stop when emitted >= the declared u32be at src+0. There is no skip
 opcode, no transparent run, and no 16-bit length.
 
 ANOMALY: 11,372 bytes of packed data remain after the declared
-count is met on resource 192, starting `13 14 15 16`. Purpose
-UNKNOWN. It is not missing tile data. 13/50 resources leave an
-unread packed tail the same way; that is the engine’s stop
-condition (`CMP.L D2,D4` / `BGT`).
+count is met on resource 192, starting `13 14 15 16`. It is not
+missing tile data, and the game never reads it: the decoder stops at
+the declared count (`CMP.L D2,D4` / `BGT`). 13/50 resources leave an
+unread packed tail the same way. A port ignores the tails.
 
 There is no format tag, no 23-byte packed header, and no
 raw/compressed boundary inside the resource. Packed offset 4 is
@@ -1517,9 +1519,10 @@ reserved indices (0 = padding, discard; 2 = transparent), the
 s3 partition, and **which s1 tile a wall descriptor selects**
 (bits 0–6) are established. `$217F` is closed (out-of-range
 s1index; skip). PID does **not** render floors or ceilings as
-geometry (see **Rendering — floors and ceilings**); `.256`
-195–202 exist as art, have no shade table, and are not
-referenced by `texture_list`. s1 `+$8`/`+$A`/`+$C` (width /
+geometry (see **Floors and ceilings**); `.256` 195–202 exist as
+art, have no shade table, and are not referenced by
+`texture_list`. JT 170 picks one per level for the textured floor,
+which is never drawn. s1 `+$8`/`+$A`/`+$C` (width /
 height / lift) are under **Billboards**. Weapon-overlay frames
 and `$4000` (16384) mirroring are under **Weapon overlay**.
 Shade tables are per `(resource, variation)`, not per level.
@@ -1768,7 +1771,8 @@ tree has been moved out), drop and JT 168 (append) and JT 164 (clear).
 They do hold slots, because every free-slot test reads word 0 alone
 (CODE 6 @7024, CODE 6 @6184, CODE 4 @5594). So a new game's L14 has
 all 40 slots in use and refuses every drop with STR# 1000[7] until
-something there has been taken, and L9 has one free slot. Load them as
+something there has been taken, and L9 has one free slot; every other
+level takes a drop as first entered (`check_claims.py items`). Load them as
 in-use records and never show them. Free records also keep their old
 words 1–3, since a record is freed by writing word 0 alone (CODE 6
 @6280), and t1 keeps stale entries past its count: the worlds were
@@ -2394,9 +2398,9 @@ return k mod 512
 Past a quarter's last entry it returns the next axis without comparing, and
 the quarters starting at 129 and 385 meet the `$80000000` (−2^31) sentinel first, so
 they never return 128 or 384: (−1, 2000) gives 129. Results are within about
-one unit of true atan2. Checked once by running JT 147 in the emulator (its SANE calls done in
-Python) and JT 148 on 3,746 vectors; there is no `check_claims.py`
-check for it yet.
+one unit of true atan2. JT 147 was run once in the emulator (its SANE calls done in
+Python); `check_claims.py creature_attack` runs JT 148 on random
+vectors.
 
 Screen X (CODE 5 @14178):
 
@@ -3399,8 +3403,18 @@ CODE 3 @14920 renders a frame through JT 194–197 (CODE 5):
    readied weapon adds 1 span and the swarm up to 6 (see **Screen
    overlays (the swarm)**). No
    other level passes 100 as first entered: the next busiest are level
-   5 (96) and level 22 (95). Moving creatures and dropped items change
-   these counts. The original has no defined behaviour past 100; a port
+   5 (96) and level 22 (95). Moving creatures change these counts
+   little. The world tick (JT 248) was run for 10 seconds of play at
+   each busiest view, with the creatures the view wakes walking in.
+   The most any view gained was 3: level 6 peaks at 108, and no other
+   level passes 97. The test was repeated at each level's three most
+   crowded spots, facing the busiest of 16 directions, with the player
+   turning to face the awake creatures as in a fight. The most there
+   is 82 (level 14), and a fight added at most 8. At most 12 creatures
+   are awake at once (the active slots), and most of their objects are
+   in the static count already, so a fight mostly moves spans around.
+   Not counted: dropped items, the player's shots and what kills leave
+   behind. The original has no defined behaviour past 100; a port
    must size its list to fit. `check_claims.py span_pool` reruns each
    level's busiest view.
    @17190 dispatches each cell’s contents;
@@ -3414,7 +3428,11 @@ CODE 3 @14920 renders a frame through JT 194–197 (CODE 5):
    the left column after JT 196); types 1 and 2 by `+$C`, far first.
    Equal keys return 0. It skips spans whose descriptor is `$FFFF`
    (CODE 5 @11592) and stops at the first type 3, setting the span count
-   to its index (CODE 5 @11810), so JT 198 sees only drawn spans. It then fills
+   to its index (CODE 5 @11810). The descriptor is tested first, so a
+   type 3 span with `$FFFF` does not stop it and stays in the count;
+   that is harmless, since JT 198 looks only at types 0 and 2. Spans it
+   skipped are still there for JT 198 (see **Depth** under **Damage**).
+   It then fills
    the floor and ceiling where no wall covers them (@7536 for gaps,
    CODE 5 @7282 above and below each wall; the floor/ceiling are flat shaded
    rows, see **Floors and ceilings**) and draws every span with one
@@ -3554,9 +3572,24 @@ quantising light into 16 bands, interpolating the band linearly in
 **screen x** along each wall, and dithering between neighbouring
 bands. Affine (`noperspective`) interpolation is wrong for walls.
 
-**Decals (CODE 5 @6398).** Walls whose shape has a second layer use
-CODE 5 @6398: per pixel, a 0 in the decal layer shows the base tile (its
-own `v` step). Its pixel loops are CODE 5 @8346 and @8470.
+**Decals (CODE 5 @6398).** Unused: no shipped wall has a second layer
+(none of the 654 s1 records has `+2` bit `$8000` (32768) on a wall
+class), so this drawer never runs and a port can leave it out. It
+works, and differs from @5708 only where the column crosses a box:
+
+- The box is s1 `+$12` (18): top, left, bottom, right, in texels of
+  the wall's own tile. A column is in it when `left <= u >> 16 <
+  right`; any other column is a plain wall column.
+- The layer is tile s1 `+6`, `lw` × `lh`. Its column is `lw × ((u −
+  left × 65536) / (right − left)) >> 16`. Its step down the column is
+  `((lh − 1) << 16) / (((bottom − top) × column height) / tile width)`:
+  it divides by the tile's width, not its height, so the layer is
+  stretched on a tile that is not square.
+- Where the column starts above the screen inside the box, the layer
+  starts at `lh × ((v − top × 65536) / (bottom − top))`; otherwise at 0
+  when `v >> 16` reaches top.
+- Per pixel, a 0 in the layer shows the base tile.
+  Its pixel loops are CODE 5 @8346 and @8470.
 
 ### Sprites and translucency
 
@@ -3642,6 +3675,14 @@ window**), so only an edited preferences file gives one.
 Only the floor and ceiling fill works at full size: its table has a
 long per full-size row, and its dither is per full-size pixel (see
 **Floors and ceilings**).
+
+Checked by running the code: `tools/check_claims.py drawing` draws 108
+random scenes of sprites, see-through sprites, walls, layered walls and
+tints with JT 197, at both details, with the goggles on and off; every
+pixel matches. `check_claims.py shading` checks the tables under it: the
+six shade and tint banks (CODE 5 @4044), the load remap (CODE 5 @3670),
+the floor and ceiling rows (JT 179), and the spans of the Sentinel panel
+(CODE 5 @16648) and the swarm (JT 24).
 
 ### Dither LFSR
 
@@ -3944,8 +3985,8 @@ order:
 So HP (or the shield) changes before the sound, and the sound comes
 before the flash. A shield driven below 0 still absorbs, since the
 test is ≠ 0, until the next pulse clears it to 0 (CODE 7 @12810).
-`check_claims.py palette` checks the flash and the shake; the HP and
-shield steps are read from the code.
+`check_claims.py palette` checks the flash and the shake, and
+`damage_taken` the HP, shield, poison and order of calls (1,280 hits).
 
 Crystals (CODE 7 @19054, from the crystal use @16002): the Violet
 Crystal (id 68) plays 10100 and flashes type 5 with amount 3; the Green
@@ -4292,6 +4333,13 @@ is on the grid's edge: every level's border is void, every
 `level_change_list` cell is in 1..30, and level 13 arrives on a carved
 exit in row 1 or 30.
 
+Checked by running the code: `tools/check_claims.py saved_games` makes a
+new Saved Games file, then 400 random New Games, loads, reverts, saves,
+deletes, repairs and level changes, and compares the whole file, the
+live blocks and the order of every call. Read and write errors are read
+from the code, not run. `small_rules` takes every `level_change_list`
+entry.
+
 ---
 
 ## Player movement
@@ -4323,7 +4371,7 @@ CODE 7 @9982 once:
 4. JT 250 runs if the cell changed.
 
 @9982 also copies the view heading (JT 5, glance included) to `+$5E`
-(94).
+(94) (`check_claims.py small_rules`).
 
 So one test covers all the steps since the last tick, as a single move
 from the old point to the end point: 2 to 14 steps walking, or 1 to 7
@@ -4526,6 +4574,43 @@ replaces the new one, with no sliding. JT 151 (CODE 4 @1362) is
 Door collision (JT 161, position `> $200` (512) or command `== 2`)
 is under **Doors**.
 
+**In play: a creature behind a door.** A sleeping creature joins the
+active slots as soon as a frame draws its cell (JT 242, **Wake by
+drawing**), so one seen through a doorway counts before it moves.
+That explains the door-500 clip of September 2026. Door 0 on Ground
+Floor, at (21, 6), was save-edited to command 0 and position 500, and
+it stopped the player twice. Run with the game's code
+(`check_claims.py door_500`, and `tools/door500_sim.py` for the live
+ticks), the door is not what stops the player:
+
+- With no creature awake (the save as loaded), the player walks
+  through with the door at 0, 200, 350, 500 or 512, and stops at 513
+  (JT 161), as the later save-edited retest found.
+- One frame facing the door wakes the creatures in view: 4 with no
+  light, 7 with the flashlight. Among them is a Ghoul (t0 19, object
+  88) asleep at (23072, 6829) in (22, 6), just past the door. Standing
+  still, it stops the player on the corridor's centre line at x 22726,
+  200 past the door cell. On a line 102 nearer the Ghoul (y 6758) the
+  stop is inside the door cell, at x 22522. The door's position (0,
+  500 or 512) makes no difference.
+- With the world tick running (JT 248), the woken creatures path to
+  the player and come through the door, which is open to them at 512
+  or less (JT 16). Six runs were made, with the door at 0, 500 or 512
+  and the player walking at once or after 20 ticks. In four of them
+  the first undone step was inside the door cell (x 22386–22488),
+  held by the Ghoul. In the other two the Ghoul had moved aside, and a
+  Zombie stopped the player one cell further on, at x 23304. The exact
+  spot varies from run to run. With the door at 513, the door itself
+  stops the player at x 21503.
+
+So the player is held by creatures coming through the door, usually
+in the doorway.
+That is what the first attempt saw: the enemies could pass and the
+player could not. In the second attempt the creatures were seen
+through the opening but did not seem to move. Being drawn was enough
+for them to count. The simulation does not reproduce them standing
+still, though: it has them walking within a few ticks.
+
 ---
 
 ## Worn gear
@@ -4569,9 +4654,22 @@ away, and post STR# 2015[0] “ ready.” or [1] “ put away.” for each
 (CODE 6 @6486). Readying refuses an item inside a container with code
 5 (STR# 1000[5]; CODE 6 @2116, @2310), and a weapon for which JT 225
 finds no magazine with code 6 (STR# 1000[6]; @2330). The knife passes:
-JT 225 gives it 0. Putting away is never refused. Both codes show in
-ALRT 2000; JT 259 (the weapon hotkeys) drops them silently, acting
-only on −19.
+JT 225 gives it 0. Classes 6–8 refuse with code 5 in the same way when
+switched on (CODE 6 @2534–@2540). Putting away and switching off are
+never refused. Both codes show in ALRT 2000; JT 259 (the weapon
+hotkeys) drops them silently, acting only on −19. It finds only guns at
+the top level of the inventory, never one in a bag. Classes 0 and 1
+return code 3.
+
+Readying a weapon whose row is open first closes it (JT 98, CODE 6
+@2430–@2466), and opening the readied weapon's row puts the weapon
+away (JT 213, CODE 6 @1372–@1396), so the readied weapon's row is
+always closed and its magazine hidden.
+
+Checked by running the code: `tools/check_claims.py inventory` makes
+2,812 uses, openings and moves on 240 random inventories and compares
+every record, flag, message and sound; `player_fire` does the same for
+the hotkeys.
 
 Class 2 (each plays sound `$2936` and posts STR# 2005[n]):
 
@@ -4726,6 +4824,12 @@ The three hits (blocks 1, 4 and 5; CODE 7 @12746, @12866, @12918) are
 JT 237 with class −1 and sound −1: no hurt sound, no flash unless the
 hit kills, and the Pale Violet shield does not take them.
 
+`check_claims.py pulse` runs blocks 1, 5, 6 and 7 and the rest step
+that calls them. Ticks to fill each crystal, plain / Ruby Ring /
+Amethyst Ring, at 2 ticks a pulse: Blue, Orange and Violet 60 / 30 /
+120, Yellow 300 / 150 / 600, Green 360 / 180 / 720, Black 10 / 6 / 20.
+In 1,800 ticks poison takes 5 HP and the Alien Gemstone about 155.
+
 ## Rest
 
 Actions > Rest (Command-R, the MenuSelect dispatcher at CODE 2 @1622),
@@ -4746,6 +4850,9 @@ call JT 231.
    in ALRT 2006; Rest ends unless it returns true (item 1).
 3. `+$194` = 0, so a readied crystal loses its charge; JT 108(0)
    redraws the Power bar and JT 105 the crystal name; then JT 84.
+
+`check_claims.py small_rules` runs JT 231 in all 64 combinations of
+these.
 
 **JT 84 (CODE 2 @10846).**
 
@@ -4890,7 +4997,7 @@ through in game for this project.
   posts STR# 2005[8] “You see the Nuclear Device.”
   The pickup has already run for that step, so the device stays on the
   floor until the player enters the cell again or uses Search (see
-  **Pickup, drop and Search**).
+  **Pickup, drop and Search**; `check_claims.py items`).
 - **Arming.** Use (JT 214, class 5) calls JT 85 (CODE 2 @11054). It
   refuses unless player `+$54` (the current level) is 24 (`cmpi`
   `$18`), with JT 91 showing STR# 1002[8] (“Your mission is to arm the
@@ -5514,6 +5621,12 @@ Then:
 7. Return −20 if into was set and P is closed (JT 208 false), else
    −19.
 
+JT 213 (open or close) ends the same way: it recomputes `+$139`, and
+if that is set while the player stands in a nibble-4 cell with
+`type_addl` 141 it opens the doors beside the cell (JT 252, CODE 6
+@1440–@1516). So opening the Lead Box there, with the Alien Gemstone
+inside, opens the door without another step.
+
 @616 runs before the unlink, so a record dropped on its own
 container's name is counted twice: a Walther P4 Pistol holding its
 magazine refuses that magazine (10 + 10 > 10). The fill is the sum of
@@ -5556,7 +5669,8 @@ collapsed contents still weigh. Format STR# 2016, `%3.2f kg`.
 but the weight walk’s callback (CODE 6 @5634) skips id 9 and
 everything inside it, so Total Weight leaves out the bag and its
 contents. Only the bag's own Weight line, when it is selected, counts
-them: its w3 plus its contents. Its capacity (w6) is 12,000 against
+them: its w3 plus its contents (`check_claims.py items`, 432 weight
+lines). Its capacity (w6) is 12,000 against
 the Canvas Bag’s 400. One is placed in the game, on level 16 at (11,
 11), holding a Clear Blue Potion.
 
@@ -5641,7 +5755,10 @@ entries shift down (JT 335).
 += that × Σ w5 over the whole tree (`muls.w`, @8256). Points `+$0A` += the root’s w2
 only, once per item id (a bit per id at player `+$16A` (362),
 @8284–@8324). Dropping never removes points; the contents of a
-taken container score none.
+taken container score none. 29 of the 71 ids score, and their w2 add
+up to **44**. The Player window's “of 41” is a constant (`moveq #$29`,
+CODE 3 @8944), not that sum, and nothing caps the score at it. Why the
+two differ is not known (`check_claims.py items`).
 
 **Points raise max health.** CODE 6 @8206 sets the id's bit before it
 reads w2, so the first take or drop of a 0-point item uses up its bit
@@ -6054,8 +6171,11 @@ writes `+$19E` (414) (the overlay), not aim.
 
 **Hitscan modes (CODE 7 @2002).** The mode is `shot_mode` (CODE 7
 @18510) for a gun, and crystal table `+4` for a crystal. Modes other
-than 3 call JT 198 again and again from depth 0, near to far. “Not a
-creature” means @8178 gives −1. “Takes the hit” means CODE 7 @2536
+than 3 call JT 198 again and again from depth 0, near to far. JT 198
+passes over every sprite whose object lacks `$4000` (16384), so items,
+scenery and bodies never stop a shot. “Not a
+creature” means @8178 gives −1: a live creature that is not in the
+active list, so only one still asleep. “Takes the hit” means CODE 7 @2536
 returns true. It returns false for a dead creature (state 4), and for
 a gun-class hit (`$C0` (192)) on a creature immune to it whose catalog
 `+$00` is set (only the Phantasm). Any other immune creature takes the
@@ -6079,6 +6199,12 @@ Other modes hit nothing. The result is true if any creature took the
 hit. The damage reported for XP is the one hit's for modes 0 and 4,
 and the sum for 1 to 3. JT 198 wants a depth strictly past the last
 one, so of two targets at the same depth only one is found.
+
+Checked by running the code: `tools/check_claims.py hitscan` makes 2,500
+hits on all 17 types (CODE 7 @2536) and 2,500 shots from every gun load
+and crystal; `player_fire` polls the trigger 15,723 times (timer,
+bursts, rounds, reloads, shot counts, proficiency) and discharges
+crystals until they shatter.
 
 JT 260 loops `d7 = 0..4` over `+$C2` (194) / `+$D6` (214) using
 the **same** 5-entry table index that fire writes. There is no
@@ -6263,7 +6389,7 @@ is state), not the world object.
 | off | holds |
 |---|---|
 | `+$00` (0) | when non-zero, creature missiles of class `$40` / `$80` pass through it (CODE 7 @4878; tested with event `$C0` (192)) |
-| `+$02` (2) | spawn flags (JT 241 ors `$8000` (32768) / `$4000` (16384)). The low bits meet the view’s object mask (view `+$18`): 7 for most types, so always drawn; 2 for the Invisible Wraith, drawn only with the IR goggles on; 1 for the Phantasm, drawn only with them off |
+| `+$02` (2) | spawn flags (JT 241 ors `$8000` (32768) / `$4000` (16384)). The low bits meet the view’s object mask (view `+$18`): 7 for most types, so always drawn; 2 for the Invisible Wraith, drawn only with the IR goggles on; 1 for the Phantasm, drawn only with them off. These are for creatures JT 241 makes (respawns). Placed creatures carry their own bits in the object's flags: all 55 Wraiths have 2, but only the 3 Phantasms on level 11 have 1. The 11 on levels 4–6 have 7, so the goggles do not hide them (`check_claims.py draw_wake`) |
 | `+$04` (4) | shape / sprite index; bit `$1000` (4096) marks a “greater” variant sharing art |
 | `+$06` (6) | internal HP |
 | `+$08` (8) | event-class mask (immunity) |
@@ -6357,9 +6483,8 @@ The Sep 19 chat matched the three blank types to the hint book’s
 “Special Monsters”: 8 Big Blue Meanie, 9 Giant Purple Mutant
 Hellbeast (cannot be killed), 13 Green Ooze (immune to everything).
 The masks agree; the names are the hint book’s, not the game’s.
-The same chat mapped the low classes to crystals (`$01` Green,
-`$04` Orange, `$08` Blue, `$10` Violet, `$20` Black) — HYPOTHESIS,
-not re-checked. Type 14 and JT 246: see **Level 24 and the
+The low classes are the crystals: `$01` Green, `$04` Orange, `$08`
+Blue, `$10` Violet, `$20` Black (crystal table `+2`; see **Damage**). Type 14 and JT 246: see **Level 24 and the
 endgame**.
 
 An earlier pass named `+$50` “motion scale, per-tick move via
@@ -6508,10 +6633,13 @@ creature wakes when its cell is in the triangle's rows and the walk
 reaches it through non-void cells. Closed doors and pillars do not
 stop the walk, so creatures behind them wake. Nothing need reach the
 screen: the Invisible Wraith (flags 2) wakes with the IR goggles
-off, the Phantasm (1) with them on, and a creature in the eye's cell
+off, a level 11 Phantasm (1) with them on, and a creature in the eye's cell
 wakes even behind the eye. The reach is the light: 7 cells with the
 goggles, 5 with the flashlight, 3 with neither. A port that draws
 differently must still run the original walk for this test.
+`check_claims.py draw_wake` compares the creatures awake with the cells
+walked in 176 views, goggles on and off, and wakes a Wraith through a
+shut door from 3 cells with no light and 5 with the flashlight.
 
 Deactivation is CODE 7 @6134: free its route (JT 18) unless `$3` is
 `$FF`, mark object `+$A` with `$8000` (32768), renumber missile owners
@@ -6528,6 +6656,9 @@ states, real creatures for crowding) and compares every route with
 the model below — eight named cases and 1,000 random pairs over all
 25 levels, with the active creatures moved into the search window
 (crowding changes 75 of the 545 routes). No route differs.
+`check_claims.py creature_tick` runs the whole tick (CODE 7 @1188) and
+the missile step for 25 crowds on the shipped levels: routes, walking,
+standing, attacks, pain, death and removal all match the rules here.
 
 **When a creature re-paths.** Runtime bit 7 of `$2` is “path
 dirty”. It is set at activation (CODE 7 @5998), for every active creature
@@ -6656,6 +6787,8 @@ Otherwise it enters state 2. It lands at once (CODE 7 @4654) when
 has one frame (`+$4A` = 1: both Skitters); else `+$40` plays and it
 lands when that animation reaches its last frame. The Ghast is
 melee without `+$3A`: it strikes from any distance in sight.
+`check_claims.py creature_attack` checks the gates, the sight ray, the
+sweep and the missiles' flight.
 
 | type | kind | internal | displayed (÷10) |
 |---|---|---|---|
@@ -8049,7 +8182,7 @@ The shape cache, the palette build, the wall drawer’s inner steps and the Shap
 | CODE 5 @7906 |  | `edge_step` | Advances the edge DDA one column: y16 += slope, y = (y16 + $8000) >> 16, x++. |
 | CODE 5 @7946 |  | `fill_rows_from_table` | Row filler for the floor and ceiling (from @7536). Takes a block {dest, source, row skip, width in longs, rows}; for each row it reads the next long of the source (the scanline table at A5 -$17FA) and stores it across the row, then adds the skip to reach the next row. |
 | CODE 5 @8128 |  | `wall_column_pixels` | One wall column: texel col[v>>16], v += dv; per pixel an LFSR ($B400) below the fraction picks the next band row, else this band. |
-| CODE 5 @9250 | 192 | `alloc_span_buffers` | Allocates the span pool (6000 bytes = 100 spans of 60) at A5 -$175A and its 100-pointer sort array (400 bytes) at -$175E. Nothing checks the 100-span limit, and level 6 reaches 105 with the goggles on (see **Frame pipeline**). |
+| CODE 5 @9250 | 192 | `alloc_span_buffers` | Allocates the span pool (6000 bytes = 100 spans of 60) at A5 -$175A and its 100-pointer sort array (400 bytes) at -$175E. Nothing checks the 100-span limit, and level 6 reaches 105 with the goggles on, 108 with creatures moving (see **Frame pipeline**). |
 | CODE 5 @9282 | 193 | `view_setup` | View setup, run by JT 138 (CODE 3 @16944) once the view is sized. From the view record's width (+8), height (+$A), eye heights (+$C, +$10) and shade divisor (+$14) it computes with SANE: `+$1A` = 5W/8, `+$1C` = 5H/6, `+$1E` the half field of view in 512ths (55), `+$20` / `+$22` the centre, `+$24` / `+$28` = `+$1C` × each eye height, `+$2C` the view triangle's reach, `+$30` the side-plane slope and `+$34` = `+$14` × 1024. See **View record fields**. |
 | CODE 5 @11834 | 198 | `aim_target` | Target query for the hitscan (CODE 7 @2002). Scans the sorted spans (A5 -$175E, count -$1756) for the nearest one deeper than *depth whose emitted ends `+0` / `+2` (not the trimmed `+4` / `+6`) put the centre column c = `view+$20` strictly between them, or, with n ≠ 0, put an end strictly within W/n of c (c − W/n < end < c + W/n, W/n = `view+$8` / n truncated); signed word compares (CODE 5 @11926–@11954). With n = 0 a nearer wall span blocks (result −1); with n ≠ 0 walls are ignored. A target is a type-2 span with `+2` below 4 whose object (`+6`) is −1 or has flags bit $4000. Returns the object and stores its depth in *depth, so repeated calls walk targets near to far. |
 | CODE 5 @16912 |  | `draw_secret_exit` | Draws a change-level cell (nibble 3) for the dispatch @17190, from its `level_change_list[type_addl]` entry. Only the secret exits show: type 2 adds a full-height face running north–south through the cell centre (x + $200, y + $40 to y + $3C0), type 3 the same face running east–west; types 0, 1 and 4 draw nothing. The span (@14006) is type 2 with `+2` = 4, descriptor 0 and no object, so JT 197 draws it as a tint through -$17CA (the wall drawer @5708 with its last flag; no texels are read) and JT 198 never aims at it. |
@@ -8063,7 +8196,7 @@ Inventory-tree walkers and item messages.
 | CODE 6 @388 | 210 | `item_class` | Returns an item record's class: catalog w1 (`+2` of the 16-byte entry at A5 -$14D6 for the record's id). Use (JT 214) switches on it. |
 | CODE 6 @4536 | 220 | `row_visible_span` | Number of visible inventory rows row n covers: 1 plus its visible descendants if an open container; 0 if the row is empty. |
 | CODE 6 @4728 | 222 | `record_at_row` | Inventory record index on visible row n (walk descends only into open containers); -1 past the end. |
-| CODE 6 @5366 | 228 | `compact_inventory` | Inventory compaction after a game is read (CODE 2 @9788): fills a 256-record scratch array with $FFFF, walks the tree from player `+$33A` with the copy callback (CODE 6 @5728), so every reachable record keeps its index, and copies the 2,048 bytes back over player `+$33C` (JT 335). Records not in the tree become free. Then, if the Cedar Box (id 8, found with JT 224) is empty and player `+$146` is not 0, it arms the clone timer: `+$144` = 3600. |
+| CODE 6 @5366 | 228 | `compact_inventory` | Inventory compaction after a game is read (CODE 2 @9788): marks 256 scratch records free ($FFFF in word 0 only; the other three words are whatever was on the stack, and a later save writes them out), walks the tree from player `+$33A` with the copy callback (CODE 6 @5728), so every reachable record keeps its index, and copies the 2,048 bytes back over player `+$33C` (JT 335). Records not in the tree become free. Then, if the Cedar Box (id 8, found with JT 224) is empty and player `+$146` is not 0, it arms the clone timer: `+$144` = 3600. |
 | CODE 6 @5508 |  | `subtree_size` | Returns the number of records in the tree rooted at record i: 1, plus every descendant if it is a container (JT 207), open or closed (walker @5590 with the counting callback @5824). Taking (JT 216) and dropping (JT 215) compare it with the free slots (@7024). |
 | CODE 6 @5728 |  | `copy_record_cb` | Walker callback: copies the visited 8-byte record to the same index of the scratch array in ctx. |
 | CODE 6 @5824 |  | `count_record_cb` | Walker callback: adds 1 to the counter in ctx for every record visited (never stops descent). |
@@ -8490,7 +8623,7 @@ pixel pointer. `tools/doc_coverage.py` counts neither as a global.
 | Tag 5 is the door slab | Tag 5 is the corner chamfer (dirs 4–7, CODE 5 @13550). Door thickness is CODE 5 @16202. |
 | Chamfer UV is world-pinned like a tag span | Both CODE 5 @14006 branches emit `span+$18=0`, `span+$1C=$10000` (65536) for every face; the tile is stretched. Doors are the only `$18`/`$1C` overwrite. |
 | The white blocks in Ground Floor walls are a decoder bug | Index-2 placeholder 49×48 at (16,39), 49× `2D 02` repeats. Unconditional overlay blit at CODE 5 @2030/@42 from s1 `+$6`. RLE opcode table is correct. |
-| `door_rates` +0 is the per-tick rate | +0 is 0,0,2,2,2,1 (UNKNOWN). Rate is at `+$A` (10), duplicated at `+$C` (12): `$0C` (12) / `$11` (17) / `$19` (25). |
+| `door_rates` +0 is the per-tick rate | +0 is 0,0,2,2,2,1: the door's wall-art selector (see **Doors**). Rate is at `+$A` (10), duplicated at `+$C` (12): `$0C` (12) / `$11` (17) / `$19` (25). |
 | The player has a collision radius | He is a point. `$199` (409) / `$266` (614) is a clamp against nibble-0 faces only. |
 | The billboard pitches to face the camera | Yaw-only. |
 | Sprites are uniformly floor-anchored | Bottom = `view+$0C` (12) (−614) + per-shape s1 lift; top = bottom + s1 height. |
@@ -8631,19 +8764,12 @@ word**).
 Working-state list and methodology: `docs/PID_HANDOFF.md`.
 Port mapping: `docs/UNITY_PORT.md`.
 
-What remains, ranked by engine impact — see also **Still open** in
-`docs/PID_HANDOFF.md`:
-
-1. **The unreproduced door-500 clip** — the player was blocked at
-   position 500 with the freeze intact, in two attempts in
-   September 2026 (once with creatures active, once with them
-   asleep but visible through the opening). Every geometric hypothesis
-   searched and refuted; the traced mover passes at 0, 200, 350,
-   500 and 512, and a later save-edited test passed at 512 and
-   blocked at 513, as the code says. The @3242 creature proximity
-   revert is still the best candidate: drawing a creature wakes it
-   (JT 242), so player `+$216` being 0 in the save does not rule it
-   out. Retry once; do not spend more.
+Nothing that changes the engine is still open. The last item, the
+door-500 clip of September 2026, was settled on 2026-12-12 by running
+the game's code. Creatures coming through the half-open door blocked
+the player, not the door itself: see **Creature revert** under
+**Player movement** (`check_claims.py door_500`). What only play can
+confirm is under **Still open** in `docs/PID_HANDOFF.md`.
 
 The catalog, the inventory tree, pickup/drop accumulators, the weapon
 table, the fire path, the 640×480 window rectangles, door collision,
@@ -8652,17 +8778,22 @@ weapon overlay), use effects and potions, timed hazards, level 24 and
 the endgame are covered, and so is every other game function:
 `tools/doc_coverage.py` reports none uncited.
 
-Also unsolved, lower impact (do not treat as closed):
+Still open, lower impact. Only play, or the authors, could answer
+these:
 
 - Carlos `TypeAddl=200` (no conversation, since Talk needs `< $80`,
   and its own map tile 25; why it exists is open).
-- `type_addl` 134 and 135 (L15 (8,27), (4,20)): the trigger
-  routine has no case for them, and nothing else reads them.
 - STR# 2001 types 8, 9 and 13 have no name in the game. Placed:
   type 8 on L15 ×1 (HP 12000), type 9 on L19 ×1 (HP 5500), type 13
   on L19 ×6 (HP 240). Their immunity masks are settled (see
   **Catalog fields**); the names are the hint book’s. Not seen in
   game for this project.
+
+Settled in the code, though the code gives no reason. They are kept
+here so they are not re-opened:
+
+- `type_addl` 134 and 135 (L15 (8,27), (4,20)) are inert: the
+  trigger routine has no case for them, and nothing else reads them.
 - 11,372 trailing packed bytes on resource 192, and 11,359 on 191,
   after the declared size. The game never reads them: the decoder
   (CODE 8 @2206) stops at the declared size. Both decode cleanly as
@@ -8680,10 +8811,11 @@ Also unsolved, lower impact (do not treat as closed):
 - Class 5’s suffix collides with class 8 on `(on wrist)`.
   Confirmed unreachable in play: no class 5 item is ever seen
   equipped.
-
-`.256` 195–202 remain unreferenced by `texture_list`. They are not
-a missing floor/ceiling selector: PID does not render floors or
-ceilings as geometry.
+- `.256` 195–202 are in no `texture_list`. JT 170 (CODE 4 @6410)
+  picks one per level as the floor and ceiling texture, but JT 197
+  never draws the textured floor: it clears `d7` at CODE 5 @11222 and
+  branches on it at once, so the flat fill always runs (**Floors and
+  ceilings**).
 
 ---
 

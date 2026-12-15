@@ -98,6 +98,10 @@ namespace Pid.Reference
     [Serializable] public class PlayerStepCase { public int level; public int[] doors; public int sentinelX, sentinelY, oldX, oldY, newX, newY, outX, outY; public bool shieldPanel; public int panelSide; }
     [Serializable] public class PlayerStepFile { public string source, doc, note; public PlayerStepCase[] cases; }
 
+    // creature_revert.json — CODE 7 @3242. creatures: (x, y) per active creature, flat. out = old when reverted.
+    [Serializable] public class CreatureRevertCase { public int oldX, oldY, newX, newY; public int[] creatures; public bool reverted; public int outX, outY; }
+    [Serializable] public class CreatureRevertFile { public string source, doc, note; public CreatureRevertCase[] cases; }
+
     // statistics.json — JT 247, @16600, @16860. Value columns, lines separated by '\r'.
     [Serializable] public class StatisticsCase { public int[] kills; public int dealt, taken, points, treasure, clock; public bool escaped; public int hp, accuracy; public string bodyCountValues, damageValues, scoreValues; }
     [Serializable] public class StatisticsFile { public string source, doc, note; public StatisticsCase[] cases; }

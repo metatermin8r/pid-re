@@ -56,12 +56,12 @@ and player-visible part of the Mac shell has been read from the code.
 `docs/FORMAT.md` cites every one of the 749 functions in the game's
 own code (the Think C runtime aside) by segment and offset, and
 `formats/symbols.tsv` gives every function and every global a name.
-`tools/check_claims.py` runs 24 checks that execute the game's own
+`tools/check_claims.py` runs 38 checks that execute the game's own
 code and compare it with what the docs say.
 
-A few things can only be settled by playing the original, such as a
-door that twice blocked the player halfway open, and three creature
-types that have no name in the game and were never seen in play. `docs/PID_HANDOFF.md` lists
+A few things can only be settled by playing the original, such as
+three creature types that have no name in the game and were never
+seen in play. `docs/PID_HANDOFF.md` lists
 them and `docs/PLAYTEST.md` is the checklist.
 
 ---
@@ -159,6 +159,7 @@ Everything the tools write goes under `reference/`, `out/` and
 | `tools/ghidra_import.py` | a Ghidra project and decompiled C |
 | `tools/ghidra_emulate.py` | runs single game functions in Ghidra's emulator |
 | `tools/check_claims.py` | checks the docs against the game's own code |
+| `tools/door500_sim.py` | replays the September door-500 test with the world tick |
 | `tools/export_reference.py` | test cases for a port, as JSON |
 | `tools/build_symbols.py` | `formats/symbols.tsv` from the docs |
 | `tools/doc_coverage.py` | how much of the code the docs cite |
@@ -214,7 +215,8 @@ d16(An)` and the 64-bit `divs.l` (see FORMAT, "Reading the 68k /
 the Cedar Box timer, weapon damage, the pathfinder on every shipped
 level, the conversation interpreter on every script, the Labyrinth
 generator, sound mixing, wall texturing, the automap, palette
-effects, the view triangle, movement and collisions, and more. Each
+effects, the view triangle, movement and collisions, using items,
+firing, creatures, saved games, sprite and wall drawing, and more. Each
 check sets up the least state the routine reads and prints PASS or
 FAIL:
 

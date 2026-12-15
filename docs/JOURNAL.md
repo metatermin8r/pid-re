@@ -1472,3 +1472,89 @@ were run. Reports live under `reference/docs/`.
   s1 class tag is read once, at CODE 5 @1884, as "6 or not": classes
   1–5 are never told apart, so the tag cannot change how a wall is
   drawn.
+- **2026-12-12 (the door at 500)** — Ran September's door-500 test
+  in the emulator with the game's code. The save was rebuilt from Saved
+  Games record 0: door 0 on Ground Floor at command 0, position 500,
+  and the player at (20, 6). With no creature awake, the player walks
+  through at every position up to 512 and stops at 513, as the code
+  says. One frame facing the door wakes the creatures in view (JT 242),
+  among them a Ghoul asleep just past the door. From then on the
+  creature revert (CODE 7 @3242) stops the player near the Ghoul,
+  whatever the door's position. With the world tick running, the
+  creatures path to the player and come through the half-open door.
+  In four of six runs the player is stopped inside the door cell; in
+  the other two a Zombie stops them one cell further on. So creatures blocked
+  the player, not the door. For the tick to run, the emulator has to
+  allocate the path records and free them (JT 14, JT 15); otherwise
+  every creature finds no route and goes back to sleep. New check
+  `door_500` covers the fixed part in under a minute, and
+  `tools/door500_sim.py` replays the live ticks. One detail is not
+  reproduced: in the second attempt the creatures did not seem to move,
+  but in the simulation they start walking within a few ticks.
+- **2026-12-13 (crowded spans, revert cases)** — Tidied FORMAT's
+  "Also unsolved" list. It still listed `type_addl` 134 / 135, the
+  trailing packed bytes, the `+$1B8` write and the Colt .45, all
+  closed in PID_HANDOFF. Its line on `.256` 195–202 also said they
+  were no floor selector, but JT 170 picks one per level for the
+  textured floor that JT 197 never draws. The list now separates the
+  two open items from the settled ones.
+
+  Then ran the span pool with creatures moving: JT 248 for 150 frames
+  of 4 ticks each, a cell walk every frame, and the goggles' light, on
+  all 25 levels. At each level's busiest view the creatures the view
+  woke walked in, and the count rose by 3 at most: level 6 reaches
+  108, and nothing else passes 97. At each level's three most crowded
+  standable spots (busiest of 16 facings, with the player turning
+  every frame to face the awake creatures), the most was 82, on level
+  14. One run each; creature moves vary between runs.
+
+  Last, a port file for the creature revert. A model of CODE 7 @3242
+  (`revert_model`) matches the code on 2000 steps in `door_500`. The
+  cases hit 339 / 340 and equal distances, and a model off by one at
+  either edge differs on over 100 of them. `export_reference.py` now
+  writes `creature_revert.json` (3000 cases), and the `reference`
+  check replays a sample through the code.
+- **2026-12-14 (nine rules run)** — Nine gameplay rules had been read
+  from the code but never run. Four new checks run them through the
+  game's own routines. `pulse`: the rest heal, crystal charge with both
+  rings, poison and the Alien Gemstone. `damage_taken`: JT 237 on 1,280
+  hits, the Ghast against the shield among them. `draw_wake`: waking by
+  the cell walk, seen or not. `items`: weight with the Red Velvet Bag,
+  first takes of all 71 ids, a drop on each level, and the Nuclear
+  Device's first step. The rules all hold as written. Two statements
+  around them did not:
+  - The IR goggles do not hide every Phantasm. The view bits sit on
+    each object. The 3 Phantasms on level 11 have 1 (hidden), but the
+    11 on levels 4–6 have 7 (always drawn). The catalog's 1 is only
+    for respawns.
+  - The scoring items add up to 44 points, not 41. The Player window's
+    41 is a constant at CODE 3 @8944.
+- **2026-12-14 (gameplay code run)** — Wrote models of the gameplay code
+  that had been read but never run, and compared each with the game's
+  own routines on random cases. Nine new checks, none of which differ:
+  - `inventory`: using, opening and moving items (2,812 steps), and all
+    71 ids into each of the 13 containers.
+  - `hitscan`, `player_fire`: 2,500 shots, 2,500 hits and 15,723 trigger
+    polls, with reloads, proficiency and crystals.
+  - `creature_attack`, `creature_tick`: sight, attacks, missiles, then
+    the whole tick for 25 crowds on the shipped levels.
+  - `saved_games`: a new file, then 400 loads, saves, reverts, deletes,
+    repairs and level changes.
+  - `small_rules`: doors, exits, save runes, the Yellow Crystal, the
+    arena's way out, Rest, the light and the swarm.
+  - `drawing`, `shading`: 108 scenes of walls and sprites, every pixel,
+    and the colour tables under them.
+
+  Every rule held as written, but FORMAT left some things out. Now in:
+  readying a weapon closes its row, and opening its row puts it away;
+  opening the Lead Box in front of the gemstone's door opens the door;
+  worn items also refuse inside a container; the hotkeys never look in
+  bags; items and bodies never stop a shot; the wall drawer with a second
+  layer (CODE 5 @6398) is never used by the shipped art. Three old
+  “unknown” marks were already answered elsewhere and are gone.
+
+  Counting a function as run once it is entered, checks now cover 321 of
+  the 749 functions and 50 % of the bytes, up from 31 %: 97 % of CODE 6
+  and 7, 83 % of CODE 4 and 5. The rest is mostly windows, dialogs,
+  keyboard, files and the sound device, which call the Toolbox. Still
+  read only: read and write errors on the Saved Games file.

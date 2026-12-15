@@ -117,7 +117,7 @@ simple once the code is read.
     lookup and octant rule. Every projection, movement step, creature
     heading and sound pan depends on them. Cites JT 147 (CODE 4 @822, @840,
     @878), JT 148 (CODE 4 @1028). **Blocks.**
-   → Settled: **Trig tables**, **Arctangent** (run once in the emulator; no `check_claims.py` check yet).
+   → Settled: **Trig tables**, **Arctangent** (checked by `check_claims.py creature_attack`).
 13. **Clipping arithmetic.** L2738: CODE 5 @16030 "moves a clipped
     endpoint onto the side plane and returns the fraction". The
     arithmetic (scale, rounding) is missing. **Blocks.** **port**
@@ -167,7 +167,7 @@ simple once the code is read.
 20. **Span pool overflow.** The 100-span limit is only in the Helper
     index (L5522). What CODE 5 @14006 does when the pool is full is
     not given. **Minor.**
-   → Settled: **Frame pipeline** step 1. Nothing checks the limit, and real views pass it: level 6 makes 105 spans with the goggles on (`check_claims.py span_pool`). A port must not cap the list at 100; this one allows 2048.
+   → Settled: **Frame pipeline** step 1. Nothing checks the limit, and real views pass it: level 6 makes 105 spans with the goggles on (`check_claims.py span_pool`), and 108 with creatures moving; fights elsewhere stay at 82 or under. A port must not cap the list at 100; this one allows 2048.
 
 ### Doors, secret doors, secret exits
 
@@ -555,7 +555,8 @@ these are settled.
     call sites pass it): exit 1 gets `$CF81`, the others `$CF80`, at the
     cell's centre with flags 7. The port is right.
 - **88. Sound 10510 on 0-point first pickups.** Items; port L488. Most
-  items are worth 0 (41 points in all); whether their first take plays
+  items are worth 0 (44 points in all; the panel's “of 41” is a constant,
+  see FORMAT **Score**); whether their first take plays
   10510 is heard every game. FORMAT says only "when an item scores".
   FORMAT: Pickup, drop and Search, L5101–5111; Which sound plays when,
   L3802.
