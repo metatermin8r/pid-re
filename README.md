@@ -56,7 +56,7 @@ and player-visible part of the Mac shell has been read from the code.
 `docs/FORMAT.md` cites every one of the 749 functions in the game's
 own code (the Think C runtime aside) by segment and offset, and
 `formats/symbols.tsv` gives every function and every global a name.
-`tools/check_claims.py` runs 38 checks that execute the game's own
+`tools/check_claims.py` runs 46 checks that execute the game's own
 code and compare it with what the docs say.
 
 A few things can only be settled by playing the original, such as
@@ -223,7 +223,13 @@ FAIL:
 ```bash
 python tools/check_claims.py                  # all checks
 python tools/check_claims.py creature_hit     # one check
+python tools/check_claims.py --jobs 4         # at most 4 at a time
 ```
+
+The full run works on several checks at once, by default on half the
+processors and at most 16. Each worker takes about 450 MB of memory and
+its own temporary copy of the Ghidra project. With 16 workers on a
+16-core machine it took a little over 4 minutes.
 
 ---
 

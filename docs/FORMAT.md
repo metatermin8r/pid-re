@@ -696,11 +696,15 @@ pickup and the respawn roll (see **Entering a cell (JT 250)**). Values below
 | 136–139 | L16–L18, the nine Sentinel cells | No case. `type_addl − $88` is the side of the Sentinel’s shield panel (see **Creature AI**, Immunity) |
 
 @14860 walks the cell’s object chain for descriptor `$D302` (the
-unburst violet pod). If found: sound `$294A`, JT 237 deals 20 (class
+unburst violet pod). If found: sound `$294A` (10570, channel 0, at the player), JT 237 deals 20 (class
 2, cause `$14` (20): STR# 1003[20], the pod's own death message),
 player `+$142` is cleared, the descriptor becomes `$D303` (burst) and
 STR# 2005[9] “The violet pod explodes!” is posted. Door command 1
 opens and 2 closes (as the Alien Pipes’ `door_command(0,1)`).
+
+Checked by running the code: `tools/check_claims.py triggers` runs all
+256 values, every trigger cell on the 25 levels, and 1,500 random cell
+entries through JT 250 in order.
 
 ### Sector (16 bytes) at `record + 450 + 16*i`
 
@@ -1729,6 +1733,14 @@ name is not empty and whose level table holds a block index at or past
 that count (signed words) has its name cleared, which drops that save.
 If any was, ALRT 129 (JT 265) shows STR# 128[15] with “ID= -1” and the
 header is rewritten.
+
+**A save can be lost this way.** Save (CODE 2 @7732) ignores the result
+of writing the level's world block (@8436). If that write fails, ALRT
+129 appears, but the header and the player record are still written and
+the game reports the save as made. Its level table then points past the
+end of the file, so the next start clears it. A full disk is the likely
+cause (inferred; the check only makes the write fail). A port should
+stop the save when the world block fails.
 
 **New blocks (CODE 2 @10670)** take the lowest index from 25 up that
 no named slot’s table uses; rows 8 and 9 always count as used.
@@ -4081,6 +4093,11 @@ original reads an undefined byte. A port answers not busy.
 By convention **channel 0** is the player’s own sounds, **channel 1**
 creatures’ attacks and pain and the swarm, **channel 2** the world.
 
+Checked by running the code: `tools/check_claims.py play_sound` runs JT
+93–96 and the channel set-up with stand-ins for the Sound Manager traps:
+3,600 steps and 96 settings, comparing groups, channels, levels, pitch
+and every command sent.
+
 ### Distance, direction and mixing
 
 World sounds go through JT 163 (CODE 4 @3772; JT 162 is a wrapper):
@@ -4142,7 +4159,7 @@ cannot tell front from back.
 | 10510 | 2 | the first take or drop of an item id worth points (catalog w2 not 0; CODE 6 @8356) |
 | 10540 | 0 | before a corpse conversation; JT 234 waits for it to finish |
 | 10550 | 0 | drinking a potion |
-| 10570 | 0 | violet pod bursts |
+| 10570 | 0 | violet pod bursts (at the player) |
 | 10610 | 0 | damage absorbed by the Pale Violet shield (JT 237), when the hit carried a sound (a creature projectile; CODE 6 @8814) |
 | 10660 | 2 | the god wakes: the 132-hour deadline |
 | 10680 | 1 | level 24 arena exit opens (JT 167, at the centre of cell (14, 13), CODE 4 @4662) |
@@ -4289,12 +4306,13 @@ Then:
   2. If a level is loaded (A5 `-$1AD8` not −1): deactivate every creature
      (JT 243).
   3. Save the live world block (CODE 2 @8436; not level 24's). If the
-     write fails, @8436 shows an error alert (JT 265 with an STR# 128
-     index from @10790) and JT 80 returns here, the View still black.
+     write fails, @8436 shows ALRT 129 (JT 265 mode 1, an STR# 128
+     index from @10790) and JT 80 returns here, the View still black and
+     the player still on the old level.
   4. If a level is loaded: release its shapes (JT 153).
   5. Read the destination's world block (CODE 2 @10066) and level
-     record (@9968). A read error shows the same kind of alert and
-     returns.
+     record (@9968). A read error is fatal: ALRT 128, whose only button
+     is Quit (JT 265 mode 0).
   6. Unless the destination is level 16 or 17, clear the swarm
      (player `+$142` = 0, CODE 2 @8012).
   7. Player `+$54` = the destination; the load path (CODE 2 @8546) with
@@ -4336,8 +4354,9 @@ exit in row 1 or 30.
 Checked by running the code: `tools/check_claims.py saved_games` makes a
 new Saved Games file, then 400 random New Games, loads, reverts, saves,
 deletes, repairs and level changes, and compares the whole file, the
-live blocks and the order of every call. Read and write errors are read
-from the code, not run. `small_rules` takes every `level_change_list`
+live blocks and the order of every call. It also makes 17 reads and
+writes fail in turn and compares the alert and where each command stops.
+`small_rules` takes every `level_change_list`
 entry.
 
 ---
@@ -4465,8 +4484,9 @@ ways. `check_claims.py keys` runs @998 over 1,056 key states.
 
 **Mouse steering (CODE 1 @1618).** In Mouse movement mode (Preferences
 → Movement; JT 11 copies preference `+$46` to the VBL device record,
-A5 `-$1B9C` `+$42`), the VBL (@642) reads the button and the pointer
-(`_GetMouse` into device `+$46`, local to the view window). Pressing
+A5 `-$1B9C` `+$42`), the VBL (@642) reads the button each tick. The
+pointer is read only once per main-loop pass: JT 12 (@584) puts
+`_GetMouse`, local to the view window, into device `+$46`. Pressing
 the button inside the view window, but not in its bottom-right 16 × 16
 grow-box corner, sets device `+$43`. Only the first VBL that finds the
 button down tests the pointer (`+$45` keeps the last state, CODE 1
@@ -4489,7 +4509,9 @@ At 384 × 288 that is left h ≤ 127, right h ≥ 257, centre 129–255 ×
 
 They combine, so the top-left corner is forward and turn left.
 `tools/check_claims.py mouse_steering` matches 3,114 positions over
-both view sizes.
+both view sizes, and `keys` runs the whole VBL task for 6,000 ticks with
+the button, the pointer and the keyboard together. Keys held while
+steering still count.
 
 The pointer shows the zone. In Mouse mode JT 13 (CODE 1 @1832) sets
 one of nine colour cursors, `crsr` 500–508 (500 + column + 3 × row:
@@ -4556,7 +4578,9 @@ strictly past that corner’s cut, it is moved square onto it:
 | south-east | `x + y > $667` (1639) | `(x − y + 1639) / 2` | `(y − x + 1639) / 2` |
 
 Every dividend is positive, so `/ 2` is `>> 1`. The cell bits are
-kept.
+kept. Checked by running the code: `tools/check_claims.py keep_out`
+tries 6,144 steps in 256 rings of cells and 2,250 points on the shipped
+levels.
 
 **Creature revert (CODE 7 @3242).** This is the last step. It is
 gated on A5 `-$1BCA` (7114), which is DATAINIT 1 with no writer, so it
@@ -4667,7 +4691,7 @@ away (JT 213, CODE 6 @1372–@1396), so the readied weapon's row is
 always closed and its magazine hidden.
 
 Checked by running the code: `tools/check_claims.py inventory` makes
-2,812 uses, openings and moves on 240 random inventories and compares
+2,843 uses, openings and moves on 240 random inventories and compares
 every record, flag, message and sound; `player_fire` does the same for
 the hotkeys.
 
@@ -4772,6 +4796,11 @@ delta, in play and at rest. With the cloak worn throughout, the doors
 always open first. So both timers run out together only when the cloak
 goes on or off during the countdown. In play the window is one tick;
 in a rest step it is the whole step (25,200 ticks on the clock).
+
+Checked by running the code: `tools/check_claims.py clock` runs CODE 7
+@13138 for 10,000 ticks (the deadline, the bomb, the shake, the swarm
+and the doors), all of JT 248 in order for 600, 300 rest steps, and both
+potions' timers.
 
 ### The timed-effects pulse (CODE 7 @12696)
 
@@ -5110,7 +5139,7 @@ is paused while HP is 0, the alert comes at once (CODE 2 @106).
 current level to −1, read the player record back from its slot in
 `Saved Games` (@9788), then that level’s world block (@10066), and run
 the load path at the saved position and facing (@8546). It posts STR#
-2005[19] “Reverting to “%P”.” A read error shows an alert instead. The
+2005[19] “Reverting to “%P”.” A read error is fatal (ALRT 128). The
 slot is player `+$04`. New Game sets it and writes the slot at once,
 so a game never saved reverts to its start.
 
@@ -5519,7 +5548,8 @@ lookup specifically, not from everything.
 
 ### Inventory line (JT 209)
 
-Built by jump table entry 209, CODE 6 +106. One line:
+Built by jump table entry 209, CODE 6 +106 (`tools/check_claims.py
+item_lines` compares 3,550 lines, every item among them). One line:
 
 1. Always emit STR# 2000 at the item id. JT 272 takes
    (destination, STR# id, index) and copies that string there as a
@@ -5711,6 +5741,8 @@ JT 250 (CODE 7 @9670). Level arrival also calls JT 250 (CODE 2
 @8196, @9174). JT 250 calls the pickup, CODE 7 @13632, every time.
 It is step 4 of **Entering a cell (JT 250)**: after the creature range
 and the automap, before the respawn roll and the trigger.
+`tools/check_claims.py floor_items` runs it on 1,500 cells, and 1,500
+drops through CODE 6 @7066.
 
 **Auto-pickup (CODE 7 @13632).** Walks t1 in index order and takes
 every item on the cell whose object flags `& 7` are nonzero (@13676
@@ -5723,7 +5755,8 @@ Then it walks the cell’s object chain: a body posts STR#
 body is a sprite whose image belongs to one of the level’s three
 `monster_list` types (selector equal to catalog `+$04 & $FFF`) and
 whose frame is one of the catalog `+$20` frames after the death
-animation (`+$2E` + `+$30` onward). Types 8, 9 and 13 have empty
+animation (`+$2E` + `+$30` onward). If two of the level's types share a
+sprite, the last matching slot names the body. Types 8, 9 and 13 have empty
 names, so they would read “You see a dead .”; a sprite listed in the 18 × 10-byte
 table at A5 `-$9A0` (2464) posts STR# 2002[i]; otherwise nothing.
 
@@ -6200,11 +6233,12 @@ hit. The damage reported for XP is the one hit's for modes 0 and 4,
 and the sum for 1 to 3. JT 198 wants a depth strictly past the last
 one, so of two targets at the same depth only one is found.
 
-Checked by running the code: `tools/check_claims.py hitscan` makes 2,500
+Checked by running the code: `tools/check_claims.py hitscan` makes 3,000
 hits on all 17 types (CODE 7 @2536) and 2,500 shots from every gun load
-and crystal; `player_fire` polls the trigger 15,723 times (timer,
-bursts, rounds, reloads, shot counts, proficiency) and discharges
-crystals until they shatter.
+and crystal; `player_fire` polls the trigger 15,451 times (timer,
+bursts, rounds, reloads, empty magazines, shot counts, proficiency) and
+discharges crystals until they shatter. No shipped type has a
+double-damage class, so `hitscan` tests the doubling with made-up ones.
 
 JT 260 loops `d7 = 0..4` over `+$C2` (194) / `+$D6` (214) using
 the **same** 5-entry table index that fire writes. There is no
@@ -6873,6 +6907,10 @@ differs only by spawning on level 24 and by R = 2 on levels 13 and
 24. Draws: the roll; 3 per try, redraws included; 3 for the
 activation (none if it stays asleep).
 
+Checked by running the code: `tools/check_claims.py respawn` makes 3,000
+rolls and 416 deaths on levels 23 and 24; `leftovers` covers the wake
+and sleep ranges, waypoints and missile hits.
+
 ---
 
 ## Interface windows
@@ -7386,7 +7424,10 @@ If the Saved Games file cannot be created because the volume or file
 is locked or write-protected (errors −61, −46, −45, −44, @6458), the
 game shows STR# 128[16], left over from the demo: “…Please copy the
 Pathways Demo folder to your hard drive…”. Other errors show STR#
-128[8].
+128[8]. Both are fatal (ALRT 128). If a later step fails, @9262 first
+closes and deletes the half-made file. Only the second write (28,760
+bytes at 1,780) has its result ignored (@9446). `check_claims.py
+saved_games` makes each of the 13 steps fail in turn.
 
 The Saved Games screen lists the 8 slot names (JT 81) and handles its
 buttons in the dialog event code (CODE 3 @22078). It has **no**
@@ -7860,7 +7901,8 @@ the ones they describe without naming, and the Mac plumbing around
 them: accessors, callbacks, window and
 dialog handlers, file and memory glue, the runtime in CODE 1 and the
 libraries in CODE 9–16. All were read from the disassembly. Code that
-calls the Toolbox cannot run in the emulator, so those rows are read,
+calls the Toolbox stops the emulator unless a check supplies stand-ins
+for those traps, as `play_sound` does, so most of those rows are read,
 not checked. Names match `formats/symbols.tsv`, which names every
 function; offsets are decimal.
 
@@ -7966,7 +8008,7 @@ Start-up checks, the menus, the preferences record, the Saved Games and Maps fil
 | CODE 2 @6062 |  | `prefs_checksum` | Returns the 16-bit sum of the 78 bytes at prefs +4…+$51 (window rects, pass time, counter, options, id). |
 | CODE 2 @6458 |  | `open_data_files` | Startup: atexit(close\_data\_files), allocates the 1,780-byte Saved Games header (A5 -$1ADC), opens Maps (else fatal STR# 128[11]) and Saved Games, creating it if missing, then reads and repairs it. |
 | CODE 2 @6746 | 77 | `load_game` | Begin on the Saved Games screen: reads slot k’s player record (@9788) and requires its first word to be 12 (else error −1); copies the slot’s block-index row to the live row 9 (@10356); reads the level’s world block (@10066) and level record (@9968); runs the load path at the saved position and facing (@8546); opens the game windows at the saved rects (JT 116, with the rects from @4134); posts STR# 2005[18] “Restoring game on “%P”.” (@9078). A file error shows ALRT 129 (JT 265) with an STR# 128 index from @10790. Returns true on success. |
-| CODE 2 @7720 | 79 | `save_game` | Save to slot k under a name: stores the current level’s world block in a fresh block (@8436), copies the live block-index row 9 into slot k’s row (@10356), names the slot (@10450) and writes the header (@9704); then sets player +4 = k and writes the player record (@9872). A file error shows ALRT 129 (JT 265) with an STR# 128 index from @10790. Returns true on success. Called from the Save dialog (CODE 3 @22732). |
+| CODE 2 @7720 | 79 | `save_game` | Save to slot k under a name: stores the current level’s world block in a fresh block (@8436), copies the live block-index row 9 into slot k’s row (@10356), names the slot (@10450) and writes the header (@9704); then sets player +4 = k and writes the player record (@9872). A file error shows ALRT 129 (JT 265) with an STR# 128 index from @10790. Returns true on success, and also when only the world block failed (see **Repair on open**). Called from the Save dialog (CODE 3 @22732). |
 | CODE 2 @7854 |  | `clear_current_level` | Sets the current level (A5 -$1AD8) to −1. Called once, from JT 76 (@4064), which opens and closes games. |
 | CODE 2 @8274 | 81 | `show_slot_names` | Copies Saved Games names into a dialog: for slot k = first … first + count − 1, `_SetDialogItemText` of item base + k to the 128-byte name at A5 -$1ADC + k × 128. Saved Games and Save call it with base 3 for all 8 slots (items 3–10), and with count 1 to restore one name. |
 | CODE 2 @8370 | 82 | `clear_slot_name` | Delete Game: sets slot k’s name to the empty string (@10450) and writes the header (@9704). The player record stays in the file; a slot with an empty name counts as free, and its world blocks become free for reuse (@10670). |

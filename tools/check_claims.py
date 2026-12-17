@@ -4,22 +4,35 @@ Each check sets up the smallest state the routine reads, calls the original
 68020 code through tools/ghidra_emulate.py, and compares the result with what
 docs/FORMAT.md says. Prints PASS or FAIL per check; exits non-zero on a FAIL.
 
-    python tools/check_claims.py              # every check
+    python tools/check_claims.py              # every check, several at a time
     python tools/check_claims.py cedar_timer  # one check
+    python tools/check_claims.py --jobs 4     # at most 4 at a time (about 450 MB each)
 
 Needs the Ghidra project from tools/ghidra_import.py and GHIDRA_INSTALL_DIR.
 Screen-redraw and sound routines the checks reach are stubbed with an RTS in
-emulator memory only; the project is opened read-only.
+emulator memory only; the project is opened read-only. Every check starts on a
+fresh emulator, so none depends on what ran before it. Only one process can
+open a Ghidra project, so each parallel worker opens its own temporary copy.
 """
 from __future__ import annotations
 
+import argparse
+import contextlib
+import io
 import math
+import multiprocessing
+import os
 import random
+import shutil
 import sys
+import tempfile
+import time
+import traceback
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ghidra_emulate import A5, PidEmulator, code_addr  # noqa: E402
+from ghidra_emulate import A5, PROJECT_DIR, PidEmulator, code_addr  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 PLAYER_PTR = A5 - 0x1A8A      # long: live player record (2876 bytes)
@@ -507,10 +520,13 @@ def scri_keywords(d: bytes) -> list[bytes]:
     return list(dict.fromkeys(words))
 
 
-def check_scri_interpreter(emu: PidEmulator) -> bool:
-    """JT 19 / JT 21 (CODE 1 @4212, @4290): every corpse script decodes and runs as documented."""
+SCRI_CASES = [(rid, k) for rid in range(128, 156) for k in (0, 1)]     # 156, 157 are 14-byte stubs no corpse uses
+
+
+def scri_case(emu: PidEmulator, rid: int, player: int) -> tuple[bool, int]:
+    """One corpse script with one set of answers: (as documented, prompts answered)."""
     from mac_containers import resources_of_type
-    scripts = resources_of_type(ROOT / "data/hfs/Pathways_1995/Pathways Into Darkness.rsrc", b"scri")
+    raw = resources_of_type(ROOT / "data/hfs/Pathways_1995/Pathways Into Darkness.rsrc", b"scri")[rid]
     run = {}
 
     def index_of(ptr: int) -> int:
@@ -539,41 +555,42 @@ def check_scri_interpreter(emu: PidEmulator) -> bool:
 
     cbs = [emu.hook(on_input), emu.hook(on_say), emu.hook(on_event), emu.hook(on_test)]
     ctx, buf = emu.alloc(28), emu.alloc(8192)
-    ok, runs, prompts = True, 0, 0
-    for rid in range(128, 156):                     # 156, 157 are 14-byte stubs no corpse uses
-        raw = scripts[rid]
-        emu.write(buf, raw)
-        emu.call("JT 19", buf)                      # the game's decoder, in place
-        d = emu.read(buf, len(raw))
-        good = d == scri_decode(raw)
-        kws = scri_keywords(d)
-        extras = [kws[0].upper(), b"tell me about " + kws[0], kws[0] + b" please",
-                  kws[0][:-1], b"xyzzy", b"Bye"] if kws else []
-        for dark, lock, state0, inputs in [                 # every keyword once, then variants
-                (True, False, 0, kws + extras + [b"bye"]),
-                (False, True, 3, extras + kws[::-1][:5])]:
-            test = (lambda c, dark=dark, lock=lock: {b"dark": dark, b"lock": lock}.get(c, True))
-            want, want_state = scri_model(d, inputs, test, state0)
-            hdr = lambda o: int.from_bytes(d[o:o + 2], "big")          # noqa: E731
-            emu.write(ctx, (buf + 4 + hdr(8)).to_bytes(4, "big") + d[2:4]
-                      + (buf + hdr(4)).to_bytes(4, "big") + w16(state0)
-                      + b"".join(a.to_bytes(4, "big") for a in cbs))
-            run.update(d=d, addr=buf, inputs=list(inputs), out=[], test=test)
-            emu.call("JT 21", ctx)
-            got_state = int.from_bytes(emu.read(ctx + 10, 2), "big")
-            same = run["out"] == want and got_state == want_state
-            good &= same
-            runs += 1
-            prompts += sum(1 for ev in want if ev[0] == "prompt")
-            if not same:
-                diff = next((i for i, (a, b) in enumerate(zip(run["out"], want)) if a != b),
-                            min(len(run["out"]), len(want)))
-                print(f"  BAD scri {rid}: step {diff}: code {run['out'][diff:diff + 2]}"
-                      f" model {want[diff:diff + 2]}; state {got_state} / {want_state}")
-        ok &= good
-    print(f"  {runs} runs of 28 scripts, {prompts} prompts answered; decoder and interpreter"
+    emu.write(buf, raw)
+    emu.call("JT 19", buf)                          # the game's decoder, in place
+    d = emu.read(buf, len(raw))
+    good = d == scri_decode(raw)
+    kws = scri_keywords(d)
+    extras = [kws[0].upper(), b"tell me about " + kws[0], kws[0] + b" please",
+              kws[0][:-1], b"xyzzy", b"Bye"] if kws else []
+    dark, lock, state0, inputs = [(True, False, 0, kws + extras + [b"bye"]),         # every keyword once, then variants
+                                  (False, True, 3, extras + kws[::-1][:5])][player]
+    test = (lambda c: {b"dark": dark, b"lock": lock}.get(c, True))
+    want, want_state = scri_model(d, inputs, test, state0)
+    hdr = lambda o: int.from_bytes(d[o:o + 2], "big")                                    # noqa: E731
+    emu.write(ctx, (buf + 4 + hdr(8)).to_bytes(4, "big") + d[2:4]
+              + (buf + hdr(4)).to_bytes(4, "big") + w16(state0)
+              + b"".join(a.to_bytes(4, "big") for a in cbs))
+    run.update(d=d, addr=buf, inputs=list(inputs), out=[], test=test)
+    emu.call("JT 21", ctx)
+    got_state = int.from_bytes(emu.read(ctx + 10, 2), "big")
+    if run["out"] != want or got_state != want_state:
+        good = False
+        diff = next((i for i, (a, b) in enumerate(zip(run["out"], want)) if a != b), min(len(run["out"]), len(want)))
+        print(f"  BAD scri {rid}: step {diff}: code {run['out'][diff:diff + 2]}"
+              f" model {want[diff:diff + 2]}; state {got_state} / {want_state}")
+    return good, sum(1 for ev in want if ev[0] == "prompt")
+
+
+def scri_verdict(results: list) -> bool:
+    ok = all(good for good, _ in results)
+    print(f"  {len(results)} runs of 28 scripts, {sum(n for _, n in results)} prompts answered; decoder and interpreter"
           f" {'match' if ok else 'DIFFER from'} the model")
     return ok
+
+
+def check_scri_interpreter(emu: PidEmulator) -> bool:
+    """JT 19 / JT 21 (CODE 1 @4212, @4290): every corpse script decodes and runs as documented."""
+    return scri_verdict([scri_case(emu, *case) for case in SCRI_CASES])
 
 
 # ---------------------------------------------------------------- the Labyrinth (L13)
@@ -583,8 +600,11 @@ def _lab_step(p: tuple[int, int], d: int, fwd: int, side: int) -> tuple[int, int
     return [(x - fwd, y - side), (x - side, y + fwd), (x + fwd, y + side), (x + side, y - fwd)][d]
 
 
-def labyrinth_model(seed: int) -> list[list[int]]:
-    """docs/FORMAT.md's reading of the carver (CODE 4 @6864): 1 = floor, 0 = void."""
+def labyrinth_model(seed: int, like: list | None = None) -> list[list[int]] | None:
+    """docs/FORMAT.md's reading of the carver (CODE 4 @6864): 1 = floor, 0 = void.
+
+    With like, gives up (None) at the first floor cell that like does not have.
+    """
     g = [[0] * 32 for _ in range(32)]
     st = [seed & 0xFFFF]
 
@@ -618,6 +638,8 @@ def labyrinth_model(seed: int) -> list[list[int]]:
         while True:
             stack.append(d)
             pos = _lab_step(pos, d, 1, 0)
+            if like and not like[pos[1]][pos[0]]:
+                return None
             g[pos[1]][pos[0]] = 1
             n -= 1
             if n == 0 or not can(pos, d):
@@ -625,11 +647,24 @@ def labyrinth_model(seed: int) -> list[list[int]]:
         if n and (rnd() & 0xF) < 7:                     # CODE 4 @7470
             p1 = _lab_step(pos, d, 1, 0)
             if not border(p1) and not solid(_lab_step(p1, d, 1, 0)):
+                if like and not like[p1[1]][p1[0]]:
+                    return None
                 g[p1[1]][p1[0]] = 1
 
 
-def check_labyrinth(emu: PidEmulator) -> bool:
-    """JT 164 (CODE 4 @3884): level 13 is carved afresh from a random seed on every load."""
+LAB_CASES = [(i, seed) for i, seed in enumerate((0x1234, 0xBEEF, 0x0001, 0x7FFF, 0x5A5A, 0xC0DE))]
+
+
+def lab_nibble(lv: bytes, x: int, y: int) -> int:
+    return lv[450 + (y * 32 + x) * 16 + 14] & 15
+
+
+def lab_floor(lv: bytes) -> list[list[int]]:
+    return [[int(lab_nibble(lv, x, y) in (1, 3)) for x in range(32)] for y in range(32)]
+
+
+def labyrinth_case(emu: PidEmulator, i: int, seed: int) -> tuple[bool, list]:
+    """One maze built by the game: (as documented, its floor)."""
     from mac_containers import resources_of_type
     maps = (ROOT / "data/hfs/Pathways_1995/Maps").read_bytes()
     dpin = resources_of_type(ROOT / "data/hfs/Pathways_1995/Pathways Into Darkness.rsrc", b"dpin")[128]
@@ -639,47 +674,51 @@ def check_labyrinth(emu: PidEmulator) -> bool:
     world, level, arrival = emu.alloc(9112), emu.alloc(16834), emu.alloc(8)
     emu.write(WORLD_PTR, world.to_bytes(4, "big"))
     emu.write(LEVEL_PTR, level.to_bytes(4, "big"))
-    nib = lambda lv, x, y: lv[450 + (y * 32 + x) * 16 + 14] & 15      # noqa: E731
-    stored_floor = [[int(nib(stored, x, y) in (1, 3)) for x in range(32)] for y in range(32)]
-    ok, layouts = True, []
-    for i, seed in enumerate((0x1234, 0xBEEF, 0x0001, 0x7FFF, 0x5A5A, 0xC0DE)):
-        from_level = (12, 14, 15, 16)[i % 4]
-        emu.write(rng, w16(seed))
-        maze_seed = emu.call("JT 150")["d0"] & 0xFFFF                   # JT 164's first random()
-        emu.write(rng, w16(seed))
-        emu.write(level, stored)
-        emu.write(world, dpin[2876 + 13 * 9112: 2876 + 14 * 9112])
-        emu.write(player, b"\x00" * 0x400)
-        if i % 2:
-            emu.write(player + 0x172, b"\x10")                         # Violet Crystal already scored
-        emu.call("JT 164", from_level, arrival)
-        lv, wb = emu.read(level, 16834), emu.read(world, 9112)
-        floor = [[int(nib(lv, x, y) in (1, 3)) for x in range(32)] for y in range(32)]
-        exits = sorted((x, y) for y in range(32) for x in range(32) if nib(lv, x, y) == 3)
-        want_exits = sorted([next((x, 1) for x in range(32) if floor[1][x]),
-                             next((x, 1) for x in range(31, -1, -1) if floor[1][x]),
-                             next((x, 30) for x in range(32) if floor[30][x]),
-                             next((x, 30) for x in range(31, -1, -1) if floor[30][x])])
-        arr = (int.from_bytes(emu.read(arrival, 2), "big"), int.from_bytes(emu.read(arrival + 2, 2), "big"))
-        k = next(k for k in range(4) if int.from_bytes(stored[0x118 + k * 8:0x11A + k * 8], "big") == from_level)
-        want_arr = next(e for e in exits if lv[450 + (e[1] * 32 + e[0]) * 16 + 15] == k)
-        creatures = [_s16(wb, 2 + r * 8) for r in range(_s16(wb, 0))]
-        t2_ids = [_s16(wb, 0x25C + s * 8) for s in range(40)]
-        crystal = 68 in t2_ids
-        is_stored = floor == stored_floor
-        good = (floor == labyrinth_model(maze_seed) and exits == want_exits and arr == want_arr
-                and creatures == [7] * 20 and crystal == (i % 2 == 0) and is_stored == (seed == 1))
-        ok &= good
-        layouts.append(floor)
-        print(f"  {'ok ' if good else 'BAD'} seed {seed:#06x} (maze {maze_seed:#06x}) from L{from_level}:"
-              f" {sum(map(sum, floor))} floor cells, exits {exits}, arrive {arr},"
-              f" {len(creatures)} creatures of type {set(creatures)}, Violet Crystal {'yes' if crystal else 'no'}"
-              + (", identical to the stored L13" if is_stored else ""))
-    distinct = len({str(f) for f in layouts})
-    print(f"  {distinct} different layouts from {len(layouts)} seeds")
-    seeds = [s for s in range(65536) if labyrinth_model(s) == stored_floor]
+    from_level = (12, 14, 15, 16)[i % 4]
+    emu.write(rng, w16(seed))
+    maze_seed = emu.call("JT 150")["d0"] & 0xFFFF                       # JT 164's first random()
+    emu.write(rng, w16(seed))
+    emu.write(level, stored)
+    emu.write(world, dpin[2876 + 13 * 9112: 2876 + 14 * 9112])
+    emu.write(player, b"\x00" * 0x400)
+    if i % 2:
+        emu.write(player + 0x172, b"\x10")                             # Violet Crystal already scored
+    emu.call("JT 164", from_level, arrival)
+    lv, wb = emu.read(level, 16834), emu.read(world, 9112)
+    floor = lab_floor(lv)
+    exits = sorted((x, y) for y in range(32) for x in range(32) if lab_nibble(lv, x, y) == 3)
+    want_exits = sorted([next((x, 1) for x in range(32) if floor[1][x]),
+                         next((x, 1) for x in range(31, -1, -1) if floor[1][x]),
+                         next((x, 30) for x in range(32) if floor[30][x]),
+                         next((x, 30) for x in range(31, -1, -1) if floor[30][x])])
+    arr = (int.from_bytes(emu.read(arrival, 2), "big"), int.from_bytes(emu.read(arrival + 2, 2), "big"))
+    k = next(k for k in range(4) if int.from_bytes(stored[0x118 + k * 8:0x11A + k * 8], "big") == from_level)
+    want_arr = next(e for e in exits if lv[450 + (e[1] * 32 + e[0]) * 16 + 15] == k)
+    creatures = [_s16(wb, 2 + r * 8) for r in range(_s16(wb, 0))]
+    t2_ids = [_s16(wb, 0x25C + s * 8) for s in range(40)]
+    crystal = 68 in t2_ids
+    is_stored = floor == lab_floor(stored)
+    good = (floor == labyrinth_model(maze_seed) and exits == want_exits and arr == want_arr
+            and creatures == [7] * 20 and crystal == (i % 2 == 0) and is_stored == (seed == 1))
+    print(f"  {'ok ' if good else 'BAD'} seed {seed:#06x} (maze {maze_seed:#06x}) from L{from_level}:"
+          f" {sum(map(sum, floor))} floor cells, exits {exits}, arrive {arr},"
+          f" {len(creatures)} creatures of type {set(creatures)}, Violet Crystal {'yes' if crystal else 'no'}"
+          + (", identical to the stored L13" if is_stored else ""))
+    return good, floor
+
+
+def labyrinth_verdict(results: list) -> bool:
+    stored = lab_floor((ROOT / "data/hfs/Pathways_1995/Maps").read_bytes()[13 * 16834:14 * 16834])
+    distinct = len({str(floor) for _, floor in results})
+    print(f"  {distinct} different layouts from {len(results)} seeds")
+    seeds = [s for s in range(65536) if labyrinth_model(s, stored) == stored]
     print(f"  maze seeds that reproduce the stored L13 floor: {[hex(s) for s in seeds]}")
-    return ok and distinct == len(layouts) and seeds == [0xB400]
+    return all(good for good, _ in results) and distinct == len(results) and seeds == [0xB400]
+
+
+def check_labyrinth(emu: PidEmulator) -> bool:
+    """JT 164 (CODE 4 @3884): level 13 is carved afresh from a random seed on every load."""
+    return labyrinth_verdict([labyrinth_case(emu, *case) for case in LAB_CASES])
 
 
 # ---------------------------------------------------------------- sound mixing
@@ -899,7 +938,7 @@ def check_door_faces(emu: PidEmulator) -> bool:
 
 
 def check_backdrop(emu: PidEmulator) -> bool:
-    """CODE 5 @7282: the backdrop fills every row a wall column leaves, at least."""
+    """CODE 5 @7282, @7536: the backdrop fills every row a wall column leaves, at least, at both detail settings."""
     W, H = 96, 60
     STRIDE = W + 16
     table = emu.alloc(b"".join(bytes([1 + r] * 4) for r in range(H)))
@@ -933,6 +972,23 @@ def check_backdrop(emu: PidEmulator) -> bool:
     ok = bad == 0 and missed == 0
     print(f"  {'ok ' if ok else 'BAD'} 120 random walls: {bad} rows differ from the model "
           f"(rows above the lower top end and below the higher bottom end); {missed} pixels left unfilled")
+    bad = 0
+    for trial in range(600):                               # the fill alone: clipped to the view, whole groups of 4 pixels
+        low = trial % 2                                    # at half size every pixel is a 2 x 2 block, the table is not
+        w, h = W >> low, H >> low
+        emu.write(surf, w16(w) + w16(h))
+        x0, y0 = rng.randrange(-20, w), rng.randrange(-20, h)
+        x1, y1 = rng.randrange(max(x0, 0) + 1, w + 20), rng.randrange(max(y0, 0) + 1, h + 20)
+        emu.write(fb, b"\0" * (STRIDE * H))
+        emu.call("CODE 5 @7536", surf, x0, x1, y0, y1, low)
+        image, group = emu.read(fb, STRIDE * H), 4 >> low
+        left = max(x0, 0) // group * group
+        right = left + (min(x1, w) - left + group - 1) // group * group
+        rows, cols = range(max(y0, 0) << low, min(y1, h) << low), range(left << low, right << low)
+        bad += any(image[r * STRIDE:r * STRIDE + W] != bytes(1 + r if r in rows and x in cols else 0 for x in range(W)) for r in range(H))
+    emu.write(surf, w16(W) + w16(H))
+    ok &= bad == 0
+    print(f"  {'ok ' if bad == 0 else 'BAD'} 600 fills, half of them in Low Resolution, reaching past every side of the view: {bad} differ")
     return ok
 
 
@@ -1636,6 +1692,31 @@ def check_renderer(emu: PidEmulator) -> bool:
         print(f"  triangle rows: {cases} eyes on 25 levels (random facings and lights); {rmis} differ from the model")
         print(f"  cell walk: {cells} cells drawn in those views; {wmis} walks differ from the model")
         ok &= rmis == 0 and wmis == 0
+
+        # Triangles with two corners on one line, which a real view seldom gives.
+        fmis = level_sides = 0
+        for t in range(600):
+            a = (rng.randrange(1024, 31000), rng.randrange(1024, 31000))
+            b, c = ([v + rng.randrange(-8000, 8000) for v in a] for _ in range(2))
+            if rng.random() < 0.8:
+                c[1] = rng.choice((a[1], b[1]))
+            corners = [a, tuple(b), tuple(c)]
+            ys = sorted(y for _, y in corners)
+            if ys[2] - ys[0] < 2048 or max(0, ((ys[0] - 1) >> 10) + 1) > min(32, ys[2] >> 10):
+                continue                                   # a real one is at least 3 cells deep and starts on the map
+            level_sides += ys[1] in (ys[0], ys[2])
+            rng.shuffle(corners)
+            emu.write(tri, b"".join(l32(v) for q in corners for v in q))
+            got_rows.clear()
+            jump_to("walk", on_walk)
+            emu.call("JT 195", tri, view)
+            emu.write(code_addr(*sites["walk"]), saved["walk"])
+            if got_rows != [view_rows_model(corners)]:
+                fmis += 1
+                if fmis <= 3:
+                    print(f"  BAD rows of {corners}: code {got_rows}, model {view_rows_model(corners)}")
+        print(f"  made-up triangles, {level_sides} with a level side: {fmis} differ from the model")
+        ok &= fmis == 0
 
         # JT 196 on random span lists.
         omis = 0
@@ -2522,8 +2603,28 @@ KEY_FACINGS = (0, 3, 130, 510)
 KEY_GLANCES = (0, -8, 64, -128, 128, -120)
 
 
+class VblModel:
+    """CODE 1 @642: the mouse button and the waiting steps, which decide whether a tick reads the keys."""
+
+    def __init__(self):
+        self.steering = self.was_down = False
+        self.waiting = 0
+
+    def tick(self, mouse_mode: bool, down: bool, h: int, v: int, width: int, height: int, live: bool, turbo: bool) -> bool:
+        if not (mouse_mode and down):
+            self.steering = False
+        elif not self.was_down:                            # only the first tick of a press looks at the pointer
+            corner = width - 16 <= h and height - 16 <= v
+            self.steering = 0 <= h < width and 0 <= v < height and not corner
+        self.was_down = down
+        if not live or down and not self.steering or self.waiting >= (7 if turbo else 14):
+            return False
+        self.waiting += 1
+        return True
+
+
 def check_keys(emu: PidEmulator) -> bool:
-    """CODE 1 @998: turn keys turn, Shift makes them glance, Command (or Z / X) makes them strafe."""
+    """CODE 1 @998 and @642: turn keys turn, Shift makes them glance, Command (or Z / X) strafes, and the mouse adds keys."""
     table_addr = A5 - 0x1B98
     old_table, old_dev, old_run = emu.read(table_addr, 26 * 6), emu.read(A5 - 0x1B9C, 4), emu.read(A5 - 0x1BCE, 1)
     table = [(int.from_bytes(old_table[6 * k:6 * k + 2], "big"), int.from_bytes(old_table[6 * k + 2:6 * k + 4], "big"))
@@ -2578,6 +2679,80 @@ def check_keys(emu: PidEmulator) -> bool:
             print(f"  {label:10s} at facing 0, glance 0, walking: {keys_model(combo, table, 0, 0, False)[:3]}")
         print(f"  {n} key states (keys x running x facing x glance); {bad} differ from the model")
         ok = bad == 0
+
+        # the timer task itself, with the mouse: a press that starts in the view holds arrow keys until it ends
+        rng, model, wrong, n, steered, held = random.Random(642), VblModel(), [], 0, 0, 0
+        arrows = dict(zip(("forward", "back", "left", "right"), (table[k][0] for k in (2, 3, 4, 5))))
+        win, mouse, h, v = emu.alloc(0x20), {"down": False}, 0, 0
+
+        def button(word):                                  # Button(): a Boolean in the caller's slot
+            emu.write(emu.reg("SP"), bytes([mouse["down"], 0]))
+
+        def pt_in_rect(word):                              # PtInRect(pt, VAR r): Boolean; the right and bottom edges are out
+            sp = emu.reg("SP")
+            (top, left, bottom, right), r = [s16(emu.read(emu.u32(sp) + 2 * k, 2)) for k in range(4)], emu.read(sp + 4, 4)
+            emu.write(sp + 8, bytes([left <= _s16(r, 2) < right and top <= _s16(r, 0) < bottom, 0]))
+            emu.set_reg("SP", sp + 8)
+
+        traps = {w: emu.handlers.get(w) for w in (0xA974, 0xA8AD)}
+        emu.handlers[0xA974], emu.handlers[0xA8AD] = button, pt_in_rect
+        with Patched(emu) as pt:
+            pt.keep(A5 - 0x1586, 4)
+            emu.write(A5 - 0x1586, win.to_bytes(4, "big"))
+            pt.hook("CODE 1 @5866")                        # the running checksum of CODE 2, under integrity_checksum
+            pt.hook("CODE 1 @5800")
+            emu.write(dev, bytes(0x60))
+            emu.write(dev + 0x10, A5.to_bytes(4, "big"))
+            for at in (0x24, 0x28):
+                emu.write(dev + at, emu.alloc(emu.alloc(16).to_bytes(4, "big")).to_bytes(4, "big"))
+            for _ in range(6000):
+                if not n % 500:
+                    width, height = rng.choice([(384, 288), (272, 204)])
+                    emu.write(win + 0x10, w16(0) + w16(0) + w16(height) + w16(width))
+                if rng.random() < 0.15:
+                    mouse["down"] = not mouse["down"]
+                if rng.random() < 0.3:
+                    h, v = rng.choice([(rng.randrange(-20, width + 20), rng.randrange(-20, height + 20)),
+                                       (width - 16 + rng.randrange(-2, 3), height - 16 + rng.randrange(-2, 3)),
+                                       (rng.choice((0, -1, width - 1, width)), rng.choice((0, -1, height - 17, height)))])
+                if rng.random() < 0.3:                     # JT 8 has taken the steps
+                    model.waiting = 0
+                    emu.write(dev + 0x20, w16(0))
+                live, turbo, mode = rng.random() < 0.95, rng.random() < 0.3, rng.random() < 0.95
+                combo, facing, glance = rng.choice(KEY_COMBOS), rng.choice(KEY_FACINGS), rng.choice(KEY_GLANCES)
+                keymap[:] = bytes(16)
+                for code in combo:
+                    keymap[code >> 3] |= 1 << (code & 7)
+                emu.write(A5 - 0x1BCE, bytes([turbo]))
+                emu.write(dev + 0x0E, bytes([live]))
+                emu.write(dev + 0x1C, w16(glance) + w16(facing))
+                emu.write(dev + 0x22, b"\0\0")
+                emu.write(dev + 0x42, bytes([mode]))
+                emu.write(dev + 0x46, w16(v) + w16(h))
+                moves.clear()
+                emu.set_reg("A0", dev)
+                emu.call("CODE 1 @642")
+                want, n = (facing, glance, [], False, False), n + 1
+                if model.tick(mode, mouse["down"], h, v, width, height, live, turbo):
+                    add = {arrows[k] for k in mouse_keys_model(h, v, width, height)} if model.steering else set()
+                    steered += bool(add - combo)
+                    want = keys_model(combo | add, table, facing, glance, turbo)
+                else:
+                    held += 1
+                want += (model.steering, model.was_down, model.waiting)
+                got = (s16(emu.read(dev + 0x1E, 2)) & 511, s16(emu.read(dev + 0x1C, 2)), list(moves), *(bool(emu.read(dev + k, 1)[0]) for k in (0x22, 0x23, 0x43, 0x45)),
+                       s16(emu.read(dev + 0x20, 2)))
+                if got != want:
+                    wrong.append((sorted(names[c] for c in combo), mouse["down"], (h, v), got, want))
+        for w, handler in traps.items():
+            if handler is None:
+                del emu.handlers[w]
+            else:
+                emu.handlers[w] = handler
+        for row in wrong[:3]:
+            print("  BAD", row)
+        print(f"  {n} timer ticks with the mouse: {steered} moved by it, {held} that read no keys; {len(wrong)} differ from the model")
+        ok &= not wrong
     finally:
         emu.write(table_addr, old_table)
         emu.write(A5 - 0x1B9C, old_dev)
@@ -3558,8 +3733,9 @@ def check_inventory(emu: PidEmulator) -> bool:
                 m.log.clear()
                 if op == "use":
                     if m.r[i][0] == 18:                    # something to heal
-                        m.f["hp"] = 250
+                        m.f["hp"], m.f["poison"] = 250, rng.choice((0, 400))
                         emu.write(p + 0x60, w16(250))
+                        emu.write(p + 0x13E, w16(m.f["poison"]))
                     got, want = emu.call("JT 214", row)["d0"], m.use(i)
                 elif op == "open":
                     boxes = [k for k in rows if m.holds(k)]
@@ -3799,8 +3975,12 @@ def check_hitscan(emu: PidEmulator) -> bool:
         pt.hook("CODE 7 @4214", lambda e: log.append(("panel", obj_no(e.arg(0)))))
         pt.hook("JT 150", lambda e: draws.append(rng.randrange(65536)) or draws[-1])
 
-        wrong, n, kills = [], 0, 0
-        for _ in range(2500):
+        pt.keep(A5 - 0x104A, 17 * 0x5C)
+        rows, wrong, n, kills, doubled = HitModel.CAT, [], 0, 0, 0
+        for trial in range(3000):
+            if trial == 2500:                              # no shipped type has a weakness (+$0A), so give each one some
+                HitModel.CAT = [r[:10] + w16(rng.randrange(256)) + r[12:] for r in rows]
+                emu.write(A5 - 0x104A, b"".join(HitModel.CAT))
             m = setup(rng.randrange(1, 7))
             slot, cls = rng.randrange(len(m.slots)), rng.choice((1, 4, 8, 16, 32, 64, 64, 128))
             before = [list(m.t0[m.slots[slot][0]]), list(m.slots[slot])]
@@ -3810,19 +3990,23 @@ def check_hitscan(emu: PidEmulator) -> bool:
             want = m.hit(slot, cls, amount)
             bad = differs(m, (bool(taken), s16(emu.read(out, 2))), want)
             kills += sum(m.kills)
+            doubled += trial >= 2500 and amount and want[1] == 2 * amount
             n += 1
             if bad:
                 wrong.append((before, cls, amount, bad, list(log), list(m.log)))
-        report(wrong, f"CODE 7 @2536: {n} hits on all 17 types, {kills} removed at once by the Black Crystal's class")
+        HitModel.CAT = rows
+        emu.write(A5 - 0x104A, b"".join(rows))
+        report(wrong, f"CODE 7 @2536: {n} hits on all 17 types, {kills} removed at once by the Black Crystal's class, "
+                      f"{doubled} doubled by weaknesses made up for the test")
 
-        wrong, n, landed = [], 0, 0
+        wrong, n, landed, stabs = [], 0, 0, 0
         for trial in range(2500):
             m = setup(rng.randrange(1, 9))
             spans = []
             for obj in rng.sample(range(len(m.objs)), rng.randrange(1, len(m.objs) + 1)):
                 left = rng.randrange(-40, 420)
                 spans.append((2 if rng.random() < 0.9 else 1, rng.choice((0, 0, 1, 5)) if rng.random() < 0.2 else 0, obj,
-                              rng.choice((rng.randrange(52, 9000), 2048)), left, left + rng.randrange(0, 260)))
+                              rng.choice((rng.randrange(52, 9000), rng.randrange(52, 1300), 2048)), left, left + rng.randrange(0, 260)))
             for _ in range(rng.randrange(5)):
                 left = rng.randrange(-40, 420)
                 spans.append((0, 0, -1, rng.randrange(52, 12000), left, left + rng.randrange(0, 200)))
@@ -3838,7 +4022,7 @@ def check_hitscan(emu: PidEmulator) -> bool:
                 gun, mag, base, cls, mode = rng.choice(((46, 51, 30, 64, 0), (48, 52, 40, 64, 0), (49, 53, 65, 64, 0), (49, 55, 65, 128, 0),
                                                         (50, 58, 600, 128, 0), (50, 59, 200, 64, 2), (50, 60, 400, 128, 0), (45, 0, 20, 64, 4)))
                 slot_no = {45: 0, 46: 2, 48: 3, 49: 5, 50: 6}[gun]
-                emu.write(p + 0x33C, w16(gun) + w16(1) + w16(1 if mag else 0) + w16(-1) + w16(mag) + w16(0) + w16(9) + w16(-1))
+                emu.write(p + 0x33C, w16(gun) + w16(1) + w16(1 if mag else rng.choice((0, -1))) + w16(-1) + w16(mag) + w16(0) + w16(9) + w16(-1))
                 emu.write(p + 0x198, w16(0))
                 emu.write(p + 0x66 + 6 * slot_no, w16(rank))
                 if (s16(w16(emu.call("CODE 7 @18376")["d0"])), s16(w16(emu.call("CODE 7 @18510")["d0"]))) != (cls, mode):
@@ -3859,9 +4043,11 @@ def check_hitscan(emu: PidEmulator) -> bool:
             bad = differs(m, got, want) + (["draws"] if left_over else [])
             n += 1
             landed += want[0]
+            stabs += want[0] and mode == 4
             if bad:
                 wrong.append((cls, mode, bad, list(log)[:4], m.log[:4]))
-        report(wrong, f"CODE 7 @2002: {n} shots from every gun load and crystal at random views, {landed} hit something")
+        report(wrong, f"CODE 7 @2002: {n} shots from every gun load and crystal at random views, {landed} hit something, "
+                      f"{stabs} of them the knife")
     return report.ok
 
 
@@ -4032,7 +4218,7 @@ def check_player_fire(emu: PidEmulator) -> bool:
         pt.hook("JT 150", lambda e: draws.append(rng.randrange(65536)) or draws[-1])
         pt.hook("JT 234", lambda e: log.append(("speak",)) or talks.append(rng.randrange(2)) or talks[-1])
         script = {"shot": lambda: results.pop(0), "draw": lambda: draws.pop(0), "speak": lambda: talks.pop(0)}
-        wrong, n, total, reloads, broken = [], {"poll": 0, "key": 0, "crystal": 0}, [0] * 5, 0, 0
+        wrong, n, total, reloads, broken, fed = [], {"poll": 0, "key": 0, "crystal": 0, "away": 0}, [0] * 5, 0, 0, 0
         for trial in range(300):
             pool = [45, 46, 48, 49, 50, 46, 48, 49, 50, 51, 52, 53, 54, 55, 58, 59, 60, 5, 8] + [64, 65, 66, 68, 69, 70]
             tree = random_tree(rng, cat, pool, 6)
@@ -4068,7 +4254,19 @@ def check_player_fire(emu: PidEmulator) -> bool:
                     emu.call("CODE 7 @16002", arg)
                     m.discharge(arg)
                     broken -= m.f["crystal"] != -1
+                elif step == 59:
+                    op, arg = "away", -1
+                    emu.call("JT 257", -1)
+                    m.ready(-1)
                 else:
+                    gun = m.f["weapon"]
+                    if gun != -1 and m.r[gun][0] != 45 and m.r[gun][2] == -1 and rng.random() < 0.2:
+                        k = next(k for k in range(256) if m.r[k][0] == -1)          # an empty magazine, moved in by hand
+                        m.r[k], m.r[gun][2], m.g["timer"] = [next(x for x in range(51, 61) if m.fits(m.r[gun][0], x)), 0, 0, -1], k, 0
+                        for j in (k, gun):
+                            emu.write(p + 0x33C + 8 * j, b"".join(w16(v) for v in m.r[j]))
+                        emu.write(p + 0x19A, w16(0))
+                        fed += 1
                     arg = (rng.randrange(2, 70) if slow else rng.choice((2, 2, 3, 4)), int(rng.random() < 0.75))
                     emu.call("CODE 7 @16404", *arg)
                     m.poll(*arg)
@@ -4096,7 +4294,7 @@ def check_player_fire(emu: PidEmulator) -> bool:
                     break
             total = [a + b for a, b in zip(total, m.shots)]
         report(wrong, f"{n['poll']} polls, {n['key']} hotkeys and {n['crystal']} crystal presses on 300 "
-                      f"inventories: timer, bursts, rounds, reloads ({reloads}), counts, skill, sounds")
+                      f"inventories: timer, bursts, rounds, reloads ({reloads}), {fed} empty magazines, counts, skill, sounds")
         print(f"       shots by knife, Walther, MP-41, AK-47, M-79: {total}; {broken} crystals shattered")
     return report.ok
 
@@ -4498,13 +4696,17 @@ class SaveModel:
         for k in range(256):
             if k not in keep:
                 self.p[0x33C + 8 * k:0x344 + 8 * k] = b"\xFF\xFF" + self.scratch
-        top = _s16(self.p, 0x33A)
-        while top != -1:
-            if _s16(self.p, 0x33C + 8 * top) == 8:
-                if _s16(self.p, 0x340 + 8 * top) == -1 and _s16(self.p, 0x146):
+        todo = [_s16(self.p, 0x33A)]                       # the first Cedar Box, inside bags too (JT 224)
+        while todo:
+            at = todo.pop()
+            if at == -1:
+                continue
+            item, _, inner, after = (_s16(self.p, 0x33C + 8 * at + 2 * j) for j in range(4))
+            if item == 8:
+                if inner == -1 and _s16(self.p, 0x146):
                     self.put(self.p, 0x144, 3600)
                 break
-            top = _s16(self.p, 0x342 + 8 * top)
+            todo += [after, inner] if item in self.boxes else [after]
 
     def read_level(self, level):                           # @10066, @9968
         at = 30540 + 9112 * self.blk(9, level)
@@ -4670,7 +4872,7 @@ def check_saved_games(emu: PidEmulator) -> bool:
     code = (ROOT / "reference/docs/code/CODE_02.bin").read_bytes()
     credits = [code[at:code.index(0, at)].decode("mac_roman") for at in (7696, 7652, 7612, 7576, 7552, 7550)]
     level, world, head, device, routes = emu.alloc(16834), emu.alloc(9112), emu.alloc(1780), emu.alloc(64), emu.alloc(12 * 32)
-    disk, at, steps, wrong = bytearray(), [0], {}, []
+    disk, at, steps, wrong, moves, fault = bytearray(), [0], {}, [], [], [0, 0]
 
     def pascal(size, fn):
         """A hook for a Pascal function of `size` argument bytes: drops them and leaves the word result on the stack."""
@@ -4687,6 +4889,9 @@ def check_saved_games(emu: PidEmulator) -> bool:
 
     def transfer(e, a):                                    # refNum 77 is Maps, 88 Saved Games
         n, buf, file = e.u32(e.u32(a + 4)), e.u32(a), maps if s16(e.read(a + 8, 2)) == 77 else disk
+        moves.append(("write" if e.reg("D1") & 0xFF else "read", "Maps" if file is maps else "Saved Games", at[0], n))
+        if len(moves) == fault[0]:
+            return fault[1]
         if not e.reg("D1") & 0xFF:
             e.write(buf, bytes(file[at[0]:at[0] + n]))
         else:
@@ -4782,7 +4987,7 @@ def check_saved_games(emu: PidEmulator) -> bool:
         for step in range(400):
             if wrong:
                 break
-            log.clear(), m.log.clear()
+            log.clear(), m.log.clear(), moves.clear()
             named = [k for k in range(8) if m.head[128 * k]]
             what = rng.choice(["change"] * 8 + ["save", "save", "revert", "load", "new", "delete", "repair"]) if live else "new"
             m.exit = (rng.randrange(1, 31), rng.randrange(1, 31))
@@ -4887,6 +5092,127 @@ def check_saved_games(emu: PidEmulator) -> bool:
                 bad.append(("log", list(log), list(m.log)))
             if bad:
                 wrong.append((step, what, bad))
+        # every read and write of every command failing in turn: what is shown, and where the command stops
+        faults, lost, tried = [], [], 0
+        index = {-61: 9, -46: 9, -45: 9, -44: 9, -34: 7, -33: 7}
+        for code in range(-130, 2):
+            if s16(w16(emu.call("CODE 2 @10790", code)["d0"])) != index.get(code, 6):
+                faults.append(("STR# 128 index", code))
+        back = emu.alloc(b"Back\0")
+        for what in ("new", "load", "revert", "save", "change", "old version"):
+            usual = None
+            for nth in range(12):
+                fault[0] = 0
+                emu.write(A5 - 0x1AD8, w16(-1))
+                emu.call("CODE 2 @9262")
+                emu.call("JT 78")                          # a game in slot 0, on level 0
+                if what == "old version":
+                    disk[0x6F4:0x6F6] = w16(11)
+                    emu.call("CODE 2 @7854")
+                log.clear(), moves.clear()
+                fault[:] = nth, rng.choice((-34, -36, -44, -61))
+                emu.write(point, l32(5632) + l32(5632))
+                name = emu.alloc(bytes((4,)) + b"Full" + bytes(123))
+                was = emu.read(p + 4, 2)
+                got = {"new": lambda: emu.call("JT 78"), "load": lambda: emu.call("CODE 2 @7854") and emu.call("JT 77", 0),
+                       "old version": lambda: emu.call("JT 77", 0), "revert": lambda: emu.call("CODE 2 @6976"),
+                       "save": lambda: emu.call("JT 79", 3, name), "change": lambda: emu.call("JT 80", 5, point, -1, back, 1)}[what]()
+                fault[0], done, calls = 0, got["d0"] & 0xFF, moves[:]
+                alerts = [x for x in log if x[0] == "alert"]
+                if what == "old version":                  # a player record that does not start with 12
+                    if alerts != [("alert", 1, 128, 6, -1)] or done or len(calls) != 1:
+                        faults.append((what, alerts, done, calls))
+                    break
+                if nth == 0:
+                    usual = calls
+                    if alerts or what in ("new", "load", "save") and not done:
+                        faults.append((what, "without a fault", alerts, done))
+                    continue
+                if nth > len(usual):
+                    break
+                tried += 1
+                side, file = usual[nth - 1][:2]
+                fatal = file == "Maps" or what == "revert" or what == "change" and side == "read"
+                want = ("alert", 0 if fatal else 1, 128, 10 if file == "Maps" else index.get(fault[1], 6), fault[1])
+                good = alerts[:1] == [want]
+                if not fatal:                              # ALRT 128 only offers Quit, so nothing after it matters
+                    world_block = what == "save" and nth == 1
+                    good &= len(alerts) == 1 and calls == (usual if world_block else usual[:nth])
+                    if what in ("new", "load", "save"):
+                        good &= bool(done) == world_block
+                    if what == "change":                   # faded out and black, and the player still on level 0
+                        good &= log[:2] == [("fade", 0, 16), ("black",)] and log[-1] == want and s16(emu.read(A5 - 0x1AD8, 2)) == 0
+                    if what == "save":
+                        good &= s16(emu.read(p + 4, 2)) == (s16(was) if nth == 2 else 3)
+                    if world_block:                        # the save goes on without its world block; the next start removes it
+                        kept = emu.read(head + 3 * 128, 5)
+                        log.clear()
+                        emu.call("CODE 2 @10492")
+                        lost.append(kept == b"\4Full" and emu.read(head + 3 * 128, 1) == b"\0" and log == [("alert", 1, 128, 15, -1)])
+                if not good:
+                    faults.append((what, nth, usual[nth - 1], want, log[-6:], done, len(calls), len(usual)))
+        report(faults, f"{tried} reads and writes failing in turn, and all codes: which alert, and where each command stops")
+        report([] if lost == [True] else [lost], "a save whose world block cannot be written is kept, reported as saved, and removed at the next start")
+
+        # the first start, with no Saved Games file yet: each step of making one failing in turn
+        ops, made, exists = [], [0, 0], [False]
+
+        def step_of(name, fn):
+            def run(e, a=None):
+                ops.append(name)
+                return made[1] if len(ops) == made[0] else fn(e, a)
+            return run
+
+        def open_either(e, a):                             # OpenDF: Maps is there, Saved Games only once it is made
+            maps_file = e.u32(a) == A5 - 0x1AD6
+            if not maps_file and not exists[0]:
+                return -43
+            e.write(e.u32(a), w16(77 if maps_file else 88))
+            at[0] = 0
+            return 0
+
+        def make(e, a):
+            exists[0] = True
+            return create_file(e, a)
+
+        def delete(e, a):
+            log.append(("delete", e.read(e.u32(a + 2) + 1, e.read(e.u32(a + 2), 1)[0]).decode("mac_roman")))
+            exists[0] = False
+            return 0
+
+        for target, size, name, fn in (("JT 57", 8, "seek", set_pos), ("CODE 1 @8422", 10, "write", transfer),
+                                       ("JT 50", 14, "create", make), ("JT 44", 10, "open", open_either)):
+            pt.hook(target, pascal(size, step_of(name, fn)))
+        pt.hook("JT 277", step_of("flush", lambda e, a: 0))
+        pt.hook("JT 45", pascal(2, lambda e, a: log.append(("close", s16(e.read(a, 2)))) or 0))
+        pt.hook("JT 51", pascal(6, delete))
+        pt.hook("JT 27")
+        fault[0], bad, tried = 0, [], 0
+        usual = ["open", "open", "create", "open", "seek", "write", "flush", "write", "seek", "write", "seek", "write", "flush"]
+        for nth in range(len(usual) + 1):
+            for code in (-33, -34, -36, -44, -45, -46, -49, -61) if nth else (0,):
+                ops.clear(), log.clear(), moves.clear()
+                made[:], exists[0] = (nth, code), False
+                emu.write(A5 - 0x1AD8, w16(-1) * 3)
+                emu.call("CODE 2 @6458")
+                got = (ops[:], log[:], s16(emu.read(A5 - 0x1AD4, 2)), exists[0])
+                tried += nth > 0
+                alert = ("alert", 0, 128, 16 if code in (-44, -45, -46, -61) else 8, code)
+                if nth in (1, 2):                          # Maps, or a Saved Games file that is there but will not open
+                    want = ("alert", 0, 128, 11 if nth == 1 else index.get(code, 6), code)
+                    good = log[0] == want and (nth == 1 or "create" not in ops)
+                elif nth in (0, 8):                        # the second write's result is not looked at
+                    good = got == (usual, [], 88, True) and len(disk) == 258340
+                elif nth == 3:
+                    good = got == (usual[:3], [alert], -1, False)
+                else:                                      # closed and deleted, then the fatal alert
+                    ref = -1 if nth == 4 else 88
+                    good = log == [("close", ref), ("delete", "Saved Games"), alert] and got[2:] == (-1, False)
+                    good &= ops[:nth] == usual[:nth] and (len(ops) == nth)
+                if not good:
+                    bad.append((nth, code, *got))
+        report(bad, f"making the Saved Games file at the first start: its 13 steps failing in turn, {tried} cases: which alert, "
+                    f"and the half-made file closed and deleted")
     for w, h in traps.items():
         if h is None:
             del emu.handlers[w]
@@ -5952,6 +6278,1384 @@ def check_creature_tick(emu: PidEmulator) -> bool:
     return report.ok
 
 
+def trigger_model(value: int, spent: bool, yes: bool, held: set, gem: bool):
+    """FORMAT **Trigger values**: (calls in order, player and door changes, the once-bit after)."""
+    calls, change = [], {}
+    doors = lambda cmd, *ds: calls.extend(("door", d, cmd) for d in ds)                  # noqa: E731
+    if value < 128 and spent:
+        return calls, change, True
+    if value in (7, 8):
+        calls.append(("ask", 1, 0))
+        if not yes:
+            return calls, change, False
+        calls += [("sound", 10210, 2, 0, 0, 0), ("post", 6)]
+        change["door 0"] = -409
+    elif value == 12:
+        doors(2, 2, 3)
+        doors(1, 0, 1, 4)
+    elif value == 13:
+        doors(1, 2, 3)
+    elif value in (14, 17, 128):
+        calls.append(("beside", 2))
+    elif 18 <= value <= 21:
+        change["swarm"] = 3
+    elif value == 22:
+        calls += [("make", 16), ("post", 8), ("pod",)]
+    elif value == 23:
+        doors(2, 4, 5)
+        calls.append(("post", 7))
+        change["timers"] = (432000, 648000)
+    elif value == 24:
+        change["exit"] = 1
+    elif value == 129 or value == 131 and 34 in held or value == 132 and 36 in held or value == 141 and gem:
+        calls.append(("beside", 1))
+    elif value == 140:
+        calls.append(("pod",))
+    return calls, change, value < 128
+
+
+def check_triggers(emu: PidEmulator) -> bool:
+    """CODE 7 @10634 and JT 250: what each trigger value does, and what entering a cell runs, in order."""
+    rng, report, log, p = random.Random(10634), Report(), [], new_player(emu)
+    maps = (ROOT / "data/hfs/Pathways_1995/Maps").read_bytes()
+    level, world, at, lines = emu.alloc(16834), emu.alloc(9112), emu.alloc(4), string_list(2005)
+    long = lambda e, k: s32(e.arg(k))                                                    # noqa: E731
+    here = lambda e, k: tuple(s16(e.read(e.arg(k) + o, 2)) for o in (0, 2))              # noqa: E731
+    yes, draws = [1], []
+
+    def outputs(pt):                                       # what the player sees and hears
+        for addr, n in ((WORLD_PTR, 4), (LEVEL_PTR, 4), (A5 - 0x8EC, 1), (A5 - 0x650, 256)):
+            pt.keep(addr, n)
+        emu.write(WORLD_PTR, world.to_bytes(4, "big"))
+        emu.write(LEVEL_PTR, level.to_bytes(4, "big"))
+        pt.hook("JT 91", lambda e: log.append(("ask", long(e, 0), long(e, 1))) or yes[0])
+        pt.hook("JT 95", lambda e: log.append(("sound", *(long(e, k) for k in range(5)))))
+        pt.hook("JT 272", lambda e: (e.write(e.arg(0), w16(long(e, 2)) + b"\0"), e.arg(0))[1])
+        pt.hook("JT 112", lambda e: log.append(("post", s16(e.read(e.arg(0), 2)))))
+        pt.hook("JT 150", lambda e: draws.append(rng.randrange(65536)) or draws[-1])
+
+    with Patched(emu) as pt:                               # every value alone, its helpers logged
+        outputs(pt)
+        pt.hook("CODE 7 @15020", lambda e: log.append(("door", long(e, 0), long(e, 1))))
+        pt.hook("JT 252", lambda e: log.append(("beside", long(e, 1)) if here(e, 0) == (9, 8) else ("where?",)))
+        pt.hook("JT 168", lambda e: log.append(("make", long(e, 1)) if here(e, 0) == (9, 8) else ("where?",)))
+        pt.hook("CODE 7 @14860", lambda e: log.append(("pod",) if here(e, 0) == (9, 8) else ("where?",)))
+        wrong, n = [], 0
+        emu.write(at, w16(9) + w16(8))
+        for value in range(256):
+            for k in range(12 if value in (7, 8, 131, 132, 141) else 4):
+                spent, yes[0], gem, held = k & 1, k >> 1 & 1, rng.random() < 0.5, set()
+                reset_player(emu, p)
+                bits = bytearray(rng.randbytes(16))
+                if value < 128:
+                    bits[value >> 3] = bits[value >> 3] & ~(1 << (value & 7)) | spent << (value & 7)
+                emu.write(p + 0x14A, bytes(bits))
+                emu.write(p + 0x139, bytes((gem,)))
+                emu.write(p + 0x142, w16(rng.choice((0, 3, 9))))
+                swarm, rows, tops = s16(emu.read(p + 0x142, 2)), [], []
+                for item in (34, 36):                      # each key: not held, on its own, or in a closed or open bag
+                    place = rng.randrange(4)
+                    if place:
+                        held.add(item)
+                        tops.append(len(rows))
+                        rows.append([item, 0, -1, -1])
+                        if place > 1:
+                            rows.append([9, 2 * (place - 2), tops[-1], -1])
+                            tops[-1] += 1
+                for a, b in zip(tops, tops[1:]):
+                    rows[a][3] = b
+                emu.write(p + 0x33A, w16(tops[0] if tops else -1))
+                emu.write(p + 0x33C, b"".join(w16(v) for r in rows for v in r))
+                emu.write(world + 0x39C, (w16(0) + w16(1024)) * 15)
+                before, log[:] = bytearray(emu.read(p, 0x1B4)), []
+                emu.call("CODE 7 @10634", at, value)
+                calls, change, after = trigger_model(value, bool(spent) and value < 128, yes[0], held, gem)
+                if value < 128:
+                    bits[value >> 3] = bits[value >> 3] & ~(1 << (value & 7)) | after << (value & 7)
+                before[0x14A:0x15A] = bits
+                before[0x142:0x144] = w16(swarm + change.get("swarm", 0))
+                before[0x52] = change.get("exit", before[0x52])
+                if "timers" in change:
+                    before[0x1AA:0x1B2] = b"".join(map(l32, change["timers"]))
+                n += 1
+                if log != calls or emu.read(p, 0x1B4) != before or \
+                        s16(emu.read(world + 0x39E, 2)) != 1024 + change.get("door 0", 0):
+                    wrong.append((value, spent, yes[0], held, gem, log[:], calls))
+        report(wrong, f"CODE 7 @10634: all 256 trigger values, {n} cases of the once-bits, the answer and the items held")
+
+    with Patched(emu) as pt:                               # every trigger cell in the game, entered with nothing logged but output
+        outputs(pt)
+        for off in (11344, 10116, 13632, 14254):
+            pt.hook(f"CODE 7 @{off}")
+        pt.hook("JT 163", lambda e: log.append(("at", long(e, 1))))
+        pt.hook("JT 237", lambda e: log.append(("hit", *(long(e, k) for k in range(4)))))
+        wrong, n, moved, popped = [], 0, 0, 0
+        yes[0] = 1
+        for lv in range(25):
+            data = maps[16834 * lv:16834 * lv + 16834]
+            for c in range(1024):
+                x, y = c & 31, c >> 5
+                kind, value = _sector(data, x, y)
+                if kind != 4:
+                    continue
+                reset_player(emu, p)
+                emu.write(p + 0x54, w16(lv))
+                emu.write(p + 0x56, l32((x << 10) + 512) + l32((y << 10) + 512))
+                emu.write(p + 0x33A, w16(0))               # both keys and the Alien Gemstone
+                emu.write(p + 0x33C, w16(34) + w16(0) + w16(-1) + w16(1) + w16(36) + w16(0) + w16(-1) + w16(-1))
+                emu.write(p + 0x139, b"\x01")
+                emu.write(p + 0x142, w16(5))
+                lone = bytearray(data)
+                for k in range(1024):
+                    lone[450 + 16 * k + 12:450 + 16 * k + 14] = b"\xFF\xFF"
+                emu.write(level, bytes(lone))
+                doors = [[rng.randrange(3), rng.choice((0, 300, 1024))] for _ in range(15)]
+                emu.write(world, bytes(0x3D8) + (bytes(14) + w16(-2)) * 500)
+                emu.write(world + 0x25C, b"\xFF\xFF\0\0\0\0\xFF\xFF" * 40)
+                emu.write(world + 0x39C, b"".join(w16(v) for d in doors for v in d))
+                emu.write(at, w16(x) + w16(y))
+                pod = value == 140 and rng.random() < 0.7
+                if pod:
+                    q = emu.alloc(l32((x << 10) + 512) + l32((y << 10) + 512))
+                    emu.call("JT 157", q, 0xD302, 7)
+                log.clear()
+                emu.call("JT 250", at)
+                calls, change, _ = trigger_model(value, False, 1, {34, 36}, True)
+                want, orders = [], []
+                for c_ in calls:
+                    if c_[0] == "beside":
+                        orders += [(a, c_[1]) for t, a in (_sector(data, x + i, y + j) for i, j in ((-1, 0), (0, 1), (1, 0), (0, -1))) if t == 2]
+                    elif c_[0] == "door":
+                        orders.append(c_[1:])
+                for d, cmd in orders:
+                    doors[d][0] = cmd
+                if "door 0" in change:
+                    doors[0][1] -= 409
+                moved += len(orders)
+                got = [[s16(emu.read(world + 0x39C + 4 * d + k, 2)) for k in (0, 2)] for d in range(15)]
+                want = [c_ for c_ in calls if c_[0] in ("ask", "sound", "post")]
+                if pod:
+                    want += [("sound", 10570, 0, 0, 0, 0), ("hit", 2, 20, -1, 20), ("post", 9)]
+                    popped += 1
+                heard = [v for v in log if v[0] != "at"]     # the doors' own sounds are `small_rules`'
+                kind_after = int.from_bytes(emu.read(world + 0x3D8 + 8, 2), "big")
+                things = s16(emu.read(world + 0x1E2, 2)), s16(emu.read(world + 0x25C, 2))
+                swarm = 0 if pod else 5 + change.get("swarm", 0)
+                n += 1
+                if got != doors or heard != want or s16(emu.read(p + 0x142, 2)) != swarm or \
+                        pod and kind_after != 0xD303 or things != ((1, 16) if value == 22 else (0, -1)) or \
+                        (emu.read(p + 0x52, 1)[0] == 1) != (value == 24):
+                    wrong.append((lv, x, y, value, log[:], want, [d for d in range(15) if got[d] != doors[d]], things))
+        report(wrong, f"JT 250: all {n} trigger cells on the 25 levels entered; {moved} doors ordered, {popped} pods burst")
+
+    with Patched(emu) as pt:                               # the order of everything else in JT 250
+        outputs(pt)
+        for off, name in ((11344, "range"), (10116, "map"), (13632, "pickup")):
+            pt.hook(f"CODE 7 @{off}", lambda e, name=name: log.append((name, *here(e, 0))))
+        pt.hook("CODE 7 @14254", lambda e: log.append(("respawn",)))
+        pt.hook("CODE 7 @10634", lambda e: log.append(("trigger", *here(e, 0), long(e, 1))))
+        pt.hook("JT 233", lambda e: log.append(("change", e.read(A5 - 0x8EC, 1)[0])))
+        pt.hook("JT 75", lambda e: log.append(("first time", long(e, 0))))
+        wrong, changed, joined = [], 0, 0
+        for k in range(1500):
+            lv, x, y = rng.choice((9, 9, *range(25))), rng.randrange(1, 31), rng.randrange(1, 31)
+            kind, value = rng.choice((3, 3, 3, 4, 6, 6, *range(16))), rng.randrange(256)
+            if kind == 3:
+                value = rng.randrange(20)
+            data = bytearray(maps[16834 * lv:16834 * lv + 16834])
+            data[450 + 16 * (32 * y + x) + 14:450 + 16 * (32 * y + x) + 16] = bytes((rng.randrange(16) << 4 | kind, value))
+            way = rng.choice((-1, 0, 1, 2, 3, 4))
+            data[0x116 + 8 * (value % 20):0x118 + 8 * (value % 20)] = w16(way)
+            emu.write(level, bytes(data))
+            torch, busy, met, swarm = rng.randrange(2), rng.random() < 0.3, rng.randrange(2), rng.randrange(4)
+            reset_player(emu, p)
+            emu.write(p + 0x54, w16(lv))
+            emu.write(p + 0x135, bytes((torch,)))
+            emu.write(p + 0x142, w16(swarm))
+            emu.write(p + 0x14B, bytes((0x2A | met << 7,)))
+            emu.write(A5 - 0x8EC, bytes((busy,)))
+            emu.write(at, w16(x) + w16(y))
+            log.clear(), draws.clear()
+            emu.call("JT 250", at)
+            want = [("range", x, y), ("map", x, y), ("pickup", x, y), ("respawn",)]
+            if kind == 3 and 0 <= way <= 3 and not busy:
+                want += [("sound", 10240, 2, 0, 0, 0)] * (way > 1) + [("change", 1)]
+                changed += 1
+            elif kind == 4:
+                want.append(("trigger", x, y, value))
+            elif kind == 6 and not met:
+                want.append(("first time", 1))
+            rolled = lv == 9 and torch
+            more = rolled and len(draws) == 1 and not draws[0] & 3
+            joined += bool(more)
+            got = s16(emu.read(p + 0x142, 2)), emu.read(p + 0x14B, 1)[0], emu.read(A5 - 0x8EC, 1)[0], len(draws)
+            if log != want or got != (swarm + bool(more), 0x2A | (met or kind == 6) << 7, int(busy), int(rolled)):
+                wrong.append((lv, kind, value, way, torch, busy, met, log[:], want, got))
+        report(wrong, f"JT 250: 1500 cells entered, {changed} level changes, {joined} times the dark level's swarm grew")
+    return report.ok
+
+
+def clock_model(s: dict, m: int, roll) -> list:
+    """FORMAT **Timed hazards**, CODE 7 @13138: the calls in order, changing the state s."""
+    calls = []
+    s["clock"] = s["clock"] + m
+
+    def die(sound, cause):
+        calls.extend([("sound", sound, 2, 0, 0, 0), ("hit", -1, s["hp"], -1, cause)])
+        s["hp"] = 0
+
+    if s["clock"] >= 0x1B30F00:
+        die(0x29A4, 0x19)
+    if s["armed"] and s["clock"] > s["bomb"]:
+        die(0x29D6, 0x18)
+    if s["reopen"]:
+        s["reopen"] -= m
+        if s["reopen"] <= 0:
+            calls += [("door", 4, 1), ("door", 5, 1)]
+            s["reopen"] = s["death"] = 0
+    if s["clock"] - s["drawn"] >= 3600:
+        calls.append(("watch",))
+    if s["shake"]:
+        s["shake"] = s16(w16(s["shake"] - m))
+        if s["shake"] <= 0:
+            s["shake"] = 0
+            calls.append(("offsets", 1))
+        else:
+            s["wobble"] = s16(w16(s["wobble"] - m))
+            if s["wobble"] <= 0:
+                calls.append(("offsets", 0))
+                s["wobble"] = 6
+    if s["swarm"]:
+        s["next"] = s16(w16(s["next"] - m))
+        if s["next"] <= 0:
+            s["next"] = 30
+            if s["level"] == 9 and not s["torch"]:
+                s["swarm"] = 0
+            if (roll() >> 8) & 7 < s["swarm"]:
+                calls.append(("bite", 0 if s["level"] == 9 else 1))
+    return calls
+
+
+def check_clock(emu: PidEmulator) -> bool:
+    """CODE 7 @13138, JT 248, JT 249 and the potions' end: the god, the bomb, the shake, the swarm and the tick's order."""
+    rng, report, log, draws, p = random.Random(13138), Report(), [], [], new_player(emu)
+    long = lambda e, k: s32(e.arg(k))                                                    # noqa: E731
+    places = {"clock": (p + 6, 4), "armed": (p + 0x1A2, 1), "bomb": (p + 0x1A4, 4), "death": (p + 0x1AA, 4), "reopen": (p + 0x1AE, 4),
+              "drawn": (A5 - 0x8E4, 4), "shake": (p + 0x13C, 2), "wobble": (A5 - 0x8E6, 2), "swarm": (p + 0x142, 2),
+              "next": (A5 - 0x8E8, 2), "level": (p + 0x54, 2), "torch": (p + 0x135, 1), "hp": (p + 0x60, 2)}
+
+    def load(s):
+        for k, (at, n) in places.items():
+            emu.write(at, (s[k] & (1 << 8 * n) - 1).to_bytes(n, "big"))
+
+    def hit(e):                                            # JT 237 on a class no shield takes
+        log.append(("hit", *(long(e, k) for k in range(4))))
+        emu.write(p + 0x60, w16(max(0, s16(emu.read(p + 0x60, 2)) - long(e, 1))))
+
+    with Patched(emu) as pt:
+        for at in (A5 - 0x8E4, A5 - 0x8E8, A5 - 0x1548, A5 - 0x1546, A5 - 0x1544, A5 - 0x151E, A5 - 0x151A):
+            pt.keep(at, 4)
+        pt.hook("JT 95", lambda e: log.append(("sound", *(long(e, k) for k in range(5)))))
+        pt.hook("JT 237", hit)
+        pt.hook("CODE 7 @15020", lambda e: log.append(("door", long(e, 0), long(e, 1))))
+        pt.hook("JT 113", lambda e: log.append(("watch",)))
+        pt.hook("JT 25", lambda e: log.append(("bite", long(e, 0))))
+        pt.hook("JT 150", lambda e: draws.append(rng.randrange(65536)) or draws[-1])
+        with Patched(emu) as inner:
+            inner.hook("JT 133", lambda e: log.append(("offsets", long(e, 0))))
+            wrong, n, seen = [], 0, {}
+            for run in range(400):
+                end = 0x1B30F00
+                s = {"clock": rng.choice((0, 5000, end - 40, end - 20000)), "armed": rng.randrange(2), "hp": rng.choice((1, 60, 455)),
+                     "reopen": rng.choice((0, 0, 30, 648000)), "death": rng.choice((0, 432000)), "drawn": 0,
+                     "shake": rng.choice((0, 0, 10, 48)), "wobble": rng.randrange(1, 7), "swarm": rng.choice((0, 0, 1, 3, 7, 9, 12)),
+                     "next": rng.randrange(1, 31), "level": rng.choice((9, 9, 17, 0)), "torch": rng.randrange(2)}
+                s["bomb"] = s["clock"] + rng.choice((-1, 0, 7, 40, 900))
+                s["drawn"] = s["clock"] - rng.choice((0, 3590, 3599))
+                load(s)
+                for _ in range(25):
+                    m = rng.choice((1, 2, 3, 4, 6, 12)) if rng.random() < 0.97 else 25200
+                    log.clear(), draws.clear()
+                    emu.call("CODE 7 @13138", m)
+                    want = clock_model(s, m, lambda: draws.pop(0) if draws else 1 << 20)
+                    got = {k: int.from_bytes(emu.read(at, n_), "big", signed=n_ > 1) for k, (at, n_) in places.items()}
+                    n += 1
+                    for c in want:
+                        seen[c[0]] = seen.get(c[0], 0) + 1
+                    if log != want or got != s or draws:
+                        wrong.append((run, m, log[:], want, {k: (got[k], s[k]) for k in s if got[k] != s[k]}, len(draws)))
+                        break
+            report(wrong, f"CODE 7 @13138: {n} clock ticks: {seen.get('hit', 0)} deadline and bomb deaths, {seen.get('offsets', 0)} new shake "
+                          f"offsets, {seen.get('bite', 0)} bites, {seen.get('door', 0)} doors reopened, {seen.get('watch', 0)} redraws")
+
+        wrong, at = [], A5 - 0x1538                        # JT 133: the shake's own offsets
+        pt.keep(A5 - 0x1538, 0x20)
+        for _ in range(200):
+            low, high, scale, over = rng.choice((-614, -700)), rng.choice((409, 500)), rng.choice((240, 192, 320)), rng.randrange(2)
+            emu.write(A5 - 0x1536, l32(low) + l32(high))
+            emu.write(A5 - 0x1526, w16(scale))
+            draws.clear()
+            emu.call("JT 133", over)
+            j = 0 if over else (draws[3] & 63) - 32
+            want = [(draws[0] & 15) - 7, (draws[1] & 63) - 32, (draws[2] & 63) - 32, (low + j) * scale, (high + j) * scale]
+            got = [s16(emu.read(A5 - k, 2)) for k in (0x1548, 0x1544, 0x1546)] + [s32(emu.u32(A5 - k)) for k in (0x151E, 0x151A)]
+            if got != want or len(draws) != 4 - over:
+                wrong.append((got, want, len(draws)))
+        report(wrong, "JT 133: 200 sets of shake offsets")
+
+        # the tick's order and its two deltas: JT 248
+        steps = ((9982, "step", 0), (16404, "fire", 2), (16002, "crystal", 1), (15230, "doors", 1), (1188, "creatures", 1),
+                 (354, "missiles", 1), (13138, "clock", 1), (12696, "pulse", 2))
+        wrong = []
+        with Patched(emu) as inner:
+            for off, name, k in steps:
+                inner.hook(f"CODE 7 @{off}", lambda e, name=name, k=k: log.append((name, *(long(e, j) for j in range(k)))))
+            inner.hook("JT 23", lambda e: log.append(("swarm", long(e, 0))))
+            inner.hook("JT 238", lambda e: log.append(("pitch",)))
+            ticks = [0]
+            inner.hook("JT 8", lambda e: ticks[0])
+            inner.hook("JT 9", lambda e: ticks[0] & 1)
+            inner.hook("JT 10", lambda e: ticks[0] >> 1 & 1)
+            for k in range(600):
+                ticks[0], cloak, potion, panel = rng.choice((0, 1, 2, 3, 5, 8)), rng.randrange(2), rng.choice((0, 0, 900)), rng.randrange(7)
+                reset_player(emu, p)
+                emu.write(p + 0x134, bytes((cloak,)))
+                emu.write(p + 0x13A, w16(potion))
+                emu.write(p + 0x190, w16(panel))
+                log.clear()
+                emu.call("JT 248")
+                t = ticks[0]
+                m = 2 * t if cloak and not potion else t >> 1 if potion and not cloak else t
+                want = [("pitch",), ("step",), ("fire", t, t & 1), ("crystal", t >> 1 & 1), ("doors", m), ("swarm", m),
+                        ("creatures", m), ("missiles", m), ("clock", m), ("pulse", t, 0)] if t else []
+                if log != want or s16(emu.read(p + 0x190, 2)) != (max(0, panel - m) if t else panel):
+                    wrong.append((t, cloak, potion, panel, log[:], want))
+        report(wrong, "JT 248: 600 ticks, every step in order with its delta, and the Sentinel panel's timer")
+
+        # one rest step, JT 249: hits cut it short, and what ends the rest
+        wrong, ended = [], {}
+        with Patched(emu) as inner:
+            hurt = {}
+            change = lambda d: emu.write(p + 0x60, w16(max(0, min(s16(emu.read(p + 0x62, 2)), s16(emu.read(p + 0x60, 2)) + d))))  # noqa: E731
+            for off, name, k in (*steps[3:], (14300, "respawn", 2)):
+                inner.hook(f"CODE 7 @{off}", lambda e, name=name, k=k: (log.append((name, *(long(e, j) for j in range(k)))),
+                                                                        change(hurt.get((name, sum(v[0] == name for v in log)), 0)))[2:] or None)
+            inner.hook("JT 245", lambda e: log.append(("wake", e.arg(0) - p, long(e, 1), long(e, 2))))
+            for k in range(300):
+                reset_player(emu, p)
+                hp, top, cloak = rng.choice((30, 99, 100)), 100, rng.randrange(2)
+                emu.write(p + 0x60, w16(hp) + w16(top))
+                emu.write(p + 0x134, bytes((cloak,)))
+                hurt.clear()
+                kind = rng.choice(("none", "heal", "full", "hit", "hit", "timer", "both"))
+                if kind in ("heal", "full", "both"):
+                    hurt[("pulse", 1)] = {"heal": 5, "full": 100, "both": 10}[kind]
+                if kind in ("timer", "both"):
+                    hurt[("clock", 1)] = -25
+                stop = (rng.choice(("doors", "creatures", "missiles")), rng.randrange(1, 421)) if kind == "hit" else None
+                if stop:
+                    hurt[stop] = -3
+                log.clear(), draws.clear()
+                done = emu.call("JT 249")["d0"] & 0xFF
+                want = [("wake", 0x56, 8192, 0), ("respawn", (draws[0] ^ draws[0] >> 8) & 255, 1)]
+                for j in range(stop[1] if stop else 420):
+                    want += [("doors", 4), ("creatures", 4), ("missiles", 4)]
+                now = s16(emu.read(p + 0x60, 2))
+                if not stop:
+                    want += [("pulse", 12600 if cloak else 25200, 1), ("clock", 25200)]
+                over = bool(stop) or now < hp or now != hp and now == top
+                ended[kind] = ended.get(kind, 0) + bool(done)
+                if log != want or bool(done) != over or s32(emu.u32(p + 0x12E)) != (0 if stop else 25200):
+                    wrong.append((kind, stop, hp, now, done, over, len(log), len(want)))
+        report(wrong, "JT 249: 300 rest steps; a hit in any sub-step, a full heal or lost health ends the rest "
+                      f"({', '.join(f'{v} after {k}' for k, v in sorted(ended.items()) if v)})")
+
+        # the Bubbling Red and Pale Violet potions wear off in the pulse, or at once on a rest
+        wrong = []
+        for _ in range(400):
+            reset_player(emu, p)
+            was, dt, rest = [rng.choice((0, 0, 1, 50, 900, 3600)) for _ in range(2)], rng.choice((1, 2, 5, 60)), rng.randrange(2)
+            if rest:
+                dt = rng.choice((12600, 25200))
+            for off, v in zip((0x13A, 0x140), was):
+                emu.write(p + off, w16(v))
+            emu.write(p + 0x60, w16(0))
+            emu.call("CODE 7 @12696", dt, rest)
+            got = [s16(emu.read(p + off, 2)) for off in (0x13A, 0x140)]
+            if got != [0 if rest else max(0, v - dt) for v in was]:
+                wrong.append((was, dt, rest, got))
+        report(wrong, "CODE 7 @12696: both potions' timers in 400 pulses, half of them on a rest")
+    return report.ok
+
+
+def respawn_model(level: bytes, objs: list, lv: int, me, light: int, roll: int, flag: int, draw):
+    """FORMAT **Death and respawn**, CODE 7 @14300: (type, cell) or None."""
+    for slot in range(3):
+        kind, freq = _s16(level, 0x1B6 + 4 * slot), _s16(level, 0x1B8 + 4 * slot)
+        if kind == -1:
+            continue
+        if roll < freq and (lv != 24 or flag):
+            break
+        roll -= freq
+    else:
+        return None
+    reach, tries = 2 if flag and lv in (13, 24) else light, 16
+    while tries:
+        a, b, c = draw(), draw(), draw()
+        d = [reach if a & 1 else -reach, b % (2 * reach + 1) - reach]
+        if c & 1:
+            d.reverse()
+        x, y = me[0] + d[0], me[1] + d[1]
+        if not (0 <= x < 32 and 0 <= y < 32):
+            continue
+        tries -= 1
+        if _sector(level, x, y)[0] != 1:
+            continue
+        at = _s16(level, 450 + 16 * (32 * y + x) + 12)
+        while at != -1 and not objs[at][0] & 0x4000:
+            at = objs[at][1]
+        if at == -1:
+            return kind, (x, y)
+    return None
+
+
+def check_respawn(emu: PidEmulator) -> bool:
+    """CODE 7 @14300, @8280 and JT 245: where a new creature comes from, the arena's last deaths and the wake on a rest."""
+    HitModel.CAT = [emu.read(A5 - 0x104A + 0x5C * t, 0x5C) for t in range(17)]
+    maps = (ROOT / "data/hfs/Pathways_1995/Maps").read_bytes()
+    rng, report, log, draws, p = random.Random(14300), Report(), [], [], new_player(emu)
+    level, world, spot = emu.alloc(16834), emu.alloc(9112), emu.alloc(8)
+    long = lambda e, k: s32(e.arg(k))                                                    # noqa: E731
+    with Patched(emu) as pt:
+        for at, n in ((WORLD_PTR, 4), (LEVEL_PTR, 4)):
+            pt.keep(at, n)
+        emu.write(WORLD_PTR, world.to_bytes(4, "big"))
+        emu.write(LEVEL_PTR, level.to_bytes(4, "big"))
+        pt.hook("JT 150", lambda e: draws.append(rng.randrange(65536)) or draws[-1])
+        with Patched(emu) as inner:
+            room = [1]
+            inner.hook("JT 241", lambda e: log.append(("place", e.u32(e.arg(0)), e.u32(e.arg(0) + 4), long(e, 1))) or room[0])
+            inner.hook("CODE 7 @5886", lambda e: log.append(("wake", long(e, 0))))
+            wrong, came, gave_up, redrawn = [], 0, 0, 0
+            for k in range(3000):
+                lv = rng.choice((13, 24, 24, *range(25)))
+                data = bytearray(maps[16834 * lv:16834 * lv + 16834])
+                if rng.random() < 0.6:                     # fuller lists than the shipped levels have
+                    data[0x1B6:0x1C2] = b"".join(w16(v) for _ in range(3) for v in (rng.choice((-1, *range(17))), rng.choice((0, 5, 40, 120, 256))))
+                for c in range(1024):
+                    data[450 + 16 * c + 12:450 + 16 * c + 14] = b"\xFF\xFF"
+                floor = [c for c in range(1024) if data[450 + 16 * c + 14] & 15 == 1]
+                me = divmod(rng.choice(floor), 32)[::-1] if rng.random() < 0.8 else (rng.randrange(32), rng.randrange(32))
+                objs = []
+                for y in range(max(0, me[1] - 7), min(32, me[1] + 8)):
+                    for x in range(max(0, me[0] - 7), min(32, me[0] + 8)):
+                        head = 450 + 16 * (32 * y + x) + 12
+                        for _ in range(rng.choice((0, 0, 1, 2) if k % 3 else (0, 1, 2, 3))):
+                            if len(objs) < 500:
+                                objs.append((rng.choice((0, 7, 0x2007, 0x8000, 0x4007, 0xC007)), _s16(data, head)))
+                                data[head:head + 2] = w16(len(objs) - 1)
+                goggles, torch, flag, count = rng.random() < 0.2, rng.random() < 0.5, rng.randrange(2), rng.randrange(61)
+                reset_player(emu, p)
+                emu.write(p + 0x54, w16(lv))
+                emu.write(p + 0x56, l32((me[0] << 10) + rng.randrange(1024)) + l32((me[1] << 10) + rng.randrange(1024)))
+                emu.write(p + 0x132, bytes((goggles,)))
+                emu.write(p + 0x135, bytes((torch,)))
+                emu.write(level, bytes(data))
+                emu.write(world, w16(count))
+                emu.write(world + 0x3D8, b"".join(bytes(10) + w16(a) + bytes(2) + w16(b) for a, b in objs))
+                room[0] = rng.random() < 0.8
+                log.clear(), draws.clear()
+                if flag or k % 2:
+                    roll = rng.randrange(256)
+                    emu.call("CODE 7 @14300", roll, flag)
+                else:                                      # the way JT 250 calls it
+                    emu.call("CODE 7 @14254")
+                    r = draws.pop(0)
+                    roll = (r ^ r >> 8) & 255
+                total = len(draws)
+                try:
+                    got, short = respawn_model(bytes(data), objs, lv, me, 7 if goggles else 5 if torch else 3, roll, flag,
+                                               lambda: draws.pop(0)), False
+                except IndexError:                         # the rules ask for more random numbers than the game took
+                    got, short = None, True
+                want = []
+                if got:
+                    want = [("place", (got[1][0] << 10) + 512, (got[1][1] << 10) + 512, got[0])] + [("wake", count - 1)] * room[0]
+                    came += 1
+                gave_up += total >= 48 and not got
+                redrawn += total > 48
+                if log != want or draws or short:
+                    wrong.append((lv, me, roll, flag, log[:], want, total, len(draws), short))
+            report(wrong, f"CODE 7 @14300: 3000 rolls, {came} creatures placed, {gave_up} gave up after 16 tries")
+
+            wrong, woken = [], 0                           # JT 245: a rest leaves creatures in type 8 cells asleep
+            for _ in range(400):
+                data = bytearray(16834)
+                for c in range(1024):
+                    data[450 + 16 * c + 14] = rng.randrange(16) << 4 | rng.choice((1, 1, 8, rng.randrange(16)))
+                me, rows, objs = [rng.randrange(3000, 29000) for _ in range(2)], [], []
+                reach, flag = rng.choice((2560, 8192)), rng.randrange(2)
+                for k in range(rng.randrange(1, 20)):
+                    d = rng.choice((reach - 1, reach, reach + 1, rng.randrange(12000)))
+                    dx = rng.randrange(-d, d + 1)
+                    at = [me[0] + dx, me[1] + rng.choice((-1, 1)) * (d - abs(dx))]
+                    if not all(0 <= v < 32768 for v in at):
+                        at = [v % 32768 for v in at]
+                    rows.append((rng.randrange(17), 50, 0, k))
+                    objs.append((at, rng.choice((0x4007, 0xC007, 0xC007))))
+                emu.write(level, bytes(data))
+                emu.write(world, w16(len(rows)) + b"".join(w16(v) for r in rows for v in r))
+                emu.write(world + 0x3D8, b"".join(l32(at[0]) + l32(at[1]) + bytes(2) + w16(f) + bytes(4) for at, f in objs))
+                emu.write(spot, l32(me[0]) + l32(me[1]))
+                log.clear()
+                emu.call("JT 245", spot, reach, flag)
+                want = [("wake", k) for k, (at, f) in enumerate(objs) if f & 0x8000 and abs(at[0] - me[0]) + abs(at[1] - me[1]) < reach
+                        and (flag or data[450 + 16 * (32 * (at[1] >> 10) + (at[0] >> 10)) + 14] & 15 != 8)]
+                woken += len(want)
+                if log != want:
+                    wrong.append((flag, reach, log[:], want))
+            report(wrong, f"JT 245: 400 wakes by distance, {woken} creatures woken, those in type 8 cells only with the flag")
+
+        wrong, ways, gems = [], 0, 0                       # the arena: a death on level 24
+        pt.hook("JT 18", lambda e: log.append(("free route", e.arg(0) & 0xFF)))
+        pt.hook("CODE 7 @3922", lambda e: log.append(("shield", long(e, 0) & 0xFF)))
+        pt.hook("JT 167", lambda e: log.append(("way out", long(e, 0) & 0xFF)))
+        pt.hook("JT 168", lambda e: log.append(("make", *(s16(e.read(e.arg(0) + k, 2)) for k in (0, 2)), long(e, 1))))
+        for wave in range(13):
+            for left in (0, 1, 2, 5):
+                for last in (14, 14, 11, 0):
+                    for lv in (24, 23):
+                        t0 = [[rng.choice((14, 0, 5)), 10, 0, k] for k in range(left + 1)]
+                        dead = rng.randrange(left + 1)
+                        t0[dead][0] = last
+                        slots = [[k, 4, rng.choice((255, k)), 0, 0] for k in range(left + 1)]
+                        m = HitModel(t0, slots, [[0, 0, 0, 0]] * 6, (0, 0))
+                        reset_player(emu, p)
+                        emu.write(p + 0x54, w16(lv))
+                        emu.write(p + 0x1A8, w16(wave))
+                        emu.write(world, w16(len(t0)) + b"".join(w16(v) for r in t0 for v in r))
+                        emu.write(p + 0x216, w16(len(slots)) + b"".join(w16(s[0]) + bytes(s[1:3]) + bytes(12) for s in slots))
+                        log.clear()
+                        emu.call("CODE 7 @8280", dead)
+                        m.remove(dead)
+                        if lv == 24 and left < 2:
+                            if wave != 12 or left == 0:
+                                m.log.append(("way out", 1))
+                                ways += 1
+                                if wave == 12 and last == 14:
+                                    m.log.append(("make", 14, 16, 32))
+                                    gems += 1
+                            else:
+                                m.log.append(("shield", 0))
+                        now = s16(emu.read(world, 2)), s16(emu.read(p + 0x216, 2))
+                        rest = [[s16(emu.read(world + 2 + 8 * k + 2 * j, 2)) for j in range(4)] for k in range(now[0])]
+                        if log != m.log or now != (left, left) or rest != m.t0:
+                            wrong.append((wave, left, last, lv, log[:], m.log, now))
+        report(wrong, f"CODE 7 @8280: {13 * 4 * 4 * 2} deaths on levels 23 and 24; the way out opened {ways} times, the Alien Gemstone left {gems} times")
+        for mode, want in ((1, 0xFFFF), (0, 0xFF3F)):      # JT 246 itself: type 14's immunity
+            at = A5 - 0x104A + 14 * 0x5C + 8
+            pt.keep(at, 2)
+            pt.original(7, 3922, 48)
+            emu.write(at, b"\0\0")
+            emu.call("JT 246", mode)
+            report([] if int.from_bytes(emu.read(at, 2), "big") == want else [(mode, emu.read(at, 2).hex())],
+                   f"JT 246 with {mode}: type 14's immunity is ${want:04X}")
+    return report.ok
+
+
+def keep_out_model(void, x: int, y: int) -> tuple[int, int]:
+    """FORMAT **Void keep-out**, CODE 7 @11914: the offsets in the cell after it. void(dx, dy) tells a neighbour's type."""
+    side = -1 if x < 409 else 1 if x > 614 else 0
+    end = -1 if y < 409 else 1 if y > 614 else 0
+    nx = (409 if side < 0 else 614) if side and void(side, 0) else x
+    ny = (409 if end < 0 else 614) if end and void(0, end) else y
+    if (side and void(side, 0)) or (end and void(0, end)):
+        return nx, ny
+    if side and end and void(side, end):
+        if (side, end) == (-1, -1) and x + y < 409:
+            return (x - y + 409) // 2, (y - x + 409) // 2
+        if (side, end) == (1, -1) and x - y > 615:
+            return (x + y + 615) // 2, (x + y - 615) // 2
+        if (side, end) == (-1, 1) and y - x > 615:
+            return (x + y - 615) // 2, (x + y + 615) // 2
+        if (side, end) == (1, 1) and x + y > 1639:
+            return (x - y + 1639) // 2, (y - x + 1639) // 2
+    return x, y
+
+
+def check_keep_out(emu: PidEmulator) -> bool:
+    """CODE 7 @11914: the void keeps the player 409 away from its faces and cuts its corners."""
+    maps = (ROOT / "data/hfs/Pathways_1995/Maps").read_bytes()
+    rng, report, p, seen = random.Random(11914), Report(), new_player(emu), []
+    level, old, new = emu.alloc(16834), emu.alloc(8), emu.alloc(8)
+    point = lambda e, at: (s32(e.u32(at)), s32(e.u32(at + 4)))                           # noqa: E731
+    put = lambda at, q: emu.write(at, l32(q[0]) + l32(q[1]))                             # noqa: E731
+    edges = (0, 1, 204, 205, 408, 409, 410, 511, 613, 614, 615, 616, 818, 819, 1022, 1023)
+    with Patched(emu) as pt:
+        pt.keep(LEVEL_PTR, 4)
+        emu.write(LEVEL_PTR, level.to_bytes(4, "big"))
+        moved, undo = {}, [0]
+        pt.hook("CODE 7 @11560", lambda e: seen.append((point(e, e.arg(0)), point(e, e.arg(1)))) or ("to" in moved and put(e.arg(1), moved["to"]) or None))
+        pt.hook("CODE 7 @3242", lambda e: seen.append((point(e, e.arg(0)), point(e, e.arg(1)))) or 1 - undo[0])
+        wrong, cut, stopped = [], 0, 0
+        around = [(i, j) for j in (-1, 0, 1) for i in (-1, 0, 1) if i or j]
+        for mask in range(256):                            # every ring of void and open cells
+            data = bytearray(16834)
+            for c in range(1024):
+                data[450 + 16 * c + 14] = 0x31
+            for k, (i, j) in enumerate(around):
+                data[450 + 16 * (32 * (9 + j) + 12 + i) + 14] = rng.randrange(16) << 4 | (0 if mask >> k & 1 else rng.randrange(1, 10))
+            emu.write(level, bytes(data))
+            void = lambda i, j, mask=mask: mask >> around.index((i, j)) & 1              # noqa: E731
+            for _ in range(24):
+                x, y = (rng.choice(edges) if rng.random() < 0.5 else rng.randrange(1024) for _ in range(2))
+                if rng.random() < 0.3:                     # close to a corner's cut
+                    x = rng.randrange(0, 409)
+                    y = max(0, min(1023, 409 - x + rng.randrange(-2, 3)))
+                    x, y = (1023 - x if rng.random() < 0.5 else x), (1023 - y if rng.random() < 0.5 else y)
+                a = [12 * 1024 + rng.randrange(1024), 9 * 1024 + rng.randrange(1024)]
+                b = [12 * 1024 + x, 9 * 1024 + y]
+                moved.clear()
+                if rng.random() < 0.2:                     # the blocked-cell step changed the point first
+                    moved["to"] = b
+                    start = [v + rng.randrange(-300, 300) for v in b]
+                else:
+                    start = b
+                undo[0] = rng.random() < 0.1
+                put(old, a), put(new, start)
+                seen.clear()
+                emu.call("CODE 7 @11914", old, new)
+                nx, ny = keep_out_model(void, x, y)
+                want = (12 * 1024 + nx, 9 * 1024 + ny)
+                diagonal = (nx != x and ny != y) and not (nx in (409, 614) and ny in (409, 614))
+                cut += diagonal
+                stopped += (nx, ny) != (x, y) and not diagonal
+                if seen != [(tuple(a), tuple(start)), (tuple(a), want)] or point(emu, new) != (tuple(a) if undo[0] else want) \
+                        or point(emu, old) != tuple(a):
+                    wrong.append((bin(mask), (x, y), seen[:], want, undo[0]))
+        report(wrong, f"CODE 7 @11914: 256 rings of cells, {256 * 24} steps: {stopped} stopped at a face, {cut} at a cut corner")
+
+        wrong, n, held = [], 0, 0                          # and on the shipped levels, with the cells each has
+        moved.clear()
+        undo[0] = 0
+        for lv in range(25):
+            data = maps[16834 * lv:16834 * lv + 16834]
+            emu.write(level, data)
+            open_ = [c for c in range(1024) if data[450 + 16 * c + 14] & 15 and 0 < c & 31 < 31 and 0 < c >> 5 < 31]
+            for c in rng.sample(open_, min(90, len(open_))):
+                i, j = c & 31, c >> 5
+                x, y = rng.randrange(1024), rng.randrange(1024)
+                put(old, (i * 1024 + 512, j * 1024 + 512)), put(new, (i * 1024 + x, j * 1024 + y))
+                emu.call("CODE 7 @11914", old, new)
+                nx, ny = keep_out_model(lambda a, b: _sector(data, i + a, j + b)[0] == 0, x, y)
+                n += 1
+                held += (nx, ny) != (x, y)
+                if point(emu, new) != (i * 1024 + nx, j * 1024 + ny):
+                    wrong.append((lv, i, j, x, y, point(emu, new), (nx, ny)))
+        report(wrong, f"CODE 7 @11914: {n} points on the 25 levels, {held} kept off a wall")
+    return report.ok
+
+
+def check_floor_items(emu: PidEmulator) -> bool:
+    """CODE 7 @13632 and CODE 6 @7066: the bodies and things the player is told of, and where a dropped item lands."""
+    cos_t, sin_t, _ = trig_tables()
+    rng, report, log, draws, p = random.Random(13632), Report(), [], [], new_player(emu)
+    level, world, at = emu.alloc(16834), emu.alloc(9112), emu.alloc(8)
+    names, lines, things = string_list(2001), string_list(2005), string_list(2002)
+    cat = [emu.read(A5 - 0x104A + 0x5C * t, 0x5C) for t in range(17)]
+    table = [[s16(emu.read(A5 - 0x9A0 + 10 * k + 2 * j, 2)) for j in range(3)] for k in range(18)]
+    with Patched(emu) as pt:
+        for a, n in ((WORLD_PTR, 4), (LEVEL_PTR, 4), (A5 - 0x1A8E, 8), (A5 - 0x650, 256)):
+            pt.keep(a, n)
+        for a, ptr in ((WORLD_PTR, world), (LEVEL_PTR, level), (A5 - 0x1A8E, emu.alloc(b"".join(map(w16, cos_t)))),
+                       (A5 - 0x1A92, emu.alloc(b"".join(map(w16, sin_t))))):
+            pt.keep(a, 4)
+            emu.write(a, ptr.to_bytes(4, "big"))
+        lists = {2001: names, 2002: things, 2005: lines}
+        pt.hook("JT 272", lambda e: (e.write(e.arg(0), lists[e.arg(1)][s32(e.arg(2))].encode("mac_roman") + b"\0"), e.arg(0))[1])
+        pt.hook("JT 112", lambda e: log.append(e.read(e.arg(0), 160).split(b"\0")[0].decode("mac_roman")))
+        pt.hook("JT 150", lambda e: draws.append(rng.randrange(65536)) or draws[-1])
+
+        wrong, dead, seen = [], 0, 0
+        for _ in range(1500):
+            kinds = [rng.choice((-1, *range(17), *range(17))) for _ in range(3)]
+            data = bytearray(16834)
+            data[0x1B6:0x1C2] = b"".join(w16(k) + w16(10) for k in kinds)
+            chain = []
+            for _ in range(rng.randrange(0, 5)):
+                k = rng.choice([v for v in kinds if v != -1] or [0])
+                word = lambda off: _s16(cat[k], off)                                     # noqa: E731, B023
+                if rng.random() < 0.5:                     # a body, or just off either end of its frames
+                    d = 0xC000 | (word(4) & 63) << 7 | (word(0x2E) + word(0x30) + rng.randrange(-1, word(0x20) + 1)) & 127
+                    if rng.random() < 0.15:
+                        d = d & 0x1FFF | rng.choice((0x2000, 0xE000))
+                elif rng.random() < 0.8:                   # something named in the table, or just past it
+                    sel, first, count = rng.choice(table)
+                    d = 0xC000 | sel << 7 | (first + rng.randrange(-1, count + 1)) & 127
+                    if rng.random() < 0.15:
+                        d = d & 0x1FFF | 0x4000
+                else:
+                    d = rng.randrange(65536)
+                chain.append(d)
+            rows = rng.sample(range(500), len(chain))
+            x, y = rng.randrange(32), rng.randrange(32)
+            data[450 + 16 * (32 * y + x) + 12:450 + 16 * (32 * y + x) + 14] = w16(rows[0] if rows else -1)
+            emu.write(level, bytes(data))
+            emu.write(world + 0x1E2, w16(0))
+            for k, d in enumerate(chain):
+                emu.write(world + 0x3D8 + 16 * rows[k], l32(x << 10) + l32(y << 10) + w16(d) + w16(0) + w16(0) + w16((rows + [-1])[k + 1]))
+            emu.write(at, w16(x) + w16(y))
+            log.clear()
+            emu.call("CODE 7 @13632", at)
+            want = []
+            for d in chain:
+                sel, frame, body = (d >> 7 & 63) + (0 if d >> 13 == 6 else 64), d & 127, None
+                for k in kinds:
+                    if k != -1 and _s16(cat[k], 4) & 0xFFF == sel and 0 <= frame - _s16(cat[k], 0x2E) - _s16(cat[k], 0x30) < _s16(cat[k], 0x20):
+                        body = k
+                if body is not None:
+                    want.append(lines[12].replace("%s", names[body]))
+                    dead += 1
+                    continue
+                row = next((i for i, (s, f, n) in enumerate(table) if s == sel and f <= frame < f + n), None)
+                if row is not None:
+                    want.append(things[row])
+                    seen += 1
+            if log != want:
+                wrong.append((kinds, [hex(d) for d in chain], log[:], want))
+        report(wrong, f"CODE 7 @13632: 1500 cells, {dead} bodies and {seen} other things named")
+
+        wrong, landed, tried = [], {}, 0                   # where a dropped item lands
+        for _ in range(1500):
+            data = bytearray(16834)
+            x, y = rng.randrange(1, 31), rng.randrange(1, 31)
+            for c in range(1024):
+                data[450 + 16 * c + 14] = 1
+            exit_ = rng.random() < 0.08
+            data[450 + 16 * (32 * y + x) + 14] = rng.randrange(16) << 4 | (3 if exit_ else rng.choice((1, 2, 4, 6, 8, 9)))
+            me = [(x << 10) + rng.randrange(1024), (y << 10) + rng.randrange(1024)]
+            spread, items = rng.choice((90, 170, 230, 400)), []
+            for _ in range(rng.choice((0, 1, 3, 8, 16, 29))):
+                a = rng.randrange(512)
+                r = rng.choice((0, 84, 85, 86, 170, rng.randrange(spread)))
+                items.append([me[0] + (cos_t[a] * r >> 10), me[1] + (sin_t[a] * r >> 10)])
+            rows = rng.sample(range(500), len(items))
+            emu.write(level, bytes(data))
+            emu.write(world + 0x1E2, w16(len(items)) + b"".join(w16(r) + w16(0) for r in rows))
+            for r, q in zip(rows, items):
+                emu.write(world + 0x3D8 + 16 * r, l32(q[0]) + l32(q[1]))
+            emu.write(at, l32(me[0]) + l32(me[1]))
+            draws.clear()
+            got = emu.call("CODE 6 @7066", at)["d0"] & 0xFF
+            want, used = None, 0
+            for k in range(0 if exit_ else 16):
+                q = me
+                if k:
+                    a = draws[used] & 511 if used < len(draws) else 0
+                    q, used = [me[0] + (cos_t[a] * 170 >> 10), me[1] + (sin_t[a] * 170 >> 10)], used + 1
+                if [v >> 10 for v in q] == [x, y] and all(octile(i, q) >= 85 for i in items):
+                    want = q
+                    break
+            tried += used
+            how = "at the player" if want is me else "beside" if want else "nowhere"
+            landed[how] = landed.get(how, 0) + 1
+            after = [s32(emu.u32(at + k)) for k in (0, 4)]
+            if bool(got) != bool(want) or after != (want or me) or used != len(draws):
+                wrong.append((exit_, me, len(items), got, after, want, used, len(draws)))
+        report(wrong, f"CODE 6 @7066: 1500 drops ({', '.join(f'{v} {k}' for k, v in sorted(landed.items()))}), {tried} second tries")
+    return report.ok
+
+
+def check_leftovers(emu: PidEmulator) -> bool:
+    """CODE 7 @11344, @6976, @4878, CODE 6 @3010, JT 228 and CODE 5 @17190: ranges, waypoints, missiles, drops and cell drawers."""
+    HitModel.CAT = [emu.read(A5 - 0x104A + 0x5C * t, 0x5C) for t in range(17)]
+    raw = emu.read(CATALOG, 71 * 16)
+    cat = [[_s16(raw, 16 * i + 2 * k) for k in range(8)] for i in range(71)]
+    rng, report, log, p = random.Random(11344), Report(), [], new_player(emu)
+    level, world, a, b, out = emu.alloc(16834), emu.alloc(9112), emu.alloc(8), emu.alloc(8), emu.alloc(2)
+    long = lambda e, k: s32(e.arg(k))                                                    # noqa: E731
+    with Patched(emu) as pt:
+        for at, n in ((WORLD_PTR, 4), (LEVEL_PTR, 4), (A5 - 0x650, 256)):
+            pt.keep(at, n)
+        emu.write(WORLD_PTR, l32(world))
+        emu.write(LEVEL_PTR, l32(level))
+
+        def creatures(n, total, near, reach):
+            """total creatures round a point, the first n of a random order active; (objects, t0 to object, slots)."""
+            where = rng.sample(range(total), total)
+            objs = [[near[k] + rng.randrange(-reach, reach) for k in (0, 1)] for _ in range(total)]
+            order = rng.sample(range(total), total)[:n]
+            emu.write(world, w16(total) + b"".join(w16(rng.randrange(17)) + w16(9) + w16(0) + w16(where[k]) for k in range(total)))
+            emu.write(world + 0x3D8, b"".join(l32(o[0]) + l32(o[1]) + w16(0) + w16(7 if where.index(k) in order else -0x7FF9) + l32(-1)
+                                              for k, o in enumerate(objs)))
+            emu.write(p + 0x216, w16(n) + b"".join(w16(k) + bytes((1, 255)) + bytes(12) for k in order))
+            return objs, where, order
+
+        # who wakes and who goes back to sleep when the player enters a cell
+        fns = [(code_addr(7, o), emu.read(code_addr(7, o), 6)) for o in (5886, 6134, 7392, 7284)]
+        pt.hook("CODE 7 @5886", lambda e: log.append(("wake", long(e, 0))))
+        pt.hook("CODE 7 @6134", lambda e: log.append(("sleep", long(e, 0))))
+        wrong, woken, slept = [], 0, 0
+        for _ in range(500):
+            reset_player(emu, p)
+            total = rng.randrange(1, 30)
+            cell = (rng.randrange(10, 22), rng.randrange(10, 22))
+            objs, where, order = creatures(min(total, rng.randrange(13)), total, [(v << 10) + 512 for v in cell], rng.choice((4000, 9500)))
+            emu.write(a, w16(cell[0]) + w16(cell[1]))
+            log.clear()
+            emu.call("CODE 7 @11344", a)
+            want = []
+            for k in range(total):
+                far = sum(abs((objs[where[k]][j] >> 10) - cell[j]) for j in (0, 1))
+                if k not in order and far <= 2:
+                    want.append(("wake", k))
+                elif k in order and far >= 8:
+                    want.append(("sleep", order.index(k)))
+            woken, slept = woken + sum(x[0] == "wake" for x in want), slept + sum(x[0] == "sleep" for x in want)
+            flags = [emu.read(p + 0x21A + 16 * k, 1)[0] for k in range(len(order))]
+            if log != want or flags != [0x81] * len(order):
+                wrong.append((cell, log[:], want, flags))
+        report(wrong, f"CODE 7 @11344: 500 cells entered: {woken} creatures woken within 2 cells, {slept} put to sleep 8 or more away")
+
+        # when a walking creature has reached its waypoint
+        allowed = [True]
+        pt.hook("CODE 7 @7392", lambda e: int(allowed[0]))
+        pt.hook("CODE 7 @7284", lambda e: log.append(("next",)))
+        pt.hook("JT 159", lambda e: e.write(world + 0x3D8 + 16 * long(e, 0), e.read(e.arg(1), 8)))
+        cos_t, sin_t, _ = trig_tables()
+        pt.keep(A5 - 0x1A92, 8)
+        emu.write(A5 - 0x1A92, l32(emu.alloc(b"".join(map(w16, sin_t)))) + l32(emu.alloc(b"".join(map(w16, cos_t)))))
+        wrong, reached, past = [], 0, 0
+        for _ in range(1500):
+            at, heading, dist = [rng.randrange(8000, 24000) for _ in range(2)], rng.randrange(512), rng.randrange(0, 1500)
+            allowed[0] = rng.random() < 0.9
+            objs, where, order = creatures(1, 1, at, 1)
+            emu.write(world + 0x3D8, l32(at[0]) + l32(at[1]))
+            to = [at[0] + (cos_t[heading] * dist >> 10), at[1] + (sin_t[heading] * dist >> 10)]
+            way = [(v >> 10) + rng.choice((-1, 0, 0, 0, 1)) for v in to]
+            emu.write(p + 0x218 + 10, w16(heading) + w16(way[0]) + w16(way[1]))
+            log.clear()
+            moved = emu.call("CODE 7 @6976", p + 0x218, 0, dist)["d0"] & 0xFF
+            there = []
+            for k, back in ((0, 128 <= heading <= 384), (1, heading >= 256)):
+                c, sub = to[k] >> 10, to[k] & 1023
+                there.append((sub < 0x300 if back else sub > 0x100) if c == way[k] else (c < way[k]) == back)
+            want = [("next",)] if all(there) and allowed[0] else []
+            reached, past = reached + len(want), past + bool(want and way != [v >> 10 for v in to])
+            now = [s32(emu.u32(world + 0x3D8 + 4 * k)) for k in (0, 1)]
+            if log != want or bool(moved) != allowed[0] or now != (to if allowed[0] else at):
+                wrong.append((at, heading, dist, way, log[:], want, moved, now, to))
+        report(wrong, f"CODE 7 @6976: 1500 steps: {reached} reach the waypoint, {past} of them past its cell")
+
+        # a missile's path against creatures and the player, straight along an axis too
+        wrong, hits, straight = [], {"creature": 0, "player": 0, "nothing": 0}, 0
+        for _ in range(3000):
+            me = [rng.randrange(8000, 24000) for _ in range(2)]
+            n = rng.randrange(0, 8)
+            objs, where, order = creatures(n, n, me, 1500)
+            kinds = [_s16(emu.read(world + 2 + 8 * k, 2), 0) for k in range(n)]
+            states = [rng.choice((0, 1, 2, 4)) for _ in range(n)]
+            for k in range(n):
+                emu.write(p + 0x21A + 16 * k, bytes((states[k],)))
+            emu.write(p + 0x56, l32(me[0]) + l32(me[1]))
+            old = [v + rng.randrange(-1500, 1500) for v in me]
+            new = [v + rng.randrange(-1200, 1200) for v in old]
+            for k in (0, 1):
+                if rng.random() < 0.25:
+                    new[k] = old[k]
+            m = MissileModel(None, [[kinds[k], 9, 0, where[k]] for k in range(n)], [[order[k], states[k], 255, 0, 0, 0, 0] for k in range(n)],
+                             [o + [0, 7] for o in objs], me)
+            cls, owner, mask = rng.choice((1, 4, 64, 128)), rng.choice((12, *range(n))), rng.choice((1, 2))
+            emu.write(a, l32(old[0]) + l32(old[1]))
+            emu.write(b, l32(new[0]) + l32(new[1]))
+            emu.write(out, w16(99))
+            hit = emu.call("CODE 7 @4878", cls, a, b, owner, mask, out)["d0"] & 0xFF
+            want = m.sweep(old, new, cls, owner, mask)
+            hits["nothing" if want is None else "player" if want == -1 else "creature"] += 1
+            straight += want is not None and (new[0] == old[0] or new[1] == old[1])
+            if bool(hit) != (want is not None) or hit and s16(emu.read(out, 2)) != want:
+                wrong.append((old, new, me, cls, owner, mask, hit, s16(emu.read(out, 2)), want))
+        report(wrong, f"CODE 7 @4878: 3000 missile moves ({hits['creature']} hit a creature, {hits['player']} the player); "
+                      f"{straight} of the hits came straight along an axis")
+
+        # dropping something that is in use, with Alien Gemstones about
+        for addr, code in fns:
+            emu.write(addr, code)
+        room = [True]
+        pt.hook("CODE 6 @7066", lambda e: int(room[0]))
+        pt.hook("CODE 6 @1534", lambda e: log.append(("use", long(e, 0))))
+        pt.hook("CODE 6 @8206", lambda e: log.append(("score", long(e, 1))))
+        pt.hook("JT 112", lambda e: log.append(("post",)))
+        for t in ("JT 100", "JT 101", "JT 103", "JT 104", "JT 105", "JT 107", "JT 108"):
+            pt.hook(t)
+        pt.hook("JT 272", lambda e: (e.write(e.arg(0), b"%s\0"), e.arg(0))[1])
+        pt.hook("JT 348", lambda e: 1)
+        pt.hook("JT 157", lambda e: log.append(("object", e.arg(1) & 0xFFFF, e.arg(2) & 0xFFFF)) or 77)
+        wrong, codes, in_use, gems = [], {}, 0, 0
+        pool = [32, 32, 10, 8, 6, 0, 29, 45, 51, 16, 33]
+        for _ in range(800):
+            recs, root = lay_out(random_tree(rng, cat, pool, 4), cat, rng)
+            m = InvModel(cat, recs, root)
+            rows = m.visible()
+            row = rng.randrange(len(rows))
+            i = rows[row]
+            m.r[i][1] |= int(rng.random() < 0.4)
+            used, t1, free, room[0] = m.r[i][1] & 1, rng.choice((0, 5, 29, 30)), rng.choice((40, 40, 6, 1)), rng.random() < 0.85
+            reset_player(emu, p)
+            emu.write(p + 0x33A, w16(root) + b"".join(w16(v) for r in m.r for v in r))
+            emu.write(p + 0x139, b"\5")
+            emu.write(world, bytes(9112))
+            emu.write(world + 0x1E2, w16(t1) + w16(-1) * 60)
+            emu.write(world + 0x25C, b"".join(w16(-1 if k < free else 1) + w16(0) * 2 + w16(-1) for k in range(40)))
+            size = 1 + (len(m.every(m.r[i][2])) if m.holds(i) and m.r[i][2] != -1 else 0)
+            log.clear()
+            got = s16(w16(emu.call("JT 215", row)["d0"]))
+            want = 7 if t1 >= 30 or size > free else -20 if room[0] else 4
+            codes[want] = codes.get(want, 0) + 1
+            gem, calls = 5, []
+            if want == -20:
+                calls = [("use", row)] * used + [("score", -1), ("post",), ("object", 0xC000 | 0, 7)]
+                m.free(i)
+                gem = int(m.gem_drains())
+                in_use, gems = in_use + used, gems + gem
+            live = [[_s16(v, 2 * j) for j in range(4)] for v in (emu.read(p + 0x33C + 8 * k, 8) for k in range(256))]
+            same = all(live[k] == m.r[k] if m.r[k][0] != -1 else live[k][0] == -1 for k in range(256))
+            heard = [x if x[0] != "object" else ("object", x[1] & 0xC000, x[2]) for x in log]
+            lying = s16(emu.read(world + 0x1E2, 2))
+            if got != want or heard != calls or emu.read(p + 0x139, 1)[0] != gem or not same or lying != t1 + (want == -20):
+                wrong.append((m.r[i], t1, free, size, room[0], got, want, log[:], calls, emu.read(p + 0x139, 1)[0], gem, same, lying))
+        report(wrong, f"JT 215: 800 drops (codes {', '.join(f'{c}: {k}' for c, k in sorted(codes.items()))}): {in_use} put out of use first, "
+                      f"{gems} leave a gem that drains")
+
+        # the Cedar Box when a saved game is read: JT 228
+        wrong, armed = [], 0
+        for _ in range(300):
+            recs, root = lay_out(random_tree(rng, cat, [8, 8, 6, 10, 0, 51], 4), cat, rng)
+            m = InvModel(cat, recs, root)
+            clone, timer = rng.choice((0, 0, 51, 7)), rng.randrange(1, 3000)
+            reset_player(emu, p)
+            emu.write(p + 0x33A, w16(root) + b"".join(w16(v) for r in m.r for v in r))
+            emu.write(p + 0x144, w16(timer) + w16(clone))
+            emu.call("JT 228")
+            box = next((k for k in m.every() if m.r[k][0] == 8), -1)   # JT 224 looks inside bags too
+            go = box != -1 and m.r[box][2] == -1 and clone != 0
+            armed += go
+            if s16(emu.read(p + 0x144, 2)) != (3600 if go else timer):
+                wrong.append((m.r[box], clone, timer, s16(emu.read(p + 0x144, 2))))
+        report(wrong, f"JT 228: 300 inventories from a save: {armed} set the Cedar Box's timer again")
+
+        # which extra faces a cell draws
+        for name, at in (("door", 16202), ("exit", 16912), ("secret door", 17146), ("panel", 16648)):
+            pt.hook(f"CODE 5 @{at}", lambda e, name=name: log.append((name, *(long(e, k) & 0xFFFFFFFF for k in (0, 1, 2)))))
+        view, wrong, panels = emu.alloc(0x60), [], 0
+        for nibble in range(16):
+            for _ in range(60):
+                x, y, addl, side = rng.randrange(32), rng.randrange(32), rng.randrange(256), rng.randrange(4)
+                glow, lit = [x, y] if rng.random() < 0.6 else [rng.randrange(32), y], rng.choice((0, 1, 6))
+                emu.write(level + 450 + 16 * (32 * y + x) + 12, w16(-1) + bytes((rng.randrange(16) << 4 | nibble, addl)))
+                emu.write(p + 0x18A, b"".join(w16(v) for v in (*glow, side, lit)))
+                emu.write(a, w16(x) + w16(y))
+                log.clear()
+                emu.call("CODE 5 @17190", view, a)
+                want = {2: [("door", view, addl)], 3: [("exit", view, a, addl)], 5: [("secret door", view, a, addl)]}.get(nibble, [])
+                if lit and glow == [x, y]:
+                    want = want + [("panel", view, a, side)]
+                    panels += 1
+                if [v[:len(w)] for v, w in zip(log, want)] != want or len(log) != len(want):
+                    wrong.append((nibble, x, y, addl, side, glow, lit, log[:], want))
+        report(wrong, f"CODE 5 @17190: 960 cells of all 16 types: doors, exits, secret doors, and {panels} with the Sentinel's panel")
+    return report.ok
+
+
+class SoundModel:
+    """FORMAT **Playing a sound** and **Channels**: the sound groups, three channel records and the pitch."""
+
+    def __init__(self, sizes, rates):
+        self.sizes, self.fresh = sizes, rates              # id: bytes, id: the sample rate in the resource
+        self.groups, self.loads = [], 0                    # [id, last used, [load number per variant]], oldest first
+        self.rate, self.name = {}, {}                      # load number: the rate in memory now, the resource id
+        self.ch = [[False, None, 0, 0] for _ in range(3)]  # busy, load number, loudness, saved rate
+        self.count, self.stereo, self.pitch, self.turbo, self.volume, self.log = 0, False, 1, False, 7, []
+
+    def total(self):
+        return sum(self.sizes[self.name[h]] for g in self.groups for h in g[2])
+
+    def evict(self):                                       # CODE 2 @19986: the least recently used, the first of equals
+        g = min(self.groups, key=lambda g: g[1])
+        self.log += [("release", self.name[h]) for h in g[2]]
+        self.groups.remove(g)
+
+    def group(self, sound, now):                           # CODE 2 @20388, @20192
+        g = next((g for g in self.groups if g[0] == sound), None)
+        if g is None:
+            if len(self.groups) == 64:
+                self.evict()
+            g = [sound, now, []]
+            for k in range(5):
+                if sound + k not in self.sizes:
+                    break
+                self.loads += 1
+                self.rate[self.loads], self.name[self.loads] = self.fresh[sound + k], sound + k
+                g[2].append(self.loads)
+            self.groups.append(g)
+            while self.total() > 256000:
+                self.evict()
+        return g
+
+    def quiet(self, k):                                    # CODE 2 @20496, @20440
+        c = self.ch[k]
+        self.log += [("now", k, 4, 0, 0), ("now", k, 3, 0, 0)]
+        if c[1] is not None:
+            self.rate[c[1]] = c[3]
+        c[0], c[1] = False, None
+
+    def play(self, sound, channel, mode, distance, angle, now, draw):
+        if not self.count or sound == -1 or not self.volume:
+            return
+        g = self.group(sound, now)
+        loud, left, right = sound_mix_model(distance, angle, self.stereo)
+        k = 0 if self.count == 1 else channel
+        c = self.ch[k]
+        if c[0] and not (mode == 0 and loud > c[2] - 64 or mode == 1 and loud > c[2] + 64):
+            return
+        self.quiet(k)
+        h, g[1] = g[2][(draw() & 0x7FFF) % len(g[2])], now
+        self.log.append(("do", k, 46, 0, right << 16 | left) if self.stereo else ("do", k, 43, left, 0))
+        c[3] = self.rate[h]
+        if channel and self.pitch == 0:
+            self.rate[h] >>= 1
+        if channel and self.pitch == 2:
+            self.rate[h] = self.rate[h] << 1 & 0xFFFFFFFF
+        if self.turbo:
+            self.rate[h] = self.rate[h] << 1 & 0xFFFFFFFF
+        c[:3] = True, h, loud
+        self.log += [("do", k, 81, 0, ("sound", self.name[h])), ("do", k, 13, 0, 0)]
+
+
+def check_play_sound(emu: PidEmulator) -> bool:
+    """CODE 2 @19392 and the channels: groups and their eviction, who may interrupt whom, levels, pitch and the commands sent."""
+    from mac_containers import resources_of_type
+    raw = resources_of_type(ROOT / "data/hfs/Pathways_1995/Sounds.rsrc", b"snd ")
+    rng, report, log, draws = random.Random(19392), Report(), [], []
+    sizes = {k: len(v) for k, v in raw.items()}
+    rates = {k: int.from_bytes(v[0x1C:0x20], "big") for k, v in raw.items()}
+    starts = sorted(k for k in raw if k - 1 not in raw)
+    for k in range(80):                                    # small made-up ones, to pass 64 groups
+        sizes[20000 + 10 * k], rates[20000 + 10 * k] = 600, 0x2B7745D1
+    groups, records, chans = emu.alloc(0x800), emu.alloc(0x30), [emu.alloc(0x424) for _ in range(3)]
+    names, load, loads, fail = {}, {}, [0], set()          # handle: id, handle: load number
+
+    def take(size):                                        # a Pascal call: read the arguments, drop them
+        sp = emu.reg("SP")
+        emu.set_reg("SP", sp + size)
+        return sp
+
+    def get_resource(word):
+        sp = take(6)
+        k = s16(emu.read(sp, 2))
+        if k not in sizes:
+            emu.write(sp + 6, bytes(4))
+            return
+        block = emu.alloc(bytes(0x1C) + rates[k].to_bytes(4, "big") + bytes(16))
+        handle = emu.alloc(block.to_bytes(4, "big"))
+        loads[0] += 1
+        emu.handle_sizes[handle], names[handle], load[handle] = sizes[k], k, loads[0]
+        emu.write(sp + 6, handle.to_bytes(4, "big"))
+
+    def command(kind, skip):
+        def run(word):
+            sp = take(8 + skip)
+            at = emu.u32(sp + skip)
+            c = emu.read(at, 8)
+            long = int.from_bytes(c[4:], "big")
+            if _s16(c, 0) == 81:
+                long = next((("sound", names[h]) for h in names if emu.u32(h) + 0x14 == long), long)
+            log.append((kind, chans.index(emu.u32(sp + skip + 4)), _s16(c, 0), _s16(c, 2), long))
+            emu.write(sp + 8 + skip, w16(0))
+        return run
+
+    def random_trap(word):
+        draws.append(rng.randrange(-32768, 32768))
+        emu.write(emu.reg("SP"), w16(draws[-1]))
+
+    def new_channel(word):
+        sp = take(14)
+        k = (emu.u32(sp + 10) - records) // 16
+        log.append(("open", k, s16(emu.read(sp + 8, 2)), emu.u32(sp + 4), s16(emu.read(emu.u32(records + 16 * k + 12) + 0x1E, 2))))
+        emu.write(sp + 14, w16(-201 if k in fail else 0))
+
+    def dispose(word):
+        sp = take(6)
+        log.append(("close", chans.index(emu.u32(sp + 2))))
+        emu.write(sp + 6, w16(0))
+
+    mine = {0xA9A0: get_resource, 0xA9A3: lambda w: log.append(("release", names[emu.u32(take(4))])), 0xA861: random_trap,
+            0xA803: command("do", 2), 0xA804: command("now", 0), 0xA807: new_channel, 0xA801: dispose}
+    before = {w: emu.handlers.get(w) for w in mine}
+    emu.handlers.update(mine)
+    with Patched(emu) as pt:
+        pt.keep(0x260, 1)
+        for at, n in ((A5 - 0x1ABA, 0x1E), (A5 - 0x1BCE, 1)):
+            pt.keep(at, n)
+        pt.original(2, 19392, 524)
+        caps = [1, 1]                                      # several channels, stereo
+        pt.hook("CODE 2 @18718", lambda e: (e.write(e.arg(0), bytes((caps[0],))), e.write(e.arg(1), bytes((caps[1],))))[2:] or None)
+        pt.hook("JT 265", lambda e: log.append(("alert", *(s32(e.arg(k)) for k in range(4)))))
+
+        def fresh(choice=0, stereo=0):
+            emu.write(A5 - 0x1AA6, groups.to_bytes(4, "big") + bytes(4) + w16(0))        # groups, total, count
+            emu.write(A5 - 0x1AB4, records.to_bytes(4, "big"))
+            emu.write(records, b"".join(bytes(12) + c.to_bytes(4, "big") for c in chans))
+            emu.write(A5 - 0x1AAE, w16(0) + w16(choice) + bytes((stereo, 0, 1, 0)))
+            emu.write(0x260, b"\x07")
+            emu.call("JT 93", 1)                           # DATAINIT leaves 0, half speed, until the first tick
+
+        # choosing the channels: CODE 2 @18830, @18948
+        wrong = []
+        for choice, stereo, many, two in ((a, b, c, d) for a in (0, 1, 2) for b in (0, 1) for c in (0, 1) for d in (0, 1)):
+            for broken in ((), (0,), (1,), (2,)):
+                fresh()
+                caps[:], fail = [many, two], set(broken)
+                log.clear()
+                emu.write(A5 - 0x1AAC, w16(9))             # whatever it was, it changes
+                emu.write(A5 - 0x1AA8, b"\0")
+                emu.call("CODE 2 @18830", choice, stereo)
+                kind = 1 if choice == 2 and not many else choice
+                sound_stereo = int(stereo and two)
+                want, n, k = [], {0: 0, 1: 1, 2: 3}[kind], 0
+                while k < n:
+                    want.append(("open", k, 5, 0xC0 if sound_stereo else 0x80, 128))
+                    if k in fail:
+                        if k == 2:
+                            want.append(("close", 1))
+                        want.append(("alert", 1, 128, 13 if k == 0 else 14, -201 if k < 2 else 0))
+                        n = 0 if k == 0 else 1
+                    k += 1
+                got = [s16(emu.read(A5 - at, 2)) for at in (0x1AAE, 0x1AAC)] + [emu.read(A5 - 0x1AAA, 1)[0]]
+                if log != want or got != [n, kind, sound_stereo]:
+                    wrong.append((choice, stereo, many, two, broken, log[:], want, got, n))
+        report(wrong, "CODE 2 @18830, @18948: channels and stereo for 96 settings, machines and failures")
+        wrong, changes = [], 0                             # changing the setting in play: silence, close, open again
+        fresh(), fail.clear()
+        emu.write(A5 - 0x1AA8, b"\0")
+        now, n = (0, 0), 0
+        for _ in range(200):
+            choice, stereo = rng.randrange(3), rng.randrange(2)
+            caps[:] = rng.choice(((1, 1), (1, 1), (0, 1), (1, 0)))
+            kind = 1 if choice == 2 and not caps[0] else choice
+            to, want = (kind, int(stereo and caps[1])), []
+            if to != now:
+                changes += 1
+                want = [("now", k, c, 0, 0) for k in range(n) for c in (4, 3)] + [("close", k) for k in range(n)]
+                now, n = to, {0: 0, 1: 1, 2: 3}[kind]
+                want += [("open", k, 5, 0xC0 if now[1] else 0x80, 128) for k in range(n)]
+            log.clear()
+            emu.call("CODE 2 @18830", choice, stereo)
+            if log != want or s16(emu.read(A5 - 0x1AAE, 2)) != n:
+                wrong.append((choice, stereo, caps[:], to, log[:], want))
+        report(wrong, f"the same in play: {changes} of 200 settings really change it, and each stops and closes the old channels first")
+
+        wrong, n, played, kept_out, evicted = [], 0, 0, 0, 0
+        for run in range(24):
+            caps[:], fail = [1, 1], set()
+            fresh()
+            choice, stereo = rng.choice((1, 2, 2, 2)), rng.randrange(2)
+            emu.write(A5 - 0x1AA8, b"\0")
+            emu.write(A5 - 0x1AAC, w16(9))
+            emu.call("CODE 2 @18830", choice, stereo)
+            m = SoundModel(sizes, rates)
+            m.count, m.stereo, m.loads = {1: 1, 2: 3}[choice], bool(stereo), loads[0]
+            emu.ticks = rng.randrange(1 << 20)
+            pool = [20000 + 10 * k for k in range(80)] if run % 4 == 3 else starts if run % 4 else rng.sample(starts, 8)
+            for step in range(150):
+                emu.ticks += rng.choice((0, 1, 5, 40))
+                log.clear(), m.log.clear(), draws.clear()
+                op = rng.random()
+                if op < 0.06:
+                    m.pitch = rng.randrange(3)
+                    emu.call("JT 93", m.pitch)
+                elif op < 0.08:
+                    m.turbo = not m.turbo
+                    emu.write(A5 - 0x1BCE, bytes((m.turbo,)))
+                elif op < 0.10:
+                    m.volume = rng.choice((0, 7, 1))
+                    emu.write(0x260, bytes((m.volume,)))
+                elif op < 0.25:                            # a sound ends: its callback
+                    k = rng.randrange(m.count)
+                    emu.write(chans[k] + 12, (records + 16 * k).to_bytes(4, "big"))
+                    emu.call("CODE 2 @19954", emu.alloc(8), chans[k])
+                    m.ch[k][0] = False
+                elif op < 0.27:
+                    emu.call("JT 94")
+                    for k in range(m.count):
+                        m.quiet(k)
+                else:
+                    sound = rng.choice(pool) if rng.random() < 0.98 else -1
+                    if run % 4 == 3 and rng.random() < 0.8:
+                        sound = pool[step % 80]            # more kinds than there are groups
+                    args = (sound, rng.randrange(3), rng.choice((0, 0, 1, 1, 2)), rng.choice((0, 900, 1024, 1500, 2048, 2500, 3072, 3300, 9000)), rng.randrange(-512, 512))
+                    at = len(m.groups)
+                    emu.call("JT 95", *args)
+                    m.play(*args, emu.ticks, lambda: draws.pop(0) if draws else 0)
+                    played += any(v[:3:2] == ("do", 81) for v in m.log)
+                    kept_out += bool(m.groups) and sound != -1 and bool(m.volume) and not any(v[0] == "do" for v in m.log)
+                    evicted += at and any(v[0] == "release" for v in m.log)
+                n += 1
+                count = s16(emu.read(A5 - 0x1A9E, 2))
+                table = []
+                for k in range(count):
+                    g = emu.read(groups + 32 * k, 32)
+                    table.append([_s16(g, 6), int.from_bytes(g[2:6], "big"), [load[int.from_bytes(g[10 + 4 * j:14 + 4 * j], "big")] for j in range(_s16(g, 8))]])
+                recs = []
+                for k in range(3):
+                    r = emu.read(records + 16 * k, 12)
+                    h = int.from_bytes(r[2:6], "big")
+                    recs.append([bool(r[0]), load.get(h), _s16(r, 6), int.from_bytes(r[8:12], "big")])
+                busy = [bool(emu.call("JT 96", k)["d0"] & 0xFF) for k in range(3)]
+                now = {load[h]: emu.u32(emu.u32(h) + 0x1C) for h in load if load[h] in m.rate}
+                if log != m.log or draws or table != m.groups or recs != m.ch or busy != [c[0] for c in m.ch] or \
+                        emu.u32(A5 - 0x1AA2) != m.total() or now != m.rate:
+                    wrong.append((run, step, log[:], m.log[:]) if log != m.log else
+                                 (run, step, recs == m.ch, table == m.groups, busy, emu.u32(A5 - 0x1AA2), m.total(),
+                                  {k: (now.get(k), m.rate[k]) for k in m.rate if now.get(k) != m.rate[k]}, len(draws)))
+                    break
+            emu.write(A5 - 0x1BCE, b"\0")
+        report(wrong, f"JT 93-96: {n} steps: {played} sounds started, {kept_out} kept out by a louder one, {evicted} times old groups released")
+    for w, h in before.items():
+        if h is None:
+            del emu.handlers[w]
+        else:
+            emu.handlers[w] = h
+    return report.ok
+
+
+def check_item_lines(emu: PidEmulator) -> bool:
+    """CODE 6 @106, CODE 7 @17102, JT 216 and JT 227: item names and suffixes, the weapon overlay, and an empty gun's new chance."""
+    raw = emu.read(CATALOG, 71 * 16)
+    cat = [[_s16(raw, 16 * i + 2 * k) for k in range(8)] for i in range(71)]
+    guns = [[_s16(emu.read(A5 - 0x810 + 30 * r, 30), 2 * k) for k in range(15)] for r in range(5)]
+    rng, report, log, p = random.Random(106), Report(), [], new_player(emu)
+    level, world, rec, text = emu.alloc(16834), emu.alloc(9112), emu.alloc(8), emu.alloc(256)
+    lists = {k: string_list(k) for k in (2000, 2005, 2008)}
+    with Patched(emu) as pt:
+        for a in (WORLD_PTR, LEVEL_PTR):
+            pt.keep(a, 4)
+        pt.keep(A5 - 0x650, 256)
+        pt.original(6, 5098, 268)
+        emu.write(WORLD_PTR, world.to_bytes(4, "big"))
+        emu.write(LEVEL_PTR, level.to_bytes(4, "big"))
+        pt.hook("JT 272", lambda e: (e.write(e.arg(0), lists[e.arg(1)][s32(e.arg(2))].encode("mac_roman") + b"\0"), e.arg(0))[1])
+
+        wrong, n, shown = [], 0, set()                     # the inventory line
+        suffix = {0: 0, 2: 2, 3: 2, 4: 3, 5: 5, 6: 1, 7: 4, 8: 5}
+        for item in range(71):
+            if cat[item][1] not in suffix:
+                continue
+            for state in (0, 1, 2, 3, 0x8001):
+                for word2 in (0, 1, 8, 250, -1):
+                    for full in (0, 1):
+                        emu.write(rec, w16(item) + w16(state) + w16(word2) + w16(-1))
+                        emu.write(text, b"\x7F" * 256)
+                        emu.call("JT 209", rec, text, full)
+                        want = lists[2000][item]
+                        if full and 51 <= item <= 57:
+                            want += f" (x{word2})" if word2 else lists[2008][0]
+                        if full and state & 1:
+                            want += lists[2008][suffix[cat[item][1]]]
+                            shown.add(suffix[cat[item][1]])
+                        got = emu.read(text, 256).split(b"\0")[0].decode("mac_roman")
+                        n += 1
+                        if got != want:
+                            wrong.append((item, state, word2, full, got, want))
+        report(wrong, f"JT 209: {n} lines for all 71 items, with {len(shown)} different state suffixes")
+
+        wrong, n = [], 0                                   # the weapon overlay's frame
+        for g in guns:
+            for state in (0, 1, 2):
+                for left in (0, 1):
+                    for column in range(max(1, g[13])):
+                        reset_player(emu, p)
+                        emu.write(p + 0x51, bytes((left,)))
+                        emu.write(p + 0x33C + 8 * 7, w16(g[0]) + w16(1) + w16(-1) + w16(-1))
+                        emu.write(p + 0x198, w16(7) + w16(0) + w16(state) + w16(column))
+                        got = emu.call("JT 256")["d0"] & 0xFFFF
+                        frame = (g[10] + left, g[12] + column + left * g[13], g[11] + left)[state]
+                        n += 1
+                        if got != 0xC000 | g[2] << 7 | frame:
+                            wrong.append((g[0], state, left, column, hex(got), frame))
+        report(wrong, f"JT 256: {n} overlay frames: 5 weapons, idle, firing and reloading, right- and left-handed")
+
+        # an empty gun's timer after something is taken (JT 216) or cloned (JT 227)
+        pt.hook("JT 112", lambda e: log.append(("post",)))
+        pt.hook("JT 348", lambda e: 0)
+        pt.hook("JT 158", lambda e: log.append(("free", s32(e.arg(0)))))
+        pt.hook("JT 100", lambda e: log.append(("rows", s32(e.arg(0)), s32(e.arg(1)))))
+        pt.hook("CODE 6 @8206", lambda e: log.append(("score", s32(e.arg(1)))))
+        wrong, set_off, refused, helped = [], 0, 0, 0
+        pool = [46, 48, 49, 50, 45, 51, 52, 53, 54, 58, 59, 8, 9, 27]
+        for trial in range(1200):
+            recs, root = lay_out([[rng.choice((46, 48, 49, 50, 45)), 1, []]] + random_tree(rng, cat, pool, 4), cat, rng)
+            m = InvModel(cat, recs, root)
+            gun = root
+            if m.r[gun][0] != 45 and rng.random() < 0.6:   # an empty magazine, or a loaded one
+                k = next(k for k in range(256) if m.r[k][0] == -1)
+                m.r[k], m.r[gun][2] = [next(i for i in range(51, 61) if m.fits(m.r[gun][0], i)), 0, rng.choice((0, 0, 4)), -1], k
+            if m.r[gun][0] == 45:
+                m.r[gun][2] = -1
+            ready, timer, clone = rng.random() < 0.9, rng.choice((0, 0, 0, 1, 7)), trial % 2
+            fill = rng.random() < 0.1
+            if fill:                                       # a nearly full inventory: rows hung on the top level
+                free = [k for k in range(256) if m.r[k][0] == -1]
+                last = [*m.chain(root)][-1]
+                for k in free[rng.randrange(3):]:
+                    m.r[k], m.r[last][3], last = [12, 0, 0, -1], k, k
+            reset_player(emu, p)
+            emu.write(p + 0x33A, w16(root) + b"".join(w16(v) for r in m.r for v in r))
+            emu.write(p + 0x198, w16(gun if ready else -1) + w16(timer))
+            chance = lambda: ready and timer == 0 and m.magazine(gun) == -1              # noqa: E731
+            log.clear()
+            if clone:
+                item, word2 = rng.choice((51, 52, 53, 58, 0)), 6
+                emu.write(p + 0x146, w16(item) + w16(word2))
+                box = next((k for k in m.every() if m.r[k][0] == 8), -1)
+                slot = next((k for k in range(256) if m.r[k][0] == -1), -1)
+                emu.call("JT 227")
+                want, go = [], False
+                if box != -1 and slot != -1:
+                    m.r[slot] = [item, 0, word2, -1]
+                    if m.r[box][2] == -1:
+                        m.r[box][2] = slot
+                    else:
+                        m.r[m.r[box][2]][3] = slot
+                    if slot in m.visible():
+                        want = [("rows", m.visible().index(slot), 1)]
+                        was = chance
+                        go = was()                         # asked with the clone already in the box
+                        helped += ready and timer == 0 and not go and m.magazine(gun) == slot
+                set_off += go
+            else:
+                things = [[52, 0, 30, -1]] + [[9, 0, 2, -1], [51, 0, 8, -1]]
+                first = rng.randrange(2)                   # a magazine, or a bag with one in it
+                emu.write(world + 0x1E2, w16(1) + w16(33) + w16(first))
+                emu.write(world + 0x25C, b"".join(w16(v) for r in things for v in r) + b"\xFF\xFF\0\0\0\0\xFF\xFF" * 37)
+                room = sum(r[0] == -1 for r in m.r)
+                fits, go = room >= 1 + first, chance()     # asked before the thing is in the bag
+                got = emu.call("JT 216", 0)["d0"] & 0xFFFF
+                go = go and fits
+                refused += not fits
+                set_off += go
+                want = [("post",), ("score", 1), ("free", 33)] if fits else []
+                if bool(got) != fits:
+                    wrong.append((trial, "taken?", got, fits))
+            after = s16(emu.read(p + 0x19A, 2))
+            live = [[s16(emu.read(p + 0x33C + 8 * k + 2 * j, 2)) for j in range(4)] for k in range(256)] if clone else m.r
+            if log != want or after != (1 if go else timer) or any(live[k] != m.r[k] for k in range(256) if m.r[k][0] != -1):
+                wrong.append((trial, "clone" if clone else "take", log[:], want, after, go, timer))
+        report(wrong, f"JT 216 and JT 227: 600 things taken ({refused} with no room) and 600 cloned; {set_off} gave an empty gun another try, "
+                      f"{helped} clones that fit it did not")
+    return report.ok
+
+
 CHECKS = {
     "cedar_timer": check_cedar_timer,
     "door_timer": check_door_timer,
@@ -5990,24 +7694,91 @@ CHECKS = {
     "small_rules": check_small_rules,
     "drawing": check_drawing,
     "shading": check_shading,
+    "triggers": check_triggers,
+    "clock": check_clock,
+    "respawn": check_respawn,
+    "keep_out": check_keep_out,
+    "floor_items": check_floor_items,
+    "play_sound": check_play_sound,
+    "item_lines": check_item_lines,
+    "leftovers": check_leftovers,
     "reference": check_reference_export,
 }
 
 
+# Checks made of independent cases, which a parallel run spreads out: the cases, one case, the verdict on all results.
+PARTS = {"scri_interpreter": (SCRI_CASES, scri_case, scri_verdict),
+         "labyrinth": (LAB_CASES, labyrinth_case, labyrinth_verdict)}
+# Started first, so that none is left running alone at the end.
+SLOW = ("pulse", "draw_wake", "creature_attack", "saved_games", "clock", "creature_tick", "automap", "player_fire",
+        "floor_texture", "shading", "drawing", "item_lines", "span_pool", "creature_path")
+_project = PROJECT_DIR
+
+
+def start_worker(folder: str) -> None:
+    """Give this worker process its own copy of the Ghidra project, and drop Ghidra's log lines."""
+    global _project
+    _project = Path(folder) / str(os.getpid())
+    shutil.copytree(PROJECT_DIR, _project, ignore=shutil.ignore_patterns("*.lock*"))
+    os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+
+
+def run(name: str, case: int | None = None) -> tuple:
+    """Run a check, or one of its cases, on a fresh emulator: (name, case, result, what it printed, seconds)."""
+    began, out, result = time.time(), io.StringIO(), None
+    try:
+        with contextlib.redirect_stdout(out), PidEmulator(timeout_s=300, project_dir=_project) as emu:
+            emu.init_a5()
+            result = CHECKS[name](emu) if case is None else PARTS[name][1](emu, *PARTS[name][0][case])
+    except Exception:                                      # one that stops short fails; the others still run
+        out.write(traceback.format_exc())
+    return name, case, result, out.getvalue(), time.time() - began
+
+
+def show(name: str, passed: bool, text: str, seconds: float) -> bool:
+    print(f"{name}: {CHECKS[name].__doc__.strip()}\n{text}{name}: {'PASS' if passed else 'FAIL'} ({seconds:.0f} s)\n", flush=True)
+    return bool(passed)
+
+
+def run_parallel(names: list, jobs: int) -> dict:
+    """Run checks in several processes; print each as it finishes. Returns name: passed."""
+    units = [(n, k) for n in names if n in PARTS for k in range(len(PARTS[n][0]))] + [(n, None) for n in names if n not in PARTS]
+    units.sort(key=lambda u: SLOW.index(u[0]) if u[0] in SLOW else len(SLOW) + (u[0] not in PARTS))
+    passed, parts = {}, {n: {} for n in names if n in PARTS}
+    with tempfile.TemporaryDirectory(prefix="pid_checks_", ignore_cleanup_errors=True) as folder:
+        with ProcessPoolExecutor(min(jobs, len(units)), multiprocessing.get_context("spawn"), start_worker, (folder,)) as pool:
+            for done in as_completed([pool.submit(run, *u) for u in units]):
+                name, case, result, text, seconds = done.result()
+                if case is not None:
+                    parts[name][case] = (result, text, seconds)
+                    if len(parts[name]) < len(PARTS[name][0]):
+                        continue
+                    rows, out = [parts[name][k] for k in sorted(parts[name])], io.StringIO()
+                    text, seconds, result = "".join(r[1] for r in rows), sum(r[2] for r in rows), False
+                    if all(r[0] is not None for r in rows):
+                        with contextlib.redirect_stdout(out):
+                            result = PARTS[name][2]([r[0] for r in rows])
+                    text += out.getvalue()
+                passed[name] = show(name, result, text, seconds)
+    return passed
+
+
 def main() -> None:
-    names = sys.argv[1:] or list(CHECKS)
-    unknown = [n for n in names if n not in CHECKS]
+    ap = argparse.ArgumentParser(description="Check documented behaviour by running the game's own code.")
+    ap.add_argument("names", nargs="*", metavar="check", help=f"default: all of {', '.join(CHECKS)}")
+    ap.add_argument("-j", "--jobs", type=int, default=max(1, min(16, (os.cpu_count() or 2) // 2)),
+                    help="checks to run at a time (default: half the processors, at most 16)")
+    args = ap.parse_args()
+    unknown = [n for n in args.names if n not in CHECKS]
     if unknown:
         sys.exit(f"unknown check(s): {', '.join(unknown)}; choose from {', '.join(CHECKS)}")
-    failed = []
-    with PidEmulator() as emu:
-        emu.init_a5()
-        for name in names:
-            print(f"{name}: {CHECKS[name].__doc__.strip()}")
-            passed = CHECKS[name](emu)
-            print(f"{name}: {'PASS' if passed else 'FAIL'}\n")
-            if not passed:
-                failed.append(name)
+    names, began = list(dict.fromkeys(args.names)) or list(CHECKS), time.time()
+    if args.jobs > 1 and (len(names) > 1 or names[0] in PARTS):
+        passed = run_parallel(names, args.jobs)
+    else:
+        passed = {n: show(n, *run(n)[2:]) for n in names}
+    failed = [n for n in names if not passed[n]]
+    print(f"{len(names) - len(failed)} of {len(names)} checks passed in {time.time() - began:.0f} s")
     if failed:
         sys.exit(f"FAILED: {', '.join(failed)}")
 

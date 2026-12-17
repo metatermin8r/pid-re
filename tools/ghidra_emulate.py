@@ -78,18 +78,20 @@ class EmulationError(RuntimeError):
 
 
 class PidEmulator:
-    def __init__(self, install: str | None = None, timeout_s: int = 120):
+    def __init__(self, install: str | None = None, timeout_s: int = 120, project_dir: Path | None = None):
         import pyghidra
         install = install or os.environ.get("GHIDRA_INSTALL_DIR")
         if not install:
             sys.exit("set GHIDRA_INSTALL_DIR or pass --ghidra")
-        if not pyghidra.started():
-            pyghidra.start(install_dir=Path(install))
+        if not pyghidra.started():                 # little Java of its own: several can then run side by side
+            launcher = pyghidra.HeadlessPyGhidraLauncher(install_dir=Path(install))
+            launcher.add_vmargs("-XX:+UseSerialGC", "-XX:ActiveProcessorCount=2")
+            launcher.start()
         from ghidra.app.emulator import EmulatorHelper
         from ghidra.base.project import GhidraProject
 
         self.timeout_s = timeout_s
-        self.proj = GhidraProject.openProject(str(PROJECT_DIR.resolve()), PROJECT_NAME, True)
+        self.proj = GhidraProject.openProject(str((project_dir or PROJECT_DIR).resolve()), PROJECT_NAME, True)
         self.program = self.proj.openProgram("/", PROGRAM_NAME, True)
         self.space = self.program.getAddressFactory().getDefaultAddressSpace()
         self.emu = EmulatorHelper(self.program)

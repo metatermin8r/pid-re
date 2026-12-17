@@ -1558,3 +1558,44 @@ were run. Reports live under `reference/docs/`.
   and 7, 83 % of CODE 4 and 5. The rest is mostly windows, dialogs,
   keyboard, files and the sound device, which call the Toolbox. Still
   read only: read and write errors on the Saved Games file.
+- **2026-12-16 (the rest of the gameplay code, and a faster check run)**
+  — Measured which instructions the checks execute and wrote checks for
+  the gameplay code they missed. Eight are new:
+  - `triggers`, `clock`: every trigger value, entering a cell in order,
+    the world tick, rest steps, the deadline and the bomb.
+  - `respawn`, `keep_out`, `floor_items`: where creatures come back, how
+    the void holds the player off, and what lies on or lands on a cell.
+  - `play_sound`, `item_lines`: the sound channels, run with stand-ins
+    for the Sound Manager traps, and the inventory text.
+  - `leftovers`: wake and sleep ranges, waypoints, missile hits, drops,
+    the Cedar Box after a load, and the cell drawers.
+
+  `saved_games` now makes 17 reads and writes fail, and `hitscan`,
+  `player_fire`, `inventory`, `backdrop` and `renderer` reach code they
+  had skipped. The models were also given 41 deliberately wrong rules.
+  All 41 are caught, after `play_sound` and `respawn` were tightened.
+
+  The rules held, with these corrections in FORMAT: a save whose world
+  block cannot be written is still reported as made, and the next start
+  deletes it; read errors on a level change or Revert are fatal; when
+  two of a level's types share a sprite, the last names the body.
+
+  The checks enter 338 of the 749 functions, 51 % of the bytes. Counted
+  by executed bytes, that is 100 % of the creature code (CODE 7), 99 %
+  of items and rendering (CODE 6 and 5), and 98 % of all the functions
+  entered. Of the 1,124 bytes left in those, about 83 % is code the
+  shipped game never reaches: the wall pass's second mode, the textured
+  floors, a palette path, and small branches. The rest is tiny branches
+  not traced one by one. The other half of the game is windows, dialogs,
+  files and start-up, which were mostly read but not run.
+
+  `keys` now also runs the whole VBL task with the mouse, and
+  `saved_games` makes the Saved Games file with each step failing in
+  turn. One correction came of it: the VBL reads only the mouse button.
+  The pointer is read once per main-loop pass, by JT 12.
+
+  A full run took 25 minutes and now takes a little over 4. Checks run
+  side by side, each on a fresh emulator, so none depends on the order.
+  The two slowest are split into cases. Ghidra's compiling emulator
+  (`JitPcodeEmulator`) was tried too, but it hung on the first call and
+  was left.
